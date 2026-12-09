@@ -1,6 +1,9 @@
 import * as pdfjsLib from './vendor/pdfjs/pdf.min.mjs';   // build-web.mjs swaps this for the CDN copy
 const PDFJS_BASE = new URL('./vendor/pdfjs/', import.meta.url).href;   // build-web.mjs swaps this for the CDN copy
+const PDFJS_DATA = PDFJS_BASE;   // CMaps and standard fonts; build-web.mjs points this at a CDN that hosts them
 pdfjsLib.GlobalWorkerOptions.workerSrc = PDFJS_BASE + 'pdf.worker.min.mjs';
+// Asian text in PDFs without embedded fonts needs the CMaps; the 14 standard fonts need their font data.
+const PDFJS_ASSETS = { cMapUrl: PDFJS_DATA + 'cmaps/', cMapPacked: true, standardFontDataUrl: PDFJS_DATA + 'standard_fonts/' };
 const { PDFDocument, StandardFonts, rgb, degrees, BlendMode, LineCapStyle, LineJoinStyle, PDFHexString, PDFString, PDFName, PDFDict, PDFArray, PDFRef, PDFStream, PDFNumber } = window.PDFLib;
 
 /* ================= helpers ================= */
@@ -198,7 +201,7 @@ function getProxy(p) {
 }
 async function loadPdf(bytes, name) {
   // maxImageSize caps decoded image pixels, so a tiny file declaring a gigantic image cannot exhaust memory
-  const task = pdfjsLib.getDocument({ data: bytes.slice(), isEvalSupported: false, enableXfa: false, maxImageSize: 64 * 1024 * 1024 });
+  const task = pdfjsLib.getDocument({ data: bytes.slice(), isEvalSupported: false, enableXfa: false, maxImageSize: 64 * 1024 * 1024, ...PDFJS_ASSETS });
   task.onPassword = (update, reason) => {
     askPassword(name, reason === pdfjsLib.PasswordResponses.INCORRECT_PASSWORD).then(pw => { if (pw == null) task.destroy(); else update(pw); });
   };
@@ -2760,7 +2763,7 @@ function clearPrint() {
 async function renderForPrint(po) {
   const bytes = await buildPdf({ noComments: !po.comments });
   // a copy: pdf.js takes over the buffer it is given, and with no edits buildPdf returns the open document's own bytes
-  const pdf = await pdfjsLib.getDocument({ data: bytes.slice(), isEvalSupported: false, enableXfa: false, maxImageSize: 64 * 1024 * 1024 }).promise;
+  const pdf = await pdfjsLib.getDocument({ data: bytes.slice(), isEvalSupported: false, enableXfa: false, maxImageSize: 64 * 1024 * 1024, ...PDFJS_ASSETS }).promise;
   const urls = [];
   try {
     const pages = [];

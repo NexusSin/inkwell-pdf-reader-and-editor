@@ -1,0 +1,100 @@
+# Features, compared with Acrobat Reader
+
+Inkwell aims at the free, offline tool set of Adobe Acrobat Reader. This table lists what Reader offers for free and
+where Inkwell stands. Adobe's online services (cloud storage, sharing, sending for signature, the AI assistant) and
+the paid Acrobat Pro tools are out of scope; Inkwell has a few page tools of its own, listed at the end.
+
+✓ available · ◐ partly · ✗ not available
+
+## Viewing and navigating
+
+| Reader | Inkwell | Notes |
+|---|---|---|
+| Open PDFs, drag and drop, "Open with", recent files | ✓ | Home screen with recent files in the desktop app; File > Open Recent |
+| Password-protected PDFs | ✓ | Asks for the password |
+| Page thumbnails | ✓ | Also used to rotate, delete, reorder and insert pages |
+| Bookmarks pane | ✓ | Nested outline; a bookmark jumps to its page |
+| Attachments pane | ✓ | Document attachments and file-attachment comments; saved where you choose, never opened |
+| Layers pane | ✓ | Show or hide optional content on screen |
+| Page layouts: single page, scrolling, two-up, two-up scrolling, cover page | ✓ | More menu or View menu |
+| Zoom in/out, fit page, fit width, actual size, Ctrl+wheel | ✓ | Actual size is 96 dpi, like Reader's 100% |
+| Marquee zoom | ✓ | Z, or the button by the zoom box |
+| Rotate view | ✓ | Display only; rotating pages themselves is in the Pages pane |
+| Full screen mode | ✓ | Ctrl+L; arrows, Space and clicks turn pages |
+| Read mode | ✓ | Ctrl+H |
+| Hand tool | ✓ | H, or hold Space with any tool |
+| Find text | ✓ | Ctrl+F |
+| Previous view / next view | ✓ | Alt+Left / Alt+Right |
+| First, last, go to page | ✓ | Home, End, the page box |
+| Links inside the document and to the web | ✓ | Web links ask before opening in the browser (desktop app) |
+| Select and copy text | ✓ | |
+| Tabs for several documents | ◐ | Each document opens in its own window |
+| Dark theme | ✓ | System, light or dark (Preferences) |
+| Replace document colours (high contrast) | ✓ | Dark pages, white on black, yellow on black |
+| Read out loud | ✓ | This page or to the end; voice and speed in Preferences. Uses the system's voices (on Linux, speech-dispatcher) |
+| Document properties | ✓ | Title, author, subject and keywords can also be edited |
+| Keyboard shortcuts | ✓ | Press ? for the list |
+
+## Commenting
+
+All comments are saved as standard PDF annotations with their author, dates and replies, so Reader and other PDF
+readers show them and can reply to them.
+
+| Reader | Inkwell | Notes |
+|---|---|---|
+| Sticky note | ✓ | N |
+| Highlight, underline, strikethrough text | ✓ | Select text, then pick from the menu that appears |
+| Squiggly underline | ✓ | |
+| Highlight an area | ✓ | U |
+| Text box, callout | ✓ | X; the arrow of a callout points where you pressed |
+| Pencil (freehand drawing) | ✓ | D |
+| Rectangle, oval, line, arrow, polygon, connected lines, cloud | ✓ | R, then pick the shape |
+| Stamps, dynamic stamps (name and time), custom image stamps | ✓ | Twelve standard stamps |
+| Comment on any markup | ✓ | The Comment button on the selected item |
+| Comments list, replies, filter | ✓ | Ctrl+Shift+C; comments already in the file can be answered |
+| Author name | ✓ | Preferences, or "Change" in the comments list |
+| Eraser for drawings | ◐ | Select a drawing and delete it |
+| Attach a file as a comment | ✗ | Attachments already in a file can be saved |
+| Insert/replace text markup, comment status, summarise comments | ✗ | |
+
+## Fill & Sign
+
+| Reader | Inkwell | Notes |
+|---|---|---|
+| Fill in form fields | ✓ | Text, check boxes, radio buttons, lists |
+| Add text anywhere | ✓ | T |
+| Check mark, cross, dot, circle, line | ✓ | K, then pick the mark |
+| Signature: draw, type or image | ✓ | Saved on this device if you choose |
+| Initials | ✓ | I |
+| Date | ✓ | |
+| Validate certificate-based digital signatures | ✗ | Signature fields are shown, but certificates are not checked |
+
+## Measuring
+
+| Reader | Inkwell | Notes |
+|---|---|---|
+| Distance, perimeter, area | ✓ | M; units (mm, cm, in, pt) and a scale ratio in Preferences; saved as measurement annotations |
+| Snap to content, cross-hairs | ✗ | |
+
+## Printing
+
+| Reader | Inkwell | Notes |
+|---|---|---|
+| Print all pages, the current page, or a range | ✓ | Then the system print dialog for printer, copies and paper |
+| Print with or without comments | ✓ | |
+| Fit to paper or actual size | ✓ | Landscape pages turn to fit portrait paper in mixed documents |
+| Booklet, poster, several pages per sheet | ✗ | |
+
+## Out of scope
+
+- **Adobe services:** cloud storage, Share, Request e-signatures, Adobe accounts, the AI assistant.
+- **Acrobat Pro tools:** editing the document's own text, OCR, export to Office formats, compression, passwords,
+  redaction. Inkwell's whiteout covers content but does not remove it; it is not redaction.
+- **Rich media:** 3D models, video, sound and Liquid Mode.
+
+## Inkwell's own tools
+
+- **Pages:** rotate, delete, reorder, insert blank pages, insert pages from another PDF.
+- **Whiteout.**
+- **Save a flattened copy:** comments and form fields become part of the pages.
+- **Export the text:** writes the document's text, page by page, to a text file.
