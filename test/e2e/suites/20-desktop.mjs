@@ -66,7 +66,7 @@ export async function run(b, t) {
   // menu commands
   await ev(`window.__native.fire('menu', 'fit-width')`); await sleep(200);
   t.ok('desktop: menu command fit-width', await ev(`document.querySelector('#zoomSel').value === 'width'`), await ev(`document.querySelector('#zoomSel').value`));
-  await ev(`window.__native.fire('menu', 'print')`);
+  await ev(`window.__native.fire('menu', 'print')`); await waitFor(`document.querySelector('.modal:not([hidden]) h2')?.textContent === 'Print'`); await ev(`[...document.querySelectorAll('.modal:not([hidden]) .sheet-foot .btn')].find(x => x.textContent === 'Print').click()`);
   await waitFor(`window.__native.calls.some(c => c[0] === 'print')`);
   t.ok('desktop: Print uses the desktop print dialog', await ev(`!document.querySelector('#btnPrint').hidden`));
 

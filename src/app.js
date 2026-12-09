@@ -57,7 +57,8 @@ const S = {
   style: { text: { color: '#1B1F2A', size: 12, font: 'helv' }, draw: { color: '#1F3A93', width: 2 }, rect: { color: '#C2261B', width: 2 }, highlight: { color: '#FFE14D' }, markup: { color: '#C2261B' }, mark: { color: '#1B1F2A' }, textbox: { color: '#C2261B', size: 11, font: 'helv' } },
   shape: 'rect', poly: null,   // the Shapes tool's current shape, and a polygon being drawn
   tbKind: 'box', markKind: 'check',
-  layout: 'continuous', cover: false, viewRot: 0, present: null,   // page layout, view-only rotation, full-screen state   // the Text box tool's kind (box or callout) and the Marks tool's mark
+  layout: 'continuous', cover: false, viewRot: 0, present: null,
+  measureKind: 'distance', pageColors: null,   // the Measure tool's kind; page colours for dark or high-contrast reading   // page layout, view-only rotation, full-screen state   // the Text box tool's kind (box or callout) and the Marks tool's mark
   search: { q: '', results: [], idx: -1, index: new Map(), token: 0, scrollPending: null },
 };
 const views = new Map();     // page key -> view record
@@ -236,10 +237,10 @@ async function openDocument(bytes, name, opts = {}) {
     if (!printing) clearPrint();   // pages kept from a refused print belong to the document being closed
     built.prox.forEach((pg, i) => proxies.set('0:' + i, pg));
     S.docs = [doc]; S.pages = built.pages; S.history = []; S.future = []; S.dirty = false; S.selected = null; S.cur = 0;
-    S.fileName = name; S.isSample = !!opts.sample; S.search.index = new Map(); S.fit = 'auto';
+    S.fileName = name; S.isSample = !!opts.sample; S.search.index = new Map(); S.fit = prefs().zoom;
     S.fileId = opts.fileId || null; S.overwriteOk = false; S.meta = null; paneLoaded.clear(); S.viewRot = 0; viewHist.back = []; viewHist.fwd = [];   // fileId: the desktop app's handle on the file, for Save
     $('#emptyState')?.remove();
-    S.scale = fitScale('auto');
+    S.scale = fitScale(S.fit);
     if (S.pane !== 'pages') loadPane(S.pane);
     refreshAll(); viewer.scrollTop = 0; viewer.scrollLeft = 0; updateTitle(); updateZoomUI(); updateUndo();
     return true;
@@ -359,7 +360,8 @@ async function renderPage(key, v) {
   canvas.width = Math.max(1, Math.floor(pvp.width * ratio)); canvas.height = Math.max(1, Math.floor(pvp.height * ratio));
   // form widgets keep their own appearance on the canvas (push buttons included); editable fields get opaque inputs on top
   const occ = S.docs[p0.doc]?.occ;   // set once someone changes a layer in the Layers pane
-  const task = page.render({ canvasContext: canvas.getContext('2d', { alpha: false }), viewport: pvp, transform: ratio === 1 ? null : [ratio, 0, 0, ratio, 0, 0], ...(occ ? { optionalContentConfigPromise: Promise.resolve(occ) } : {}) });
+  const colors = S.pageColors ? { pageColors: S.pageColors } : {};
+  const task = page.render({ canvasContext: canvas.getContext('2d', { alpha: false }), viewport: pvp, transform: ratio === 1 ? null : [ratio, 0, 0, ratio, 0, 0], ...(occ ? { optionalContentConfigPromise: Promise.resolve(occ) } : {}), ...colors });
   v.task = task; v.target = { scale, rot };
   try { await task.promise; }
   catch (err) { if (err?.name === 'RenderingCancelledException') return; throw err; }
@@ -607,8 +609,10 @@ function renderOverlays(p) {
       let d;
       if (a.type === 'line') d = pathOf(P) + (a.arrow ? ' ' + pathOf(arrowHead(P[0], P[1], w)) : '');
       else d = a.cloud ? cloudPath(P, Math.max(6, 10 * sc)) : pathOf(P, a.closed);
+      if (a.measure && a.type === 'line') d += ' ' + measureTicks(P[0], P[1], 5 * sc).map(t => pathOf(t)).join(' ');
       v.sh.append(sv('path', { d, fill: a.fill || 'none', stroke: a.color, 'stroke-width': w, 'stroke-opacity': a.opacity ?? 1, 'stroke-linecap': 'round', 'stroke-linejoin': 'round', 'data-aid': a.id }));
       v.sh.append(sv('path', { d, class: 'strokehit', 'stroke-width': Math.max(12, w + 8), 'stroke-linecap': 'round', 'data-aid': a.id }));
+      if (a.measure) { const [x, y] = labelAt(a, P); const tx = sv('text', { x, y, class: 'm-label', fill: a.color, 'text-anchor': 'middle', 'font-size': 10 * sc }); tx.textContent = measureLabel(a, pageByKey(p.key)); v.sh.append(tx); }
     } else if (a.type === 'ink') {
       const d = inkPath(a, vp);
       v.sh.append(sv('path', { d, fill: 'none', stroke: a.color, 'stroke-width': a.width * sc, 'stroke-opacity': a.opacity ?? 1, 'stroke-linecap': 'round', 'stroke-linejoin': 'round', 'data-aid': a.id }));
@@ -867,7 +871,7 @@ function fmtDate(iso) { const d = new Date(iso); return iso && !isNaN(d) ? d.toL
 async function collectComments() {
   const out = [];
   for (const [i, p] of S.pages.entries()) {
-    for (const a of p.annots) if (isComment(a)) out.push({ own: true, page: i, key: p.key, id: a.id, a, author: a.author, date: a.modified || a.created, text: a[commentField(a)] || (a.type === 'textbox' ? a.text : ''), kind: kindLabel(a), quote: a.quote || '', color: a.color || a.stroke || a.fill, replies: (a.replies || []).map(r => ({ ...r, own: true, parentId: a.id })) });
+    for (const a of p.annots) if (isComment(a)) out.push({ own: true, page: i, key: p.key, id: a.id, a, author: a.author, date: a.modified || a.created, text: [a.measure ? measureLabel(a, p) : '', a[commentField(a)] || (a.type === 'textbox' ? a.text : '')].filter(Boolean).join(' \u2014 '), kind: kindLabel(a), quote: a.quote || '', color: a.color || a.stroke || a.fill, replies: (a.replies || []).map(r => ({ ...r, own: true, parentId: a.id })) });
     const fa = await fileAnnots(p);
     const added = p.annots.filter(a => a.type === 'reply');
     for (const x of fa) {
@@ -979,7 +983,7 @@ $('#commentAuthorChange').addEventListener('click', changeAuthor);
 
 /* ================= tools ================= */
 function setTool(t) {
-  if (S.poly && (t !== 'shape' || !['polygon', 'polyline', 'cloud'].includes(S.shape))) finishPoly();
+  if (S.poly && t !== (S.poly.kind.startsWith('measure-') ? 'measure' : 'shape')) finishPoly();
   if (t !== 'place') { S.pending = null; hideGhost(); }
   S.tool = t; viewer.dataset.tool = t;
   for (const b of $$('#tools [data-tool]')) b.setAttribute('aria-pressed', String(b.dataset.tool === t));
@@ -1017,6 +1021,7 @@ function onOverlayDown(e, key) {
   if (tool === 'text') return createText(key, start);
   if (tool === 'note') return createNote(key, start);
   if (tool === 'shape' && ['polygon', 'polyline', 'cloud'].includes(S.shape)) return addPolyPoint(key, start, e.detail);
+  if (tool === 'measure' && S.measureKind !== 'distance') return addPolyPoint(key, start, e.detail, 'measure-' + S.measureKind);
   const ovl = v.ovl;
   try { ovl.setPointerCapture(e.pointerId); } catch { /* capture is a nicety; drawing still works without it */ }
   let onMove, onEnd;
@@ -1045,8 +1050,8 @@ function onOverlayDown(e, key) {
     upd(start);
     onMove = ev => upd(localPt(ev, key));
     onEnd = ev => { prev.remove(); if (ev.type === 'pointercancel') return; createTextbox(key, start, ev.type === 'pointerup' ? localPt(ev, key) : last, callout); };
-  } else if (tool === 'shape' && (S.shape === 'line' || S.shape === 'arrow')) {
-    const st = { ...S.style.rect }, arrow = S.shape === 'arrow';
+  } else if ((tool === 'shape' && (S.shape === 'line' || S.shape === 'arrow')) || tool === 'measure') {
+    const st = { ...S.style.rect }, arrow = tool === 'shape' && S.shape === 'arrow', measure = tool === 'measure' ? { kind: 'distance', ...measurePrefs() } : null;
     const path = sv('path', { fill: 'none', stroke: st.color, 'stroke-width': st.width * vp.scale, 'stroke-linecap': 'round', 'stroke-linejoin': 'round' });
     v.sh.append(path);
     let last = start;
@@ -1057,7 +1062,7 @@ function onOverlayDown(e, key) {
       path.remove(); if (ev.type === 'pointercancel') return;
       const q = ev.type === 'pointerup' ? localPt(ev, key) : last;
       if (Math.hypot(q[0] - start[0], q[1] - start[1]) < 4) return;
-      const a = { id: nid(), type: 'line', pts: [vp.toPdf(...start).map(r2), vp.toPdf(...q).map(r2)], arrow, color: st.color, width: st.width, ...commentMeta() };
+      const a = { id: nid(), type: 'line', pts: [vp.toPdf(...start).map(r2), vp.toPdf(...q).map(r2)], arrow, color: st.color, width: st.width, ...(measure ? { measure } : {}), ...commentMeta() };
       commitAnnots(key, pg => { pg.annots = [...pg.annots, a]; });
     };
   } else {
@@ -1239,13 +1244,13 @@ async function openStamps() {
 
 // Polygons, polylines and clouds: each click adds a corner; double-click, Enter, or a click on the first corner
 // finishes; Esc or Backspace undo.
-function addPolyPoint(key, pt, clicks) {
+function addPolyPoint(key, pt, clicks, kind = S.shape) {
   const p = pageByKey(key); if (!p) return;
   const vp = pageVP(p), sp = S.poly;
   if (sp && sp.key !== key) cancelPoly();
-  if (!S.poly) { S.poly = { key, kind: S.shape, pts: [pt], el: null }; drawPolyPreview(pt); return; }
+  if (!S.poly) { S.poly = { key, kind, pts: [pt], el: null }; drawPolyPreview(pt); return; }
   const pts = S.poly.pts, first = pts[0];
-  const closes = S.poly.kind !== 'polyline' && pts.length >= 3 && Math.hypot(pt[0] - first[0], pt[1] - first[1]) < 9;
+  const closes = polyClosed(S.poly.kind) && pts.length >= 3 && Math.hypot(pt[0] - first[0], pt[1] - first[1]) < 9;
   if (clicks >= 2 || closes) { finishPoly(); return; }
   pts.push(pt); drawPolyPreview(pt);
 }
@@ -1255,16 +1260,16 @@ function drawPolyPreview(hover) {
   const vp = pageVP(p), st = S.style.rect, pts = hover ? [...sp.pts, hover] : sp.pts;
   if (!sp.el) { sp.el = sv('path', { class: 'poly-preview', fill: 'none', 'stroke-linecap': 'round', 'stroke-linejoin': 'round' }); v.sh.append(sp.el); }
   sp.el.setAttribute('stroke', st.color); sp.el.setAttribute('stroke-width', st.width * vp.scale);
-  sp.el.setAttribute('d', sp.kind === 'cloud' && pts.length > 2 ? cloudPath(pts, Math.max(6, 10 * vp.scale)) : pathOf(pts, sp.kind !== 'polyline' && pts.length > 2));
+  sp.el.setAttribute('d', sp.kind === 'cloud' && pts.length > 2 ? cloudPath(pts, Math.max(6, 10 * vp.scale)) : pathOf(pts, polyClosed(sp.kind) && pts.length > 2));
 }
 function finishPoly() {
   const sp = S.poly; if (!sp) return;
   S.poly = null; sp.el?.remove();
   const p = pageByKey(sp.key); if (!p) return;
   const pts = sp.pts.filter((q, i, arr) => i === 0 || Math.hypot(q[0] - arr[i - 1][0], q[1] - arr[i - 1][1]) > 2);
-  if (pts.length < 2 || (sp.kind !== 'polyline' && pts.length < 3)) return;
-  const vp = pageVP(p), st = S.style.rect;
-  const a = { id: nid(), type: 'poly', pts: pts.map(q => vp.toPdf(q[0], q[1]).map(r2)), closed: sp.kind !== 'polyline', cloud: sp.kind === 'cloud', color: st.color, width: st.width, ...commentMeta() };
+  if (pts.length < 2 || (polyClosed(sp.kind) && pts.length < 3)) return;
+  const vp = pageVP(p), st = S.style.rect, measure = sp.kind.startsWith('measure-') ? { kind: sp.kind.slice(8), ...measurePrefs() } : null;
+  const a = { id: nid(), type: 'poly', pts: pts.map(q => vp.toPdf(q[0], q[1]).map(r2)), closed: polyClosed(sp.kind), cloud: sp.kind === 'cloud', color: st.color, width: st.width, ...(measure ? { measure } : {}), ...commentMeta() };
   commitAnnots(sp.key, pg => { pg.annots = [...pg.annots, a]; });
 }
 function cancelPoly() { if (!S.poly) return; S.poly.el?.remove(); S.poly = null; }
@@ -1351,6 +1356,7 @@ function optContext() {
     return null;
   }
   if (S.tool === 'shape') return { kind: 'rect', shapes: true };
+  if (S.tool === 'measure') return { kind: 'rect', measures: true };
   if (S.tool === 'textbox') return { kind: 'textbox', textbox: true };
   if (S.tool === 'mark') return { kind: 'mark', marks: true };
   return ['text', 'draw', 'highlight'].includes(S.tool) ? { kind: S.tool } : null;
@@ -1386,6 +1392,8 @@ function updateOptions() {
   if (ctx.textbox) for (const b of tbs.children) b.setAttribute('aria-pressed', String(b.dataset.tb === S.tbKind));
   const mks = $('#optMark'); mks.hidden = !ctx.marks;
   if (ctx.marks) for (const b of mks.children) b.setAttribute('aria-pressed', String(b.dataset.markkind === S.markKind));
+  const mes = $('#optMeasure'); mes.hidden = !ctx.measures;
+  if (ctx.measures) for (const b of mes.children) b.setAttribute('aria-pressed', String(b.dataset.measure === S.measureKind));
   const shapes = $('#optShape'); shapes.hidden = !ctx.shapes;
   if (ctx.shapes) for (const b of shapes.children) b.setAttribute('aria-pressed', String(b.dataset.shape === S.shape));
   if (kind === 'text') $('#optFont').value = a ? a.font : S.style.text.font;
@@ -1918,7 +1926,7 @@ const SHORTCUTS = [
   ['Rotate view', 'Ctrl+Shift++ / Ctrl+Shift+-'], ['Full screen', 'Ctrl+L'], ['Read mode', 'Ctrl+H'], ['First / last page', 'Home / End'], ['Previous / next view', 'Alt+← / Alt+→'],
   ['Select', 'V'], ['Hand (or hold Space)', 'H'], ['Marquee zoom', 'Z'], ['Sticky note', 'N'], ['Highlight', 'U'], ['Draw', 'D'], ['Shapes', 'R'], ['Text box', 'X'],
   ['Fill-in text', 'T'], ['Form marks', 'K'], ['Whiteout', 'W'], ['Sign', 'S'], ['Initials', 'I'], ['Delete the selected item', 'Delete'], ['Nudge it (10 pt with Shift)', 'Arrow keys'],
-  ['Finish a polygon / undo its last corner', 'Enter / Backspace'], ['This list', '?'],
+  ['Finish a polygon / undo its last corner', 'Enter / Backspace'], ['Measure', 'M'], ['Read this page / to the end / stop', 'Ctrl+Shift+V / Ctrl+Shift+B / Ctrl+Shift+E'], ['Preferences', 'Ctrl+K'], ['This list', '?'],
 ];
 function showShortcuts() {
   const kbd = s => s.split(/( \/ |\+)/).map(part => part === '+' || part === ' / ' ? part : h('kbd', { text: part }));
@@ -1931,7 +1939,155 @@ function showAbout() {
     h('p', { text: 'Free software under the MIT License. Built with pdf.js (Apache 2.0) and pdf-lib (MIT); typefaces under the SIL Open Font License and Apache 2.0.' }),
     link), buttons: [{ label: 'Close', value: true, primary: true }] });
 }
-EXTRA_MENU.push(() => [{ sep: true }, { label: 'Keyboard shortcuts', keys: '?', run: showShortcuts }, { label: 'About Inkwell PDF', run: showAbout }]);
+EXTRA_MENU.push(() => [
+  { sep: true }, { head: 'Read aloud' },
+  ...(speechReady() ? [
+    { label: 'Read this page', keys: 'Ctrl+Shift+V', disabled: !S.pages.length, run: () => readAloud(false) },
+    { label: 'Read to the end', keys: 'Ctrl+Shift+B', disabled: !S.pages.length, run: () => readAloud(true) },
+    ...(speech.on ? [{ label: 'Stop reading', keys: 'Ctrl+Shift+E', run: stopReading }] : []),
+  ] : [{ label: 'No voices are installed on this computer', disabled: true, run: () => {} }]),
+  { sep: true }, { label: 'Preferences…', keys: 'Ctrl+K', run: showPreferences }, { label: 'Keyboard shortcuts', keys: '?', run: showShortcuts }, { label: 'About Inkwell PDF', run: showAbout },
+]);
+
+/* ---------- measuring: distance, perimeter, area ---------- */
+const UNIT_PER_PT = { pt: 1, in: 1 / 72, cm: 2.54 / 72, mm: 25.4 / 72 };
+function measurePrefs() { const p = prefs(); return { unit: p.unit, ratio: p.ratio }; }
+const polyClosed = kind => kind !== 'polyline' && kind !== 'measure-perimeter';
+function measureValue(a, p) {
+  const uu = p?.userUnit || 1, k = UNIT_PER_PT[a.measure.unit] * a.measure.ratio * uu;
+  if (a.measure.kind === 'area') {
+    let s = 0; for (let i = 0; i < a.pts.length; i++) { const [x0, y0] = a.pts[i], [x1, y1] = a.pts[(i + 1) % a.pts.length]; s += x0 * y1 - x1 * y0; }
+    return Math.abs(s) / 2 * k * k;
+  }
+  let len = 0; for (let i = 1; i < a.pts.length; i++) len += Math.hypot(a.pts[i][0] - a.pts[i - 1][0], a.pts[i][1] - a.pts[i - 1][1]);
+  return len * k;
+}
+function measureLabel(a, p) {
+  const v = measureValue(a, p), u = a.measure.unit, num = v.toLocaleString(undefined, { maximumFractionDigits: v < 10 ? 2 : 1, minimumFractionDigits: v < 10 ? 2 : 1 });
+  return a.measure.kind === 'area' ? `${num} ${u}²` : `${num} ${u}`;
+}
+// Where the value is written: above a distance's middle, at a perimeter's last point, in an area's middle.
+function labelAt(a, P) {
+  if (a.measure.kind === 'distance') return [(P[0][0] + P[1][0]) / 2, (P[0][1] + P[1][1]) / 2 - 6];
+  if (a.measure.kind === 'perimeter') { const q = P[P.length - 1]; return [q[0], q[1] - 8]; }
+  const n = P.length; return [P.reduce((s, q) => s + q[0], 0) / n, P.reduce((s, q) => s + q[1], 0) / n];
+}
+// Small end ticks across a distance line.
+function measureTicks(p0, p1, len) {
+  const L = Math.hypot(p1[0] - p0[0], p1[1] - p0[1]) || 1, nx = -(p1[1] - p0[1]) / L * len, ny = (p1[0] - p0[0]) / L * len;
+  return [[[p0[0] - nx, p0[1] - ny], [p0[0] + nx, p0[1] + ny]], [[p1[0] - nx, p1[1] - ny], [p1[0] + nx, p1[1] + ny]]];
+}
+// A print without comments: our own were never added, and the file's markup is taken off its pages (form fields stay).
+function stripComments(doc) {
+  const ctx = doc.context;
+  for (const pg of doc.getPages()) {
+    const annots = pg.node.Annots(); if (!annots) continue;
+    const keep = [];
+    for (let i = 0; i < annots.size(); i++) { const ref = annots.get(i), sub = ctx.lookup(ref, PDFDict).get(PDFName.of('Subtype'))?.toString(); if (sub === '/Widget' || sub === '/Link') keep.push(ref); }
+    pg.node.set(PDFName.of('Annots'), ctx.obj(keep));
+  }
+}
+
+/* ---------- read aloud ---------- */
+const speech = { on: false, paused: false, token: 0 };
+const speechReady = () => typeof speechSynthesis !== 'undefined' && speechSynthesis.getVoices().length > 0;
+if (typeof speechSynthesis !== 'undefined') speechSynthesis.addEventListener?.('voiceschanged', () => {});
+async function speechText(p) {
+  if (p.doc === null) return '';
+  const tc = await (await getProxy(p)).getTextContent();
+  return tc.items.map(it => (it.str || '') + (it.hasEOL ? ' ' : '')).join('').replace(/\s+/g, ' ').trim();
+}
+// Speech engines stop on very long utterances, so the text goes out in sentence-sized pieces.
+function speechChunks(text) {
+  const out = []; let cur = '';
+  for (const s of text.match(/[^.!?;:]+[.!?;:]*\s*/g) || []) { if ((cur + s).length > 220 && cur) { out.push(cur.trim()); cur = ''; } cur += s; }
+  if (cur.trim()) out.push(cur.trim());
+  return out;
+}
+function speakChunk(text, token) {
+  return new Promise(res => {
+    if (token !== speech.token) return res();
+    const u = new SpeechSynthesisUtterance(text), p = prefs();
+    const voice = speechSynthesis.getVoices().find(v => v.voiceURI === p.voice); if (voice) u.voice = voice;
+    u.rate = p.rate; u.onend = u.onerror = () => res();
+    speechSynthesis.speak(u);
+  });
+}
+async function readAloud(toEnd) {
+  if (!S.pages.length) return;
+  if (!speechReady()) { toast('Read aloud needs a speech voice, and none is installed on this computer.', 'error'); return; }
+  stopReading();
+  const token = ++speech.token, start = S.cur, list = toEnd ? S.pages.slice(start) : [S.pages[start]];
+  speech.on = true; speech.paused = false; $('#readBar').hidden = false; $('#readPause').textContent = 'Pause';
+  for (const [k, p] of list.entries()) {
+    if (token !== speech.token) return;
+    const i = start + k; if (toEnd) goToPage(i, { record: false });
+    $('#readStatus').textContent = `Reading page ${i + 1}`;
+    const text = await speechText(p);
+    if (!text) continue;
+    for (const c of speechChunks(text)) { if (token !== speech.token) return; await speakChunk(c, token); }
+  }
+  if (token === speech.token) stopReading();
+}
+function stopReading() { speech.token++; speech.on = false; speech.paused = false; $('#readBar').hidden = true; try { speechSynthesis.cancel(); } catch { /* no engine */ } }
+$('#readStop').addEventListener('click', stopReading);
+$('#readPause').addEventListener('click', () => {
+  if (speech.paused) { speechSynthesis.resume(); speech.paused = false; $('#readPause').textContent = 'Pause'; }
+  else { speechSynthesis.pause(); speech.paused = true; $('#readPause').textContent = 'Resume'; }
+});
+
+/* ---------- preferences ---------- */
+const PREF_DEFAULTS = { theme: 'system', pageColors: 'normal', zoom: 'auto', unit: 'cm', ratio: 1, voice: '', rate: 1 };
+const PAGE_COLORS = { normal: null, dark: { background: '#1E2028', foreground: '#E3E6ED' }, contrast: { background: '#000000', foreground: '#FFFFFF' }, yellow: { background: '#000000', foreground: '#FFE14D' } };
+function prefs() { const v = lsGet('inkwell.prefs'); return { ...PREF_DEFAULTS, ...(v && typeof v === 'object' ? v : {}) }; }
+function applyPrefs() {
+  const p = prefs();
+  if (p.theme === 'system') delete document.documentElement.dataset.theme; else document.documentElement.dataset.theme = p.theme;
+  const next = PAGE_COLORS[p.pageColors] || null;
+  if (JSON.stringify(next) !== JSON.stringify(S.pageColors)) {
+    S.pageColors = next;
+    pagesEl.style.setProperty('--paper', next ? next.background : '');
+    for (const v of views.values()) { v.dirty = true; v.rendered = null; }
+    pump();
+  }
+}
+async function showPreferences() {
+  const p = prefs();
+  const sel = (opts, value, label) => { const s = h('select', { 'aria-label': label }, ...opts.map(([v, t]) => h('option', { value: v, text: t }))); s.value = String(value); return s; };
+  const name = h('input', { type: 'text', value: authorName(), maxlength: '80', 'aria-label': 'Your name' });
+  const theme = sel([['system', 'Same as the system'], ['light', 'Light'], ['dark', 'Dark']], p.theme, 'Theme');
+  const colors = sel([['normal', 'As in the document'], ['dark', 'Dark pages'], ['contrast', 'High contrast: white on black'], ['yellow', 'High contrast: yellow on black']], p.pageColors, 'Page colours');
+  const layout = sel([['single', 'Single page'], ['continuous', 'Single page, scrolling'], ['two', 'Two pages'], ['two-continuous', 'Two pages, scrolling']], S.layout, 'Page layout');
+  const zoom = sel([['auto', 'Automatic'], ['width', 'Fit width'], ['page', 'Fit page'], ['actual', 'Actual size']], p.zoom, 'Zoom');
+  const unit = sel([['mm', 'mm'], ['cm', 'cm'], ['in', 'in'], ['pt', 'pt']], p.unit, 'Units');
+  const ratio = h('input', { type: 'number', min: '0.0001', step: 'any', value: String(p.ratio), 'aria-label': 'Scale' });
+  const voices = typeof speechSynthesis !== 'undefined' ? speechSynthesis.getVoices() : [];
+  const voice = sel([['', 'The system default'], ...voices.map(v => [v.voiceURI, `${v.name} (${v.lang})`])], p.voice, 'Voice'); voice.disabled = !voices.length;
+  const rate = h('input', { type: 'range', min: '0.5', max: '2', step: '0.1', value: String(p.rate), 'aria-label': 'Speed' });
+  const fields = h('input', { type: 'checkbox' }); fields.checked = !viewer.classList.contains('no-field-hl');
+  const ask = h('input', { type: 'checkbox' }); ask.checked = !lsGet('inkwell.overwriteOk');
+  const row = (label, ctl) => [h('span', { text: label }), ctl];
+  const v = await dialog({
+    title: 'Preferences', size: '', body: h('div', { class: 'formgrid' },
+      h('div', { class: 'label', text: 'Comments' }), ...row('Your name', name),
+      h('div', { class: 'label', text: 'Appearance' }), ...row('Theme', theme), ...row('Page colours', colors),
+      h('div', { class: 'label', text: 'Opening documents' }), ...row('Page layout', layout), ...row('Zoom', zoom),
+      h('div', { class: 'label', text: 'Measuring' }), ...row('Units', unit), ...row('Scale', h('div', { class: 'inline' }, h('span', { text: '1 on the page =' }), ratio, h('span', { text: 'in reality' }))),
+      h('div', { class: 'label', text: 'Read aloud' }), ...row('Voice', voice), ...row('Speed', rate),
+      h('div', { class: 'label', text: 'Forms and saving' }),
+      h('label', { class: 'check', style: { gridColumn: '1 / -1' } }, fields, 'Highlight form fields'),
+      h('label', { class: 'check', style: { gridColumn: '1 / -1' } }, ask, 'Ask before saving over the original file')),
+    buttons: [{ label: 'Cancel', value: null }, { label: 'Save', value: 'ok', primary: true }],
+  });
+  if (v !== 'ok') return;
+  const r = parseFloat(ratio.value);
+  lsSet('inkwell.prefs', { theme: theme.value, pageColors: colors.value, zoom: zoom.value, unit: unit.value, ratio: r > 0 && isFinite(r) ? r : 1, voice: voice.value, rate: +rate.value });
+  if (name.value.trim()) { lsSet('inkwell.author', name.value.trim().slice(0, 80)); $('#commentAuthor').textContent = authorName(); }
+  lsSet('inkwell.overwriteOk', !ask.checked);
+  setFieldHighlight(fields.checked);
+  if (layout.value !== S.layout) setLayout(layout.value);
+  applyPrefs();
+}
 
 /* ---------- the More menu: view, document and app commands (the desktop app also has them in its menu bar) ---------- */
 function popMenu(anchor, items) {
@@ -2279,7 +2435,7 @@ function commentRect(a, p) {
     const q0 = vpR.toPdf(ax, ay), q1 = vpR.toPdf(ax + 20, ay + 20);
     return [Math.min(q0[0], q1[0]), Math.min(q0[1], q1[1]), Math.max(q0[0], q1[0]), Math.max(q0[1], q1[1])];
   } else if (a.type === 'image') { const vpR = makeVP(p.view, a.rot || 0, 1), [ax, ay] = vpR.toView(a.x, a.y); pts = [vpR.toPdf(ax, ay), vpR.toPdf(ax + a.w, ay + a.h)]; pad = 0; }
-  else { pts = a.pts; pad = (a.width || 1) / 2 + 1 + (a.arrow ? Math.max(7, a.width * 4.5) : 0) + (a.cloud ? 11 : 0); }
+  else { pts = a.pts; pad = (a.width || 1) / 2 + 1 + (a.arrow ? Math.max(7, a.width * 4.5) : 0) + (a.cloud ? 11 : 0) + (a.measure ? 40 : 0); }
   const b = boundsOf(pts);
   return [b[0] - pad, b[1] - pad, b[2] + pad, b[3] + pad].map(r2);
 }
@@ -2306,7 +2462,14 @@ async function drawAppearance(sdoc, sp, a, p, rect, cache) {
     if (a.type === 'ink') d = pathOf(P) + (P.length === 1 ? ' l0.01 0' : '');
     else if (a.type === 'line') d = pathOf(P) + (a.arrow ? ' ' + pathOf(arrowHead(P[0], P[1], a.width)) : '');
     else d = a.cloud ? cloudPath(P, 10) : pathOf(P, a.closed);
+    if (a.measure && a.type === 'line') d += ' ' + measureTicks(P[0], P[1], 5).map(t => pathOf(t)).join(' ');
     sp.drawSvgPath(d, svgOpts({ borderColor: toRgb(a.color), borderWidth: a.width, borderOpacity: a.opacity ?? 1, borderLineCap: LineCapStyle.Round, ...(a.fill ? { color: toRgb(a.fill) } : {}) }));
+    if (a.measure) {
+      if (!cache.fonts.helvB) cache.fonts.helvB = await sdoc.embedFont(StandardFonts.HelveticaBold);
+      const label = measureLabel(a, p), size = 9, f = cache.fonts.helvB, tw = f.widthOfTextAtSize(label, size);
+      const [lx, ly] = labelAt(a, a.pts.map(q => [q[0], -q[1]]));   // the same spot as on screen, in page space
+      sp.drawText(label, { x: lx - ox - tw / 2, y: -ly - oy + 2, size, font: f, color: toRgb(a.color) });
+    }
   } else if (a.type === 'image') {
     let img = cache.imgs.get(a.src);
     if (!img) { const bytes = dataUrlBytes(a.src); img = a.src.startsWith('data:image/png') ? await sdoc.embedPng(bytes) : await sdoc.embedJpg(bytes); cache.imgs.set(a.src, img); }
@@ -2319,7 +2482,7 @@ async function drawAppearance(sdoc, sp, a, p, rect, cache) {
 function annotDict(ctx, a, rect, apRef, pageRef, p) {
   const base = {
     Type: 'Annot', Rect: rect, P: pageRef, F: 4, NM: PDFString.of(a.id), T: PDFHexString.fromText(a.author || authorName()),
-    M: pdfDate(a.modified || a.created), CreationDate: pdfDate(a.created || a.modified), Contents: PDFHexString.fromText(a[commentField(a)] || ''),
+    M: pdfDate(a.modified || a.created), CreationDate: pdfDate(a.created || a.modified), Contents: PDFHexString.fromText(a.measure ? [measureLabel(a), a.comment].filter(Boolean).join(' \u2014 ') : a[commentField(a)] || ''),
   };
   if (apRef) base.AP = ctx.obj({ N: apRef });
   const bs = w => ctx.obj({ W: r2(w), S: 'S' });
@@ -2346,7 +2509,7 @@ function replyDict(ctx, r, rect, parentRef, pageRef) {
 function refFromPdfjsId(id) { const m = /^(\d+)R(\d*)$/.exec(String(id || '')); return m ? PDFRef.of(+m[1], m[2] ? +m[2] : 0) : null; }
 // Writes the comment-type items as real PDF annotations. Each appearance is drawn with pdf-lib on its own page of a
 // scratch document; the pages are then embedded as form XObjects and used as the annotations' normal appearance.
-async function writeComments(doc, items) {
+async function writeComments(doc, items) {   // (items: the page's comment-type items, each { pg, p, a })
   if (!items.length) return;
   const ctx = doc.context, drawn = items.filter(it => it.a.type !== 'note' && it.a.type !== 'reply');
   const rects = new Map(items.map(it => [it, commentRect(it.a, it.p)]));
@@ -2373,7 +2536,14 @@ async function writeComments(doc, items) {
     it.pg.node.addAnnot(ctx.register(replyDict(ctx, { ...it.a, date: it.a.created }, it.a.rect, parent && ctx.lookup(parent) ? parent : null, it.pg.ref)));
   }
 }
-function measureEntries() { return {}; }
+// Measurement annotations: the scale and units as a /Measure dictionary, and the value as the comment text.
+function measureEntries(ctx, a) {
+  const u = a.measure.unit, k = UNIT_PER_PT[u] * a.measure.ratio, fmt = (unit, c) => ctx.obj({ Type: 'NumberFormat', U: PDFString.of(unit), C: c, D: 100 });
+  return {
+    IT: a.type === 'line' ? 'LineDimension' : a.closed ? 'PolygonDimension' : 'PolyLineDimension',
+    Measure: ctx.obj({ Type: 'Measure', Subtype: 'RL', R: PDFString.of(`1 ${u} = ${a.measure.ratio} ${u}`), X: [fmt(u, k)], D: [fmt(u, 1)], A: [fmt('sq ' + u, k)] }),
+  };
+}
 // A text box: frame, wrapped text and, for a callout, a leader line with an arrowhead at the point it names.
 async function drawTextboxAppearance(sdoc, sp, a, p, rect, cache) {
   const fontKey = FONT_CSS[a.font] ? a.font : 'helv', pad = 3;
@@ -2482,7 +2652,7 @@ async function buildPdf(opts = {}) {
       else await drawAnnot(base, pg, p, a, cache);
     }
   }
-  await writeComments(base, comments);
+  if (opts.noComments) stripComments(base); else await writeComments(base, comments);
   if (S.meta) { const m = S.meta; base.setTitle(m.title); base.setAuthor(m.author); base.setSubject(m.subject); base.setKeywords(m.keywords ? m.keywords.split(/\s*[,;]\s*/).filter(Boolean) : []); }
   base.setModificationDate(new Date());
   if (opts.flatten) flattenDoc(base);
@@ -2587,14 +2757,14 @@ function clearPrint() {
   for (const u of printPrep?.urls || []) URL.revokeObjectURL(u);
   printPrep = null; printRoot.replaceChildren();
 }
-async function renderForPrint() {
-  const bytes = await buildPdf();
+async function renderForPrint(po) {
+  const bytes = await buildPdf({ noComments: !po.comments });
   // a copy: pdf.js takes over the buffer it is given, and with no edits buildPdf returns the open document's own bytes
   const pdf = await pdfjsLib.getDocument({ data: bytes.slice(), isEvalSupported: false, enableXfa: false, maxImageSize: 64 * 1024 * 1024 }).promise;
   const urls = [];
   try {
     const pages = [];
-    for (let i = 1; i <= pdf.numPages; i++) pages.push(await pdf.getPage(i));
+    for (const i of po.pages) pages.push(await pdf.getPage(i + 1));
     const isLand = pg => { const v = pg.getViewport({ scale: 1 }); return v.width > v.height; };
     // an all-landscape document prints on landscape sheets; in a mixed one, landscape pages turn to fit portrait sheets
     const landscape = pages.every(isLand);
@@ -2611,7 +2781,8 @@ async function renderForPrint() {
       const blob = await new Promise((res, rej) => c.toBlob(b => b ? res(b) : rej(new Error('A page could not be prepared for printing.')), 'image/png'));
       c.width = c.height = 0;
       const url = URL.createObjectURL(blob); urls.push(url);
-      const img = h('img', { src: url, alt: '' });
+      const img = h('img', { src: url, alt: '', class: po.actual ? 'actual' : null });
+      if (po.actual) { const v1 = page.getViewport({ scale: 1, rotation }); Object.assign(img.style, { width: v1.width / 72 + 'in', height: v1.height / 72 + 'in' }); }
       await img.decode();   // a print can start before an image has decoded and leave its sheet blank
       nodes.push(h('div', { class: 'print-page' }, img));
       page.cleanup();
@@ -2620,24 +2791,62 @@ async function renderForPrint() {
   } catch (e) { for (const u of urls) URL.revokeObjectURL(u); throw e; }
   finally { pdf.destroy().catch(() => {}); }
 }
+let lastPrintOpts = { which: 'all', range: '', comments: true, actual: false };
+// Inkwell's print options, before the system print dialog: which pages, comments or not, fit or actual size.
+async function printOptions() {
+  const o = lastPrintOpts, n = S.pages.length;
+  const radio = (name, value, label, on) => { const r = h('input', { type: 'radio', name, value }); r.checked = on; return [r, h('label', {}, r, label)]; };
+  const [rAll, lAll] = radio('pw', 'all', `All ${n} pages`, o.which === 'all'), [rCur, lCur] = radio('pw', 'current', `This page (${S.cur + 1})`, o.which === 'current'), [rRange, lRange] = radio('pw', 'range', 'Pages:', o.which === 'range');
+  const range = h('input', { type: 'text', value: o.range || `1-${n}`, 'aria-label': 'Pages to print, for example 1-3, 5' });
+  range.addEventListener('focus', () => { rRange.checked = true; });
+  const com = h('input', { type: 'checkbox' }); com.checked = o.comments;
+  const [rFit, lFit] = radio('ps', 'fit', 'Fit to the paper', !o.actual), [rAct, lAct] = radio('ps', 'actual', 'Actual size', o.actual);
+  lRange.append(range);
+  const v = await dialog({
+    title: 'Print', body: h('div', { class: 'stack' },
+      h('div', { class: 'label', text: 'Pages' }), h('div', { class: 'choice' }, lAll, lCur, lRange),
+      h('div', { class: 'label', text: 'Size' }), h('div', { class: 'choice' }, lFit, lAct),
+      h('label', { class: 'check' }, com, 'Print comments and markup'),
+      h('p', { class: 'fine', text: 'Copies, paper and the printer are chosen in the next dialog.' })),
+    buttons: [{ label: 'Cancel', value: null }, { label: 'Print', value: 'ok', primary: true }],
+  });
+  if (v !== 'ok') return null;
+  const which = rCur.checked ? 'current' : rRange.checked ? 'range' : 'all';
+  const pages = which === 'current' ? [S.cur] : which === 'range' ? parseRange(range.value, n) : [...Array(n).keys()];
+  if (!pages?.length) { toast(`"${range.value}" is not a page range in this ${n}-page document. Use numbers like 1-3, 5.`, 'error'); return null; }
+  lastPrintOpts = { which, range: range.value, comments: com.checked, actual: rAct.checked };
+  return { pages, comments: com.checked, actual: rAct.checked };
+}
+// "1-3, 5, 8-" -> zero-based page indices, in order, without repeats; null if any part is not a range in 1..n.
+function parseRange(text, n) {
+  const out = [], seen = new Set();
+  for (const part of text.split(/[,;]/).map(x => x.trim()).filter(Boolean)) {
+    const m = /^(\d*)\s*(?:[-\u2013]\s*(\d*))?$/.exec(part); if (!m || (!m[1] && !m[2])) return null;
+    const a = m[1] ? +m[1] : 1, b = part.includes('-') || part.includes('\u2013') ? (m[2] ? +m[2] : n) : a;
+    if (a < 1 || b > n || a > b) return null;
+    for (let i = a; i <= b; i++) if (!seen.has(i)) { seen.add(i); out.push(i - 1); }
+  }
+  return out;
+}
 async function printPdf() {
   if (!printFn || printing || saving) return;
   if (!S.pages.length) { toast('Open a PDF to print it.'); return; }
   endTransientEdits();
+  const po = await printOptions(); if (!po) return;
   printing = true; $('#btnPrint').disabled = true; $('#btnSave').disabled = true;
-  const pages = S.pages, rev = editRev;
+  const pages = S.pages, rev = editRev, okey = JSON.stringify(po);
   try {
-    if (!printPrep || printPrep.pages !== pages || printPrep.rev !== rev) {
+    if (!printPrep || printPrep.pages !== pages || printPrep.rev !== rev || printPrep.okey !== okey) {
       clearPrint();
       setBusy(true, 'Preparing to print\u2026');
       try {
-        const r = await renderForPrint();
+        const r = await renderForPrint(po);
         if (S.pages !== pages || editRev !== rev) {   // edited, undone or replaced while rendering: never print the old version
           for (const u of r.urls) URL.revokeObjectURL(u);
           toast('The document changed while it was being prepared. Click Print again.');
           return;
         }
-        printPrep = { pages, rev, urls: r.urls, count: r.nodes.length };
+        printPrep = { pages, rev, okey, urls: r.urls, count: r.nodes.length };
         printRoot.replaceChildren(...r.nodes);
         printPageSheet.replaceSync(r.landscape ? '@page{size:landscape;margin:0}' : '@page{margin:0}');
       } finally { setBusy(false); }
@@ -2774,6 +2983,7 @@ document.addEventListener('selectionchange', () => { if (!selMenu.hidden && getS
 
 for (const b of $$('#tools [data-tool]')) b.addEventListener('click', () => setTool(b.dataset.tool));
 for (const b of $$('#optTextbox [data-tb]')) b.addEventListener('click', () => { S.tbKind = b.dataset.tb; if (S.tool !== 'textbox') setTool('textbox'); else updateOptions(); });
+for (const b of $$('#optMeasure [data-measure]')) b.addEventListener('click', () => { if (S.poly) finishPoly(); S.measureKind = b.dataset.measure; if (S.tool !== 'measure') setTool('measure'); else updateOptions(); });
 for (const b of $$('#optMark [data-markkind]')) b.addEventListener('click', () => { S.markKind = b.dataset.markkind; if (S.tool !== 'mark') setTool('mark'); else updateOptions(); });
 $('#btnStamp').addEventListener('click', openStamps);
 $('#btnInitials').addEventListener('click', () => openSignature(null, 'initials'));
@@ -2831,6 +3041,9 @@ document.addEventListener('keydown', e => {
   if (mod && e.shiftKey && (e.key === '+' || e.key === '=' || e.key === '_' || e.key === '-')) { e.preventDefault(); rotateView(e.key === '-' || e.key === '_' ? -90 : 90); return; }
   if (mod && k === 'l') { e.preventDefault(); S.present ? exitFullScreen() : enterFullScreen(); return; }
   if (mod && k === 'd' && S.pages.length) { e.preventDefault(); showProperties(); return; }
+  if (mod && k === 'k') { e.preventDefault(); showPreferences(); return; }
+  if (mod && e.shiftKey && (k === 'v' || k === 'b') && S.pages.length) { e.preventDefault(); readAloud(k === 'b'); return; }
+  if (mod && e.shiftKey && k === 'e' && speech.on) { e.preventDefault(); stopReading(); return; }
   if (!mod && !e.altKey && e.key === '?') { e.preventDefault(); showShortcuts(); return; }
   if (mod && k === 'h') { e.preventDefault(); toggleReadMode(); return; }
   if (e.altKey && !mod && (e.key === 'ArrowLeft' || e.key === 'ArrowRight')) { e.preventDefault(); e.key === 'ArrowLeft' ? prevView() : nextView(); return; }
@@ -2858,7 +3071,7 @@ document.addEventListener('keydown', e => {
     } else commitAnnots(p.key, pg => { pg.annots = pg.annots.map(x => x.id === a.id ? na : x); });
     lastNudge = { id: a.id, t: now }; return;
   }
-  const map = { z: 'marquee', v: 'select', h: 'hand', t: 'text', u: 'highlight', d: 'draw', r: 'shape', x: 'textbox', k: 'mark', w: 'whiteout', n: 'note' };
+  const map = { m: 'measure', z: 'marquee', v: 'select', h: 'hand', t: 'text', u: 'highlight', d: 'draw', r: 'shape', x: 'textbox', k: 'mark', w: 'whiteout', n: 'note' };
   if (map[k] && S.pages.length) { setTool(map[k]); return; }
   if (k === 's' && S.pages.length) openSignature();
   if (k === 'i' && S.pages.length) openSignature(null, 'initials');
@@ -2977,6 +3190,7 @@ const COMMANDS = {
   'prev-page': () => pageStep(-1), 'next-page': () => pageStep(1), 'go-to-page': () => { $('#pageNum').focus(); $('#pageNum').select(); },
   'clear-recent': () => native?.recent.clear().then(() => { if (!S.pages.length) showHome(); }),
   'comments-panel': () => setCommentsOpen(!commentsOpen),
+  preferences: () => showPreferences(), 'read-aloud': () => speech.on ? stopReading() : readAloud(false),
   properties: () => showProperties(), 'export-text': () => exportText(), 'save-flattened': () => saveFlattened(), shortcuts: () => showShortcuts(), about: () => showAbout(),
 };
 function runCommand(cmd) {
@@ -3020,6 +3234,7 @@ async function showHome() {
   updateTitle();
 }
 async function init() {
+  applyPrefs();
   const lay = lsGet('inkwell.layout'); if (['single', 'continuous', 'two', 'two-continuous'].includes(lay)) S.layout = lay;
   S.cover = lsGet('inkwell.cover') === true; if (lsGet('inkwell.fieldHighlight') === false) viewer.classList.add('no-field-hl'); pagesEl.dataset.layout = S.layout; pagesEl.classList.toggle('cover', S.cover && isTwo());
   setSidebar(!narrow());

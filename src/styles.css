@@ -356,6 +356,20 @@ html.reading .toolbar,html.reading .sidebar,html.reading .cpanel,html.reading cl
 .keys td:last-child{white-space:nowrap;text-align:right;color:var(--muted)}
 .keys kbd{font:inherit;font-size:12px;border:1px solid var(--line);border-bottom-width:2px;border-radius:5px;padding:0 5px;background:var(--chrome-2);color:var(--text)}
 
+/* read aloud, measurements, print options, preferences */
+.readbar{position:fixed;left:16px;bottom:calc(76px + env(safe-area-inset-bottom,0px));z-index:60;display:flex;align-items:center;gap:8px;padding:6px 8px 6px 12px;background:var(--chrome);border:1px solid var(--line);border-radius:12px;box-shadow:0 10px 30px var(--shadow)}
+.m-label{font:600 10px var(--font-ui);paint-order:stroke;stroke:#fff;stroke-width:3px;stroke-linejoin:round;pointer-events:none}
+.print-page img.actual{max-width:none;max-height:none}
+.formgrid{display:grid;grid-template-columns:max-content minmax(0,1fr);gap:10px 14px;align-items:center}
+.formgrid > .label{grid-column:1 / -1;margin-top:6px}
+.formgrid select,.formgrid input[type="text"],.formgrid input[type="number"]{height:32px;border:1px solid var(--line);border-radius:8px;background:var(--chrome-2);color:var(--text);padding:0 8px;font:inherit;min-width:0}
+.formgrid .inline{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+.formgrid .inline input[type="number"]{width:84px}
+.formgrid input[type="range"]{width:100%;accent-color:var(--ink)}
+.choice{display:flex;flex-direction:column;gap:6px}
+.choice label{display:flex;align-items:center;gap:8px}
+.choice input[type="radio"],.choice input[type="checkbox"]{accent-color:var(--ink)}
+
 .stack{display:flex;flex-direction:column;gap:12px}
 /* the desktop app's home screen */
 .empty.home{max-width:600px}

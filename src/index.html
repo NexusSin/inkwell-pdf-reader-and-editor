@@ -39,6 +39,9 @@
   <symbol id="i-clip" viewBox="0 0 24 24"><path d="M19 11.5l-7.2 7.2a4.5 4.5 0 0 1-6.4-6.4l7.8-7.8a3 3 0 0 1 4.2 4.2l-7.6 7.6a1.5 1.5 0 0 1-2.1-2.1l7-7"/></symbol>
   <symbol id="i-layers" viewBox="0 0 24 24"><path d="M12 4l8.5 4.5L12 13 3.5 8.5zM3.5 12.5L12 17l8.5-4.5M3.5 16.5L12 21l8.5-4.5"/></symbol>
   <symbol id="i-chev" viewBox="0 0 24 24"><path d="M9 6l6 6-6 6"/></symbol>
+  <symbol id="i-ruler" viewBox="0 0 24 24"><path d="M3.5 15.5l12-12 5 5-12 12zM7 12l2 2M10 9l2 2M13 6l2 2"/></symbol>
+  <symbol id="i-speaker" viewBox="0 0 24 24"><path d="M4 9.5h3.5L12 5.5v13l-4.5-4H4zM15.5 9a4 4 0 0 1 0 6M18 6.5a7.5 7.5 0 0 1 0 11"/></symbol>
+  <symbol id="i-gear" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M12 3.5v2.2M12 18.3v2.2M3.5 12h2.2M18.3 12h2.2M6 6l1.6 1.6M16.4 16.4L18 18M6 18l1.6-1.6M16.4 7.6L18 6"/></symbol>
   <symbol id="i-open" viewBox="0 0 24 24"><path d="M3 7.5A2 2 0 0 1 5 5.5h4l2 2h8a2 2 0 0 1 2 2V17a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></symbol>
   <symbol id="i-save" viewBox="0 0 24 24"><path d="M12 4v11M7 10.5l5 5 5-5M5 20h14"/></symbol>
   <symbol id="i-print" viewBox="0 0 24 24"><path d="M7 8.5V3.5h10v5M7 17H5a2 2 0 0 1-2-2v-4.5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2V15a2 2 0 0 1-2 2h-2"/><rect x="7" y="13.5" width="10" height="7" rx="1"/></symbol>
@@ -112,6 +115,7 @@
       <button class="btn" type="button" id="btnDate" aria-pressed="false" title="Stamp today's date" aria-label="Stamp today's date"><svg class="i"><use href="#i-date"/></svg><span class="tool-label">Date</span></button>
       <button class="btn" type="button" id="btnImage" aria-pressed="false" title="Insert an image" aria-label="Insert image"><svg class="i"><use href="#i-image"/></svg><span class="tool-label">Image</span></button>
       <button class="btn" type="button" data-tool="whiteout" aria-pressed="false" title="Whiteout (W). Covers content with white; the text underneath stays in the file, so this is not redaction." aria-label="Whiteout"><svg class="i"><use href="#i-whiteout"/></svg><span class="tool-label">Whiteout</span></button>
+      <button class="btn" type="button" data-tool="measure" aria-pressed="false" title="Measure distance, perimeter or area (M)" aria-label="Measure"><svg class="i"><use href="#i-ruler"/></svg><span class="tool-label">Measure</span></button>
       <button class="btn signbtn" type="button" id="btnSign" aria-pressed="false" title="Sign (S)"><svg class="i"><use href="#i-sign"/></svg><span>Sign</span></button>
       <button class="btn" type="button" id="btnInitials" aria-pressed="false" title="Initials (I)" aria-label="Initials"><span class="initials-ico" aria-hidden="true">AB</span><span class="tool-label">Initials</span></button>
     </div>
@@ -131,6 +135,11 @@
       <div class="seg mini" id="optTextbox" role="group" aria-label="Kind of text box" hidden>
         <button class="btn" type="button" data-tb="box" title="Text box: drag to size it, or click" aria-label="Text box"><svg class="i"><use href="#i-textbox"/></svg></button>
         <button class="btn" type="button" data-tb="callout" title="Callout: press where the arrow points, drag to where the box goes" aria-label="Callout"><svg class="i"><use href="#i-callout"/></svg></button>
+      </div>
+      <div class="seg mini" id="optMeasure" role="group" aria-label="Measurement" hidden>
+        <button class="btn" type="button" data-measure="distance" title="Distance: drag from one point to another" aria-label="Distance"><svg class="i"><use href="#i-line"/></svg></button>
+        <button class="btn" type="button" data-measure="perimeter" title="Perimeter: click each point, double-click to finish" aria-label="Perimeter"><svg class="i"><use href="#i-polyline"/></svg></button>
+        <button class="btn" type="button" data-measure="area" title="Area: click each corner, double-click to finish" aria-label="Area"><svg class="i"><use href="#i-polygon"/></svg></button>
       </div>
       <div class="seg mini" id="optMark" role="group" aria-label="Mark" hidden>
         <button class="btn" type="button" data-markkind="check" title="Check mark" aria-label="Check mark"><svg class="i"><use href="#i-check"/></svg></button>
@@ -208,6 +217,11 @@
 </div>
 
 <button class="btn outline sm exit-read" id="btnExitRead" type="button" hidden>Exit read mode</button>
+<div class="readbar" id="readBar" role="region" aria-label="Read aloud" hidden>
+  <svg class="i" aria-hidden="true"><use href="#i-speaker"/></svg><span id="readStatus" aria-live="polite">Reading</span>
+  <button class="btn sm" type="button" id="readPause">Pause</button>
+  <button class="btn sm" type="button" id="readStop">Stop</button>
+</div>
 
 <div class="selmenu" id="selMenu" role="toolbar" aria-label="Selected text" hidden>
   <button class="btn sm" type="button" data-mark="highlight"><svg class="i"><use href="#i-highlight"/></svg>Highlight</button>
