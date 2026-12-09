@@ -1,0 +1,208 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Inkwell PDF</title>
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="claude:viewport-fit-sides" content="cover">
+<!-- As a claude.ai artifact, Inkwell is installable from the Claude desktop app and needs no desktop permissions. -->
+<script type="application/json" id="claude-artifacts-manifest">{"permissions": []}</script>
+<link rel="stylesheet" href="vendor/fonts/fonts.css">
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+<svg class="sprite" aria-hidden="true" focusable="false">
+  <symbol id="i-file" viewBox="0 0 24 24"><path d="M6 3h8l4 4v14H6zM14 3v4h4M9 12h6M9 16h6"/></symbol>
+  <symbol id="i-open" viewBox="0 0 24 24"><path d="M3 7.5A2 2 0 0 1 5 5.5h4l2 2h8a2 2 0 0 1 2 2V17a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></symbol>
+  <symbol id="i-save" viewBox="0 0 24 24"><path d="M12 4v11M7 10.5l5 5 5-5M5 20h14"/></symbol>
+  <symbol id="i-print" viewBox="0 0 24 24"><path d="M7 8.5V3.5h10v5M7 17H5a2 2 0 0 1-2-2v-4.5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2V15a2 2 0 0 1-2 2h-2"/><rect x="7" y="13.5" width="10" height="7" rx="1"/></symbol>
+  <symbol id="i-desktop" viewBox="0 0 24 24"><rect x="3.5" y="4.5" width="17" height="11.5" rx="2"/><path d="M9 20h6M12 16v4"/></symbol>
+  <symbol id="i-undo" viewBox="0 0 24 24"><path d="M9 14L4 9l5-5M4 9h10.5a5.5 5.5 0 0 1 0 11H11"/></symbol>
+  <symbol id="i-redo" viewBox="0 0 24 24"><path d="M15 14l5-5-5-5M20 9H9.5a5.5 5.5 0 0 0 0 11H13"/></symbol>
+  <symbol id="i-up" viewBox="0 0 24 24"><path d="M6 15l6-6 6 6"/></symbol>
+  <symbol id="i-down" viewBox="0 0 24 24"><path d="M6 9l6 6 6-6"/></symbol>
+  <symbol id="i-minus" viewBox="0 0 24 24"><path d="M5 12h14"/></symbol>
+  <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+  <symbol id="i-sidebar" viewBox="0 0 24 24"><rect x="3.5" y="4.5" width="17" height="15" rx="2"/><path d="M9.5 4.5v15"/></symbol>
+  <symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="6"/><path d="M20 20l-4.5-4.5"/></symbol>
+  <symbol id="i-select" viewBox="0 0 24 24"><path d="M6 3.5l12 7.2-5.2 1.6-2.3 5.2z"/></symbol>
+  <symbol id="i-text" viewBox="0 0 24 24"><path d="M5 7V5h14v2M12 5v14M9 19h6"/></symbol>
+  <symbol id="i-highlight" viewBox="0 0 24 24"><path d="M14.5 4.5l5 5-7.5 7.5-5-5zM7 12l-2.5 5.5L7 20l5-3M4 21h7"/></symbol>
+  <symbol id="i-draw" viewBox="0 0 24 24"><path d="M4 20l1-4.5L16.5 4l3.5 3.5L8.5 19zM14 6.5l3.5 3.5"/></symbol>
+  <symbol id="i-rect" viewBox="0 0 24 24"><rect x="4" y="6" width="16" height="12" rx="1.5"/></symbol>
+  <symbol id="i-whiteout" viewBox="0 0 24 24"><path d="M15.5 4.5l4 4-9 9h-4l-2-2a1.5 1.5 0 0 1 0-2.1zM9.5 10.5l5 5M10 20h10"/></symbol>
+  <symbol id="i-note" viewBox="0 0 24 24"><path d="M5 5h14v10h-8l-4.5 4v-4H5z"/></symbol>
+  <symbol id="i-image" viewBox="0 0 24 24"><rect x="3.5" y="5" width="17" height="14" rx="2"/><circle cx="9" cy="10" r="1.6"/><path d="M3.5 17l5-4.5 4 3.5 3-2.5 5 4"/></symbol>
+  <symbol id="i-sign" viewBox="0 0 24 24"><path d="M3 16c2.5 0 3.5-9 6-9 2 0-.5 9 2 9 1.6 0 2.3-4 4-4 1.3 0 1.2 2.5 2.6 2.5 1 0 1.6-.8 2.4-1.5M3 20.5h18"/></symbol>
+  <symbol id="i-date" viewBox="0 0 24 24"><rect x="4" y="5.5" width="16" height="14.5" rx="2"/><path d="M4 10h16M8.5 3.5v4M15.5 3.5v4"/></symbol>
+  <symbol id="i-rotate" viewBox="0 0 24 24"><path d="M19.5 12a7.5 7.5 0 1 1-2.2-5.3M19.5 4v5h-5"/></symbol>
+  <symbol id="i-trash" viewBox="0 0 24 24"><path d="M4.5 7h15M9.5 7V4.5h5V7M6.5 7l1 13h9l1-13"/></symbol>
+  <symbol id="i-file-plus" viewBox="0 0 24 24"><path d="M6 3h8l4 4v14H6zM14 3v4h4M12 11v6M9 14h6"/></symbol>
+  <symbol id="i-page-plus" viewBox="0 0 24 24"><rect x="6" y="3" width="12" height="18" rx="1.5"/><path d="M12 9v6M9 12h6"/></symbol>
+  <symbol id="i-close" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></symbol>
+  <symbol id="i-copy" viewBox="0 0 24 24"><rect x="8.5" y="8.5" width="11" height="11" rx="2"/><path d="M15.5 8.5V5a1.5 1.5 0 0 0-1.5-1.5H5A1.5 1.5 0 0 0 3.5 5v9A1.5 1.5 0 0 0 5 15.5h3.5"/></symbol>
+  <symbol id="i-underline" viewBox="0 0 24 24"><path d="M7 4v7a5 5 0 0 0 10 0V4M5 20h14"/></symbol>
+  <symbol id="i-strike" viewBox="0 0 24 24"><path d="M4 12h16M16.5 7.5C16 5.5 14.3 4.5 12 4.5c-2.8 0-4.5 1.4-4.5 3.4M7.5 16c.4 2.2 2.2 3.5 4.7 3.5 2.8 0 4.6-1.5 4.6-3.6"/></symbol>
+</svg>
+
+<div class="app" id="app">
+  <claude-header class="topbar">
+    <button class="btn icon" id="btnSidebar" type="button" aria-label="Pages panel" aria-pressed="true" title="Pages panel"><svg class="i"><use href="#i-sidebar"/></svg></button>
+    <div class="brand"><span class="mark">Inkwell</span><span class="drop" aria-hidden="true"></span></div>
+    <div class="file">
+      <span class="file-name" id="fileName">No document</span>
+      <span class="chip" id="sampleChip" hidden>Sample</span>
+      <span class="dirty" id="dirtyDot" hidden title="Unsaved changes" role="img" aria-label="Unsaved changes"></span>
+    </div>
+    <span class="status" id="status" aria-live="polite"></span>
+    <div class="spacer"></div>
+    <div class="group">
+      <button class="btn icon" id="btnUndo" type="button" aria-label="Undo" title="Undo (Ctrl+Z)" disabled><svg class="i"><use href="#i-undo"/></svg></button>
+      <button class="btn icon" id="btnRedo" type="button" aria-label="Redo" title="Redo (Ctrl+Shift+Z)" disabled><svg class="i"><use href="#i-redo"/></svg></button>
+      <button class="btn icon" id="btnSearch" type="button" aria-label="Find in document" title="Find (Ctrl+F)"><svg class="i"><use href="#i-search"/></svg></button>
+    </div>
+    <button class="btn outline hasl" id="btnApp" type="button" hidden title="Install Inkwell as a desktop app" aria-label="Install as app"><svg class="i"><use href="#i-desktop"/></svg><span class="lbl">Install app</span></button>
+    <button class="btn outline hasl" id="btnOpen" type="button" title="Open a PDF (Ctrl+O)" aria-label="Open a PDF"><svg class="i"><use href="#i-open"/></svg><span class="lbl">Open</span></button>
+    <button class="btn outline hasl" id="btnPrint" type="button" hidden title="Print (Ctrl+P)" aria-label="Print"><svg class="i"><use href="#i-print"/></svg><span class="lbl">Print</span></button>
+    <button class="btn primary hasl" id="btnSave" type="button" title="Save a copy with your changes (Ctrl+S)" aria-label="Save PDF"><svg class="i"><use href="#i-save"/></svg><span class="lbl">Save PDF</span></button>
+  </claude-header>
+
+  <div class="toolbar" role="toolbar" aria-label="Editing tools">
+    <div class="seg" id="tools">
+      <button class="btn" type="button" data-tool="select" aria-pressed="true" title="Select and move (V)" aria-label="Select"><svg class="i"><use href="#i-select"/></svg><span class="tool-label">Select</span></button>
+      <button class="btn" type="button" data-tool="text" aria-pressed="false" title="Add text (T)" aria-label="Add text"><svg class="i"><use href="#i-text"/></svg><span class="tool-label">Text</span></button>
+      <button class="btn" type="button" data-tool="highlight" aria-pressed="false" title="Highlight an area (H). To highlight words, select them with the Select tool." aria-label="Highlight"><svg class="i"><use href="#i-highlight"/></svg><span class="tool-label">Highlight</span></button>
+      <button class="btn" type="button" data-tool="draw" aria-pressed="false" title="Draw freehand (D)" aria-label="Draw"><svg class="i"><use href="#i-draw"/></svg><span class="tool-label">Draw</span></button>
+      <button class="btn" type="button" data-tool="rect" aria-pressed="false" title="Box (R)" aria-label="Box"><svg class="i"><use href="#i-rect"/></svg><span class="tool-label">Box</span></button>
+      <button class="btn" type="button" data-tool="whiteout" aria-pressed="false" title="Whiteout (W). Covers content with white; the text underneath stays in the file." aria-label="Whiteout"><svg class="i"><use href="#i-whiteout"/></svg><span class="tool-label">Whiteout</span></button>
+      <button class="btn" type="button" data-tool="note" aria-pressed="false" title="Comment (N)" aria-label="Comment"><svg class="i"><use href="#i-note"/></svg><span class="tool-label">Comment</span></button>
+      <button class="btn" type="button" id="btnImage" aria-pressed="false" title="Insert an image" aria-label="Insert image"><svg class="i"><use href="#i-image"/></svg><span class="tool-label">Image</span></button>
+      <button class="btn" type="button" id="btnDate" aria-pressed="false" title="Stamp today's date" aria-label="Stamp today's date"><svg class="i"><use href="#i-date"/></svg><span class="tool-label">Date</span></button>
+      <button class="btn signbtn" type="button" id="btnSign" aria-pressed="false" title="Sign (S)"><svg class="i"><use href="#i-sign"/></svg><span>Sign</span></button>
+    </div>
+    <div class="opts" id="opts" hidden>
+      <div class="swatches" id="swatches" role="radiogroup" aria-label="Color"></div>
+      <label class="opt" id="optSizeWrap"><span id="optSizeLabel">Size</span><select id="optSize"></select></label>
+      <label class="opt" id="optFontWrap"><span>Font</span><select id="optFont"><option value="helv">Sans</option><option value="times">Serif</option><option value="cour">Mono</option></select></label>
+    </div>
+  </div>
+
+  <div class="workspace">
+    <aside class="sidebar" id="sidebar" aria-label="Pages">
+      <div class="side-head">
+        <h2>Pages</h2>
+        <div class="group">
+          <button class="btn icon sm" id="btnBlank" type="button" aria-label="Insert a blank page after the current page" title="Insert blank page"><svg class="i"><use href="#i-page-plus"/></svg></button>
+          <button class="btn icon sm" id="btnAppend" type="button" aria-label="Insert pages from another PDF after the current page" title="Insert pages from another PDF"><svg class="i"><use href="#i-file-plus"/></svg></button>
+        </div>
+      </div>
+      <ol class="thumbs" id="thumbs"></ol>
+    </aside>
+    <div class="stage">
+    <main class="viewer" id="viewer" data-tool="select" tabindex="-1" aria-label="Document">
+      <div class="pages" id="pages"></div>
+    </main>
+    <div class="pagebar" role="toolbar" aria-label="Pages and zoom">
+      <button class="btn icon sm" id="btnPrev" type="button" aria-label="Previous page" title="Previous page"><svg class="i"><use href="#i-up"/></svg></button>
+      <label class="pagebox"><input id="pageNum" inputmode="numeric" aria-label="Page number" value="1"><span>of <span id="pageCount">0</span></span></label>
+      <button class="btn icon sm" id="btnNext" type="button" aria-label="Next page" title="Next page"><svg class="i"><use href="#i-down"/></svg></button>
+      <div class="vrule" aria-hidden="true"></div>
+      <button class="btn icon sm" id="btnZoomOut" type="button" aria-label="Zoom out" title="Zoom out (Ctrl and minus)"><svg class="i"><use href="#i-minus"/></svg></button>
+      <select class="zoomsel" id="zoomSel" aria-label="Zoom">
+        <option value="auto">Automatic</option><option value="width">Fit width</option><option value="page">Fit page</option>
+        <option value="0.5">50%</option><option value="0.75">75%</option><option value="1">100%</option><option value="1.25">125%</option><option value="1.5">150%</option><option value="2">200%</option><option value="3">300%</option><option value="4">400%</option>
+        <option value="custom" id="zoomCustom" hidden></option>
+      </select>
+      <button class="btn icon sm" id="btnZoomIn" type="button" aria-label="Zoom in" title="Zoom in (Ctrl and plus)"><svg class="i"><use href="#i-plus"/></svg></button>
+    </div>
+    <div class="busy-bar" id="busyBar" hidden></div>
+    <div class="searchbar" id="searchbar" role="search" hidden>
+      <input id="searchInput" type="search" placeholder="Find in document" aria-label="Find in document" autocomplete="off">
+      <span class="count" id="searchCount" aria-live="polite"></span>
+      <button class="btn icon sm" id="searchPrev" type="button" aria-label="Previous match"><svg class="i"><use href="#i-up"/></svg></button>
+      <button class="btn icon sm" id="searchNext" type="button" aria-label="Next match"><svg class="i"><use href="#i-down"/></svg></button>
+      <button class="btn icon sm" id="searchClose" type="button" aria-label="Close search"><svg class="i"><use href="#i-close"/></svg></button>
+    </div>
+    <div class="drop-hint" id="dropHint" hidden>Drop a PDF to open it, or an image to place it</div>
+    </div>
+  </div>
+</div>
+
+<div class="selmenu" id="selMenu" role="toolbar" aria-label="Selected text" hidden>
+  <button class="btn sm" type="button" data-mark="highlight"><svg class="i"><use href="#i-highlight"/></svg>Highlight</button>
+  <button class="btn sm" type="button" data-mark="underline" aria-label="Underline" title="Underline"><svg class="i"><use href="#i-underline"/></svg></button>
+  <button class="btn sm" type="button" data-mark="strike" aria-label="Strike through" title="Strike through"><svg class="i"><use href="#i-strike"/></svg></button>
+  <button class="btn sm" type="button" data-mark="copy" aria-label="Copy text" title="Copy"><svg class="i"><use href="#i-copy"/></svg></button>
+</div>
+
+<div class="toasts" id="toasts" aria-live="polite"></div>
+
+<!-- signature dialog -->
+<div class="modal" id="sigModal" hidden>
+  <div class="sheet" role="dialog" aria-modal="true" aria-labelledby="sigTitle">
+    <div class="sheet-head">
+      <h2 id="sigTitle">Add your signature</h2>
+      <button class="btn icon" type="button" data-close aria-label="Close"><svg class="i"><use href="#i-close"/></svg></button>
+    </div>
+    <div id="savedWrap" hidden>
+      <div class="label">Saved on this device</div>
+      <div class="saved mt10" id="savedSigs"></div>
+    </div>
+    <div class="tabs" role="tablist" aria-label="Signature method">
+      <button class="btn sm" type="button" role="tab" id="tab-draw" aria-controls="panel-draw" aria-selected="true" data-tab="draw">Draw</button>
+      <button class="btn sm" type="button" role="tab" id="tab-type" aria-controls="panel-type" aria-selected="false" data-tab="type">Type</button>
+      <button class="btn sm" type="button" role="tab" id="tab-upload" aria-controls="panel-upload" aria-selected="false" data-tab="upload">Upload</button>
+    </div>
+    <section id="panel-draw" role="tabpanel" aria-labelledby="tab-draw" class="sigpanel">
+      <div class="pad" id="pad"><span class="hint" id="padHint">Sign here with your mouse, finger or stylus</span><span class="xmark" aria-hidden="true">&times;</span><div class="baseline"></div><canvas id="padCanvas" aria-label="Signature drawing area"></canvas></div>
+      <div class="row mt10">
+        <div class="inkpick" id="inkPick" role="radiogroup" aria-label="Ink color"></div>
+        <div class="spacer"></div>
+        <button class="btn sm outline" type="button" id="padClear">Clear</button>
+      </div>
+    </section>
+    <section id="panel-type" role="tabpanel" aria-labelledby="tab-type" class="sigpanel" hidden>
+      <input class="field-input" id="sigName" type="text" placeholder="Type your full name" aria-label="Your name" autocomplete="name">
+      <div class="fontpick mt10" id="fontPick"></div>
+    </section>
+    <section id="panel-upload" role="tabpanel" aria-labelledby="tab-upload" class="sigpanel" hidden>
+      <label class="upload-drop" id="uploadDrop"><input type="file" id="sigFile" accept="image/*" hidden><span id="uploadText">Choose a photo or scan of your signature</span></label>
+      <label class="check mt10"><input type="checkbox" id="sigKnockout" checked>Remove the white background</label>
+    </section>
+    <p class="fine">Inkwell adds your signature to the page as an image, the way fill-and-sign tools do. It is not a certificate-based digital signature.</p>
+    <div class="sheet-foot">
+      <label class="check"><input type="checkbox" id="sigRemember">Remember on this device</label>
+      <div class="spacer"></div>
+      <button class="btn outline" type="button" data-close>Cancel</button>
+      <button class="btn primary" type="button" id="sigUse">Place signature</button>
+    </div>
+  </div>
+</div>
+
+<!-- password dialog -->
+<div class="modal" id="pwModal" hidden>
+  <form class="sheet small" role="dialog" aria-modal="true" aria-labelledby="pwTitle" id="pwForm">
+    <div class="sheet-head"><h2 id="pwTitle">Password required</h2></div>
+    <p id="pwMsg"></p>
+    <input class="field-input" id="pwInput" type="password" aria-label="Password" autocomplete="off">
+    <div class="sheet-foot"><div class="spacer"></div><button class="btn outline" type="button" data-close>Cancel</button><button class="btn primary" type="submit">Open</button></div>
+  </form>
+</div>
+
+<!-- confirm dialog -->
+<div class="modal" id="cfModal" hidden>
+  <div class="sheet small" role="alertdialog" aria-modal="true" aria-labelledby="cfTitle" aria-describedby="cfBody">
+    <div class="sheet-head"><h2 id="cfTitle"></h2></div>
+    <p id="cfBody"></p>
+    <div class="sheet-foot"><div class="spacer"></div><button class="btn outline" type="button" data-close>Cancel</button><button class="btn primary" type="button" id="cfOk">OK</button></div>
+  </div>
+</div>
+
+<input type="file" id="openInput" accept="application/pdf,.pdf" hidden>
+<input type="file" id="appendInput" accept="application/pdf,.pdf" hidden>
+<input type="file" id="imageInput" accept="image/png,image/jpeg,image/webp,image/gif" hidden>
+
+<script src="vendor/pdf-lib/pdf-lib.min.js"></script>
+<script type="module" src="app.js"></script>
+</body>
+</html>

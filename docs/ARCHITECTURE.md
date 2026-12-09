@@ -1,0 +1,105 @@
+# Architecture
+
+Inkwell is one web app (`src/`) that runs in three hosts:
+
+| Host | How it is detected | Files | Print |
+|---|---|---|---|
+| Desktop app (Electron, Linux and Windows) | `window.inkwellNative` exists | native open/save dialogs, real Save (overwrite) and Save As, recent files, PDFs opened from the file manager | `inkwellNative.print()` |
+| claude.ai artifact | `window.claude.use` exists | file picker; saving through the `downloads` capability | the Claude desktop app's `desktop.window.print()` |
+| Plain browser tab | neither | file picker; saving as a browser download | `window.print()` |
+
+```
+src/            the app: index.html, styles.css, app.js (one ES module), vendor/ (generated, not committed)
+electron/       main.js (main process) and preload.js (the bridge below)
+build/          icons and installer resources used by electron-builder
+installer/      install wizards: linux/install.sh, windows/install.ps1
+scripts/        vendor.mjs (copies pdf.js, pdf-lib and fonts into src/vendor), build-web.mjs (single-file web edition)
+test/e2e/       headless-Chrome tests for the app
+```
+
+## The desktop bridge: `window.inkwellNative`
+
+`electron/preload.js` exposes this object with `contextBridge`. The page parses untrusted PDFs, so it never sees Node,
+the IPC channel, or any file path: files are named by an opaque **fileId** that the main process hands out when it
+opens or saves a file, and the main process keeps the id-to-path map. Each window shows one document; opening another
+PDF while one is shown opens a new window. The page decides where a file goes (it knows whether it shows a document)
+and calls `openInNewWindow`; fileIds are valid in every window of the running app.
+
+```ts
+interface OpenedFile { fileId: string; name: string; bytes: Uint8Array }
+interface RecentItem { fileId: string; name: string; folder: string }    // folder: for display only
+type SaveResult = { status: 'saved'; fileId: string; name: string } | { status: 'canceled' } | { status: 'error'; message: string };
+
+interface InkwellNative {
+  platform: 'linux' | 'win32' | 'darwin';
+  version: string;                                    // app version from package.json
+
+  // Files
+  ready(): Promise<OpenedFile[]>;                     // files this window was opened with (command line, "Open with",
+                                                      // second instance); call once, after the page has loaded
+  onOpenFiles(cb: (files: OpenedFile[]) => void): () => void;   // later arrivals for this window
+  openDialog(): Promise<OpenedFile[]>;                // native picker, PDFs only, several at once; [] when cancelled
+  openInNewWindow(fileId: string): void;              // a new window that receives this file from its ready()
+  setHasDocument(has: boolean): void;                 // lets main route "Open with" files to a window showing nothing
+  fileIdForDrop(file: File): string | null;           // a PDF dropped on the page, so it can be saved in place
+                                                      // (preload uses webUtils.getPathForFile; synchronous)
+  save(req: {
+    bytes: Uint8Array;
+    fileId?: string;                                  // the file being saved, if it came from disk
+    suggestedName: string;                            // for Save As and for files not from disk
+    saveAs: boolean;                                  // true: always show the dialog
+  }): Promise<SaveResult>;                            // main writes a temp file and renames it over the target
+  exportFile(req: { bytes: Uint8Array; suggestedName: string; filters?: { name: string; extensions: string[] }[] }): Promise<SaveResult>;
+                                                      // always asks where: attachments, exported text, flattened copies
+  recent: {
+    list(): Promise<RecentItem[]>;                    // newest first, at most 20, only files that still exist
+    open(fileId: string): Promise<OpenedFile>;        // rejects if the file is gone
+    clear(): Promise<void>;
+  };
+
+  // Window
+  setDirty(dirty: boolean): void;                     // the window title comes from document.title
+  onCloseRequested(cb: () => void): () => void;       // fired instead of closing while dirty
+  close(): void;                                      // close for real, after the page asked the person
+  print(): Promise<boolean>;                          // system print dialog for this page; true if printed
+
+  // Menu
+  onMenu(cb: (command: string) => void): () => void;  // native menu picks, as command strings (below)
+}
+```
+
+Links in documents open through `window.open(url)`; the main process's `setWindowOpenHandler` denies the new window
+and, for `https:` URLs only, asks the person before passing the link to the system browser.
+
+### Menu commands
+
+The native menu shows keyboard shortcuts but does not register them (`registerAccelerator: false`); the page
+handles every shortcut itself, so a key press never runs twice. Copy, cut, paste and select-all use Electron's roles.
+Packaged builds have no Reload or Developer Tools items.
+
+`open`, `save`, `save-as`, `save-flattened`, `print`, `close`, `properties`, `export-text`, `preferences`,
+`find`, `undo`, `redo`, `zoom-in`, `zoom-out`, `actual-size`, `fit-page`, `fit-width`, `rotate-view-cw`,
+`rotate-view-ccw`, `layout-single`, `layout-continuous`, `layout-two`, `layout-two-continuous`, `cover-page`,
+`full-screen`, `read-mode`, `toggle-sidebar`, `comments-panel`, `first-page`, `prev-page`, `next-page`, `last-page`,
+`go-to-page`, `prev-view`, `next-view`, `read-aloud`, `shortcuts`, `about`.
+
+`recent:<fileId>` reopens a recent file (the File > Open Recent submenu); `clear-recent` empties the list.
+
+### Content Security Policy
+
+Sent by the `app://` protocol handler on every response (the page and its module worker):
+
+```
+default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self'; style-src 'self'; img-src 'self' data: blob:;
+font-src 'self' data:; connect-src 'self' data: blob:; object-src 'none'; base-uri 'none'; form-action 'none'; frame-src 'none'
+```
+
+`src/` therefore has no inline `<style>` or `style="..."` markup; scripts set styles through the CSSOM. The e2e tests
+serve `src/` with the same header.
+
+## Saved annotations
+
+Comments and markup (notes, highlights, underline, strikethrough, squiggly, shapes, ink, text boxes, callouts,
+stamps) are written as real PDF annotations with appearance streams, author and date, so other PDF readers can show,
+edit and reply to them. Fill & Sign content (typed text, signatures, initials, check marks, dates, images, whiteout)
+is drawn into the page content, the way a filled-in paper form would be.

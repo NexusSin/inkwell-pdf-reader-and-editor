@@ -1,0 +1,94 @@
+// A small end-to-end harness: serves src/ (plus test fixtures) over HTTP, starts headless Chrome and drives it
+// through the DevTools protocol. Tests call ev() to run code in the page and waitFor() to wait on a condition.
+import { spawn, spawnSync } from 'node:child_process';
+import { createServer } from 'node:http';
+import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
+import { dirname, extname, join, normalize, sep } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const here = dirname(fileURLToPath(import.meta.url));
+export const ROOT = join(here, '..', '..');
+export const OUT = join(here, 'out');
+const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.mjs': 'text/javascript', '.css': 'text/css', '.json': 'application/json', '.pdf': 'application/pdf', '.woff2': 'font/woff2', '.woff': 'font/woff', '.png': 'image/png', '.svg': 'image/svg+xml', '.bcmap': 'application/octet-stream', '.pfb': 'application/octet-stream', '.ttf': 'font/ttf' };
+export const sleep = ms => new Promise(r => setTimeout(r, ms));
+// The desktop app's Content-Security-Policy (docs/ARCHITECTURE.md), sent with everything under /app/.
+export const CSP = "default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self'; style-src 'self'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self' data: blob:; object-src 'none'; base-uri 'none'; form-action 'none'; frame-src 'none'";
+const WATCH_CSP = "window.__csp = []; document.addEventListener('securitypolicyviolation', e => window.__csp.push(e.violatedDirective + ' ' + (e.blockedURI || '') + ' ' + (e.sourceFile || '') + ':' + (e.lineNumber || '')));";
+
+// /app/* is src/, /fixtures/* is test/e2e/fixtures/. Requests cannot leave those folders.
+function serve(port) {
+  const roots = { app: join(ROOT, 'src'), fixtures: join(here, 'fixtures') };
+  const server = createServer((req, res) => {
+    const url = new URL(req.url, 'http://x');
+    const [, top, ...rest] = url.pathname.split('/');
+    const base = roots[top];
+    const file = base && normalize(join(base, ...rest.map(decodeURIComponent)));
+    if (!file || !file.startsWith(base + sep) || !existsSync(file) || !statSync(file).isFile()) { res.writeHead(404); res.end(); return; }
+    res.writeHead(200, { 'content-type': TYPES[extname(file)] || 'application/octet-stream', 'cache-control': 'no-store', ...(top === 'app' ? { 'content-security-policy': CSP } : {}) });
+    res.end(readFileSync(file));
+  });
+  return new Promise(r => server.listen(port, '127.0.0.1', () => r(server)));
+}
+
+function findChrome() {
+  if (process.env.CHROME) return process.env.CHROME;
+  for (const b of ['google-chrome', 'google-chrome-stable', 'chromium', 'chromium-browser']) if (spawnSync('which', [b]).status === 0) return b;
+  throw new Error('No Chrome or Chromium found. Set CHROME to the browser binary.');
+}
+
+export async function launch({ port = 8766, cdpPort = 9336 } = {}) {
+  mkdirSync(OUT, { recursive: true });
+  const server = await serve(port);
+  const chrome = spawn(findChrome(), ['--headless=new', `--remote-debugging-port=${cdpPort}`, `--user-data-dir=${join(OUT, 'profile')}`, '--no-first-run', '--no-default-browser-check', '--window-size=1280,900', 'about:blank'], { stdio: 'ignore' });
+  let list;
+  for (let i = 0; i < 80 && !list; i++) { try { list = await (await fetch(`http://127.0.0.1:${cdpPort}/json`)).json(); } catch { await sleep(250); } }
+  if (!list) { chrome.kill(); server.close(); throw new Error('Chrome did not start.'); }
+  const ws = new WebSocket(list.find(t => t.type === 'page').webSocketDebuggerUrl);
+  let id = 0; const pending = new Map(); const errors = [];
+  ws.onmessage = e => {
+    const m = JSON.parse(e.data);
+    if (m.id && pending.has(m.id)) { const p = pending.get(m.id); pending.delete(m.id); m.error ? p.rej(new Error(JSON.stringify(m.error))) : p.res(m.result); return; }
+    if (m.method === 'Runtime.exceptionThrown') errors.push('exception: ' + (m.params.exceptionDetails.exception?.description || m.params.exceptionDetails.text));
+    if (m.method === 'Runtime.consoleAPICalled' && m.params.type === 'error') errors.push('console.error: ' + m.params.args.map(a => a.value ?? a.description).join(' '));
+  };
+  await new Promise(r => { ws.onopen = r; });
+  const send = (method, params = {}) => new Promise((res, rej) => { const i = ++id; pending.set(i, { res, rej }); ws.send(JSON.stringify({ id: i, method, params })); });
+  await send('Page.enable'); await send('Runtime.enable');
+  const ev = async expr => {
+    const r = await send('Runtime.evaluate', { expression: expr, awaitPromise: true, returnByValue: true });
+    if (r.exceptionDetails) throw new Error(r.exceptionDetails.exception?.description || r.exceptionDetails.text);
+    return r.result.value;
+  };
+  const waitFor = async (expr, ms = 30000) => {
+    const t0 = Date.now(); let last;
+    while (Date.now() - t0 < ms) { try { if (await ev(expr)) return Date.now() - t0; } catch (e) { last = e; } await sleep(100); }
+    throw new Error('timeout waiting for: ' + expr + (last ? ` (last error: ${last.message})` : ''));
+  };
+  let initScript = null;
+  const open = async (page, { before } = {}) => {
+    errors.length = 0;
+    if (initScript) { await send('Page.removeScriptToEvaluateOnNewDocument', { identifier: initScript }); initScript = null; }
+    initScript = (await send('Page.addScriptToEvaluateOnNewDocument', { source: WATCH_CSP + '\n' + (before || '') })).identifier;
+    await send('Page.navigate', { url: `http://127.0.0.1:${port}/${page}` });
+    await sleep(300);
+  };
+  const screenshot = async (name, clip) => { const r = await send('Page.captureScreenshot', clip ? { clip: { ...clip, scale: 1 } } : {}); writeFileSync(join(OUT, name + '.png'), Buffer.from(r.data, 'base64')); };
+  const printToPdf = async (name, opts = {}) => { const r = await send('Page.printToPDF', { preferCSSPageSize: true, printBackground: true, marginTop: 0, marginBottom: 0, marginLeft: 0, marginRight: 0, paperWidth: 8.27, paperHeight: 11.69, ...opts }); writeFileSync(join(OUT, name + '.pdf'), Buffer.from(r.data, 'base64')); };
+  const close = () => { try { ws.close(); } catch {} chrome.kill(); server.close(); };
+  return { send, ev, waitFor, open, screenshot, printToPdf, errors, close, port };
+}
+
+// Collects results; each suite exports `async function run(b, t)` and calls t.ok(name, cond, detail).
+export function reporter() {
+  const rows = [];
+  return {
+    rows,
+    ok(name, cond, detail = '') { rows.push({ name, pass: !!cond, detail }); },
+    print() {
+      for (const r of rows) console.log(`${r.pass ? 'PASS' : 'FAIL'}  ${r.name}${r.detail ? '  ' + r.detail : ''}`);
+      const failed = rows.filter(r => !r.pass).length;
+      console.log(`\n${rows.length - failed} passed, ${failed} failed`);
+      return failed;
+    },
+  };
+}

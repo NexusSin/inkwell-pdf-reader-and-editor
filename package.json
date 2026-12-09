@@ -1,0 +1,33 @@
+{
+  "name": "inkwell-pdf",
+  "productName": "Inkwell PDF",
+  "version": "1.0.0",
+  "description": "Read, fill in, mark up and sign PDFs. A free desktop PDF reader and editor for Linux and Windows.",
+  "license": "MIT",
+  "author": "NexusSin",
+  "homepage": "https://github.com/NexusSin/inkwell-pdf-reader-and-editor",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/NexusSin/inkwell-pdf-reader-and-editor.git"
+  },
+  "main": "electron/main.js",
+  "private": true,
+  "scripts": {
+    "postinstall": "node scripts/vendor.mjs",
+    "vendor": "node scripts/vendor.mjs",
+    "start": "electron .",
+    "build:web": "node scripts/build-web.mjs",
+    "test": "node test/e2e/run.mjs"
+  },
+  "devDependencies": {
+    "@fontsource/caveat": "5.3.1",
+    "@fontsource/homemade-apple": "5.3.1",
+    "@fontsource/instrument-sans": "5.3.1",
+    "@fontsource/instrument-serif": "5.3.1",
+    "@fontsource/mrs-saint-delafield": "5.3.1",
+    "electron": "45.5.0",
+    "electron-builder": "26.18.0",
+    "pdf-lib": "1.17.1",
+    "pdfjs-dist": "4.10.38"
+  }
+}
