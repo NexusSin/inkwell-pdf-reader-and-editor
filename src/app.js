@@ -236,7 +236,7 @@ async function openDocument(bytes, name, opts = {}) {
     endTransientEdits(); closeSearch(); setTool('select');
     for (const d of S.docs) d.pdf.destroy().catch(() => {});
     for (const v of views.values()) { v.task?.cancel(); pageIO.unobserve(v.el); v.el.remove(); }
-    views.clear(); proxies.clear(); thumbCache.clear(); fileAnnotCache.clear();
+    views.clear(); proxies.clear(); thumbCache.clear(); fileAnnotCache.clear(); commentEditing = null;
     if (!printing) clearPrint();   // pages kept from a refused print belong to the document being closed
     built.prox.forEach((pg, i) => proxies.set('0:' + i, pg));
     S.docs = [doc]; S.pages = built.pages; S.history = []; S.future = []; S.dirty = false; S.selected = null; S.cur = 0;
@@ -932,12 +932,12 @@ function commentItem(c) {
   const acts = h('div', { class: 'cp-actions' },
     h('button', { class: 'btn sm', type: 'button', text: 'Reply', onclick: () => editInPanel(item, c, 'reply') }),
     c.own && c.a.type !== 'textbox' ? h('button', { class: 'btn sm', type: 'button', text: c.text ? 'Edit' : 'Add comment', onclick: () => editInPanel(item, c, 'edit') }) : null,
-    c.own ? h('button', { class: 'btn sm danger', type: 'button', text: 'Delete', onclick: () => { const p = pageByKey(c.key); if (p) deleteAnnot(c.key, c.id); } }) : null);
+    c.own ? h('button', { class: 'btn sm danger', type: 'button', text: 'Delete', onclick: () => { commentEditing = null; if (pageByKey(c.key)) deleteAnnot(c.key, c.id); } }) : null);
   item.append(acts);
   return item;
 }
 function editInPanel(item, c, mode) {
-  item.querySelector('.cp-edit')?.remove();
+  for (const box of $$('#commentList .cp-edit')) box.remove();   // one reply or edit box at a time
   const ta = h('textarea', { 'aria-label': mode === 'reply' ? 'Reply' : 'Comment', placeholder: mode === 'reply' ? 'Write a reply' : 'Write a comment' });
   if (mode === 'edit') ta.value = c.text || '';
   const finish = () => { commentEditing = null; renderComments(); };
@@ -1786,12 +1786,14 @@ async function loadPane(name) {
   paneLoaded.add(name);
   const body = { outline: $('#outlineBody'), attach: $('#attachBody'), layers: $('#layersBody') }[name];
   body.replaceChildren(h('p', { class: 'pane-note', text: 'Loading…' }));
-  const doc = S.docs[0];
+  const doc = S.docs[0], current = () => S.docs[0] === doc;   // the document may be replaced while this loads
+  let nodes;
   try {
-    if (name === 'outline') body.replaceChildren(outlineTree(await doc.pdf.getOutline()) || h('p', { class: 'pane-note', text: 'This document has no bookmarks.' }));
-    else if (name === 'attach') body.replaceChildren(...await attachmentRows());
-    else body.replaceChildren(...await layerRows(doc));
-  } catch (e) { console.warn(name, e); body.replaceChildren(h('p', { class: 'pane-note', text: 'This part of the document could not be read.' })); }
+    if (name === 'outline') nodes = [outlineTree(await doc.pdf.getOutline()) || h('p', { class: 'pane-note', text: 'This document has no bookmarks.' })];
+    else if (name === 'attach') nodes = await attachmentRows(doc, S.pages.slice());
+    else nodes = await layerRows(doc);
+  } catch (e) { if (current()) console.warn(name, e); nodes = [h('p', { class: 'pane-note', text: 'This part of the document could not be read.' })]; }
+  if (current()) body.replaceChildren(...nodes);
 }
 function outlineTree(items, depth = 0) {
   if (!items?.length) return null;
@@ -1812,11 +1814,11 @@ function outlineTree(items, depth = 0) {
   return ul;
 }
 // Files attached to the document, and to comments on its pages. They are saved where the person chooses, never opened.
-async function attachmentRows() {
+async function attachmentRows(doc, pages) {
   const list = [];
-  const att = await S.docs[0].pdf.getAttachments();
+  const att = await doc.pdf.getAttachments();
   for (const a of Object.values(att || {})) list.push({ name: a.filename, bytes: a.content, about: a.description || 'Attached to the document' });
-  for (const [i, p] of S.pages.entries()) for (const x of await fileAnnots(p)) if (x.subtype === 'FileAttachment' && x.file) list.push({ name: x.file.filename, bytes: x.file.content, about: `Attached to a comment on page ${i + 1}` });
+  for (const [i, p] of pages.entries()) for (const x of await fileAnnots(p)) if (x.subtype === 'FileAttachment' && x.file) list.push({ name: x.file.filename, bytes: x.file.content, about: `Attached to a comment on page ${i + 1}` });
   if (!list.length) return [h('p', { class: 'pane-note', text: 'This document has no attached files.' })];
   const size = n => n > 1048576 ? (n / 1048576).toFixed(1) + ' MB' : n > 1024 ? Math.round(n / 1024) + ' KB' : n + ' bytes';
   return list.map(f => h('div', { class: 'att' },
@@ -1900,14 +1902,17 @@ function flattenDoc(doc) {
     const annots = pg.node.Annots(); if (!annots) continue;
     const keep = [];
     for (let i = 0; i < annots.size(); i++) {
-      const ref = annots.get(i), a = ctx.lookup(ref, PDFDict);
+      const ref = annots.get(i), a = ctx.lookupMaybe(ref, PDFDict);
+      if (!a) continue;   // a dead or broken entry: nothing to draw
       const sub = a.get(PDFName.of('Subtype'))?.toString();
       const flags = a.lookupMaybe(PDFName.of('F'), PDFNumber)?.asNumber() || 0;
       const n = a.lookupMaybe(PDFName.of('AP'), PDFDict)?.get(PDFName.of('N'));
       const ap = n instanceof PDFRef ? ctx.lookup(n) : null;
       if (sub === '/Link' || sub === '/Popup' || !(ap instanceof PDFStream) || (flags & 2)) { if (sub === '/Link') keep.push(ref); continue; }
-      const rect = a.lookup(PDFName.of('Rect'), PDFArray).asArray().map(x => x.asNumber());
-      const bbox = ap.dict.lookupMaybe(PDFName.of('BBox'), PDFArray)?.asArray().map(x => x.asNumber()) || rect;
+      const nums = arr => arr?.asArray().map(x => ctx.lookup(x)?.asNumber?.());
+      const rect = nums(a.lookupMaybe(PDFName.of('Rect'), PDFArray));
+      if (!rect || rect.length !== 4 || rect.some(n => typeof n !== 'number')) continue;
+      const bb = nums(ap.dict.lookupMaybe(PDFName.of('BBox'), PDFArray)), bbox = bb?.length === 4 && bb.every(n => typeof n === 'number') ? bb : rect;
       const sx = (rect[2] - rect[0]) / ((bbox[2] - bbox[0]) || 1), sy = (rect[3] - rect[1]) / ((bbox[3] - bbox[1]) || 1);
       const name = pg.node.newXObject('Flat', n);
       pg.pushOperators(PDFLib.pushGraphicsState(), PDFLib.concatTransformationMatrix(sx, 0, 0, sy, rect[0] - bbox[0] * sx, rect[1] - bbox[1] * sy), PDFLib.drawObject(name), PDFLib.popGraphicsState());
@@ -1980,13 +1985,16 @@ function measureTicks(p0, p1, len) {
   const L = Math.hypot(p1[0] - p0[0], p1[1] - p0[1]) || 1, nx = -(p1[1] - p0[1]) / L * len, ny = (p1[0] - p0[0]) / L * len;
   return [[[p0[0] - nx, p0[1] - ny], [p0[0] + nx, p0[1] + ny]], [[p1[0] - nx, p1[1] - ny], [p1[0] + nx, p1[1] + ny]]];
 }
-// A print without comments: our own were never added, and the file's markup is taken off its pages (form fields stay).
+// A print without comments: our own were never added, and the file's comments are taken off its pages; everything else stays.
 function stripComments(doc) {
   const ctx = doc.context;
   for (const pg of doc.getPages()) {
     const annots = pg.node.Annots(); if (!annots) continue;
     const keep = [];
-    for (let i = 0; i < annots.size(); i++) { const ref = annots.get(i), sub = ctx.lookup(ref, PDFDict).get(PDFName.of('Subtype'))?.toString(); if (sub === '/Widget' || sub === '/Link') keep.push(ref); }
+    for (let i = 0; i < annots.size(); i++) {
+      const ref = annots.get(i), sub = ctx.lookupMaybe(ref, PDFDict)?.get(PDFName.of('Subtype'))?.toString().slice(1);
+      if (sub && !FILE_COMMENT.has(sub) && sub !== 'Popup') keep.push(ref);   // watermarks, links, form fields and the like stay
+    }
     pg.node.set(PDFName.of('Annots'), ctx.obj(keep));
   }
 }
@@ -2026,13 +2034,14 @@ async function readAloud(toEnd) {
     if (token !== speech.token) return;
     const i = start + k; if (toEnd) goToPage(i, { record: false });
     $('#readStatus').textContent = `Reading page ${i + 1}`;
-    const text = await speechText(p);
+    let text = '';
+    try { text = await speechText(p); } catch { if (token === speech.token) stopReading(); return; }   // the document was closed
     if (!text) continue;
     for (const c of speechChunks(text)) { if (token !== speech.token) return; await speakChunk(c, token); }
   }
   if (token === speech.token) stopReading();
 }
-function stopReading() { speech.token++; speech.on = false; speech.paused = false; $('#readBar').hidden = true; try { speechSynthesis.cancel(); } catch { /* no engine */ } }
+function stopReading() { speech.token++; speech.on = false; speech.paused = false; $('#readBar').hidden = true; try { speechSynthesis.resume(); speechSynthesis.cancel(); } catch { /* no engine */ } }
 $('#readStop').addEventListener('click', stopReading);
 $('#readPause').addEventListener('click', () => {
   if (speech.paused) { speechSynthesis.resume(); speech.paused = false; $('#readPause').textContent = 'Pause'; }
@@ -2485,7 +2494,7 @@ async function drawAppearance(sdoc, sp, a, p, rect, cache) {
 function annotDict(ctx, a, rect, apRef, pageRef, p) {
   const base = {
     Type: 'Annot', Rect: rect, P: pageRef, F: 4, NM: PDFString.of(a.id), T: PDFHexString.fromText(a.author || authorName()),
-    M: pdfDate(a.modified || a.created), CreationDate: pdfDate(a.created || a.modified), Contents: PDFHexString.fromText(a.measure ? [measureLabel(a), a.comment].filter(Boolean).join(' \u2014 ') : a[commentField(a)] || ''),
+    M: pdfDate(a.modified || a.created), CreationDate: pdfDate(a.created || a.modified), Contents: PDFHexString.fromText(a.measure ? [measureLabel(a, p), a.comment].filter(Boolean).join(' \u2014 ') : a[commentField(a)] || ''),
   };
   if (apRef) base.AP = ctx.obj({ N: apRef });
   const bs = w => ctx.obj({ W: r2(w), S: 'S' });
@@ -2493,8 +2502,8 @@ function annotDict(ctx, a, rect, apRef, pageRef, p) {
     case 'markup': return ctx.obj({ ...base, Subtype: SUBTYPE[a.sub], QuadPoints: a.quads.flat(), C: hexArr(a.color), CA: 1 });
     case 'box': return ctx.obj({ ...base, Subtype: a.kind === 'oval' ? 'Circle' : 'Square', C: hexArr(a.stroke), BS: bs(a.sw), CA: a.opacity ?? 1, ...(a.fill ? { IC: hexArr(a.fill) } : {}) });
     case 'ink': return ctx.obj({ ...base, Subtype: 'Ink', InkList: [a.pts.flat()], C: hexArr(a.color), BS: bs(a.width), CA: a.opacity ?? 1 });
-    case 'line': return ctx.obj({ ...base, Subtype: 'Line', L: a.pts.flat(), LE: [PDFName.of('None'), PDFName.of(a.arrow ? 'OpenArrow' : 'None')], C: hexArr(a.color), BS: bs(a.width), ...(a.measure ? measureEntries(ctx, a) : {}) });
-    case 'poly': return ctx.obj({ ...base, Subtype: a.closed ? 'Polygon' : 'PolyLine', Vertices: a.pts.flat(), C: hexArr(a.color), BS: bs(a.width), ...(a.cloud ? { BE: ctx.obj({ S: 'C', I: 1 }) } : {}), ...(a.measure ? measureEntries(ctx, a) : {}) });
+    case 'line': return ctx.obj({ ...base, Subtype: 'Line', L: a.pts.flat(), LE: [PDFName.of('None'), PDFName.of(a.arrow ? 'OpenArrow' : 'None')], C: hexArr(a.color), BS: bs(a.width), ...(a.measure ? measureEntries(ctx, a, p) : {}) });
+    case 'poly': return ctx.obj({ ...base, Subtype: a.closed ? 'Polygon' : 'PolyLine', Vertices: a.pts.flat(), C: hexArr(a.color), BS: bs(a.width), ...(a.cloud ? { BE: ctx.obj({ S: 'C', I: 1 }) } : {}), ...(a.measure ? measureEntries(ctx, a, p) : {}) });
     case 'image': return ctx.obj({ ...base, Subtype: 'Stamp', Name: PDFName.of(a.stampName || 'Draft') });
     case 'textbox': return ctx.obj({ ...base, Subtype: 'FreeText', Contents: PDFHexString.fromText(a.text || ''), DA: PDFString.of(`/Helv ${a.size} Tf ${hexArr(a.color).join(' ')} rg`), Q: 0, C: a.fill ? hexArr(a.fill) : [], BS: bs(a.border ? 1 : 0), ...(a.callout ? { IT: 'FreeTextCallout', CL: calloutLine(a, p), LE: 'OpenArrow' } : {}) });
     case 'note': return ctx.obj({ ...base, Subtype: 'Text', Name: 'Comment', C: [1, 0.84, 0.29], F: 28, Open: false });
@@ -2540,11 +2549,11 @@ async function writeComments(doc, items) {   // (items: the page's comment-type 
   }
 }
 // Measurement annotations: the scale and units as a /Measure dictionary, and the value as the comment text.
-function measureEntries(ctx, a) {
-  const u = a.measure.unit, k = UNIT_PER_PT[u] * a.measure.ratio, fmt = (unit, c) => ctx.obj({ Type: 'NumberFormat', U: PDFString.of(unit), C: c, D: 100 });
+function measureEntries(ctx, a, p) {
+  const u = a.measure.unit, k = UNIT_PER_PT[u] * a.measure.ratio * (p?.userUnit || 1), fmt = (unit, c) => ctx.obj({ Type: 'NumberFormat', U: PDFString.of(unit), C: c, D: 100 });
   return {
     IT: a.type === 'line' ? 'LineDimension' : a.closed ? 'PolygonDimension' : 'PolyLineDimension',
-    Measure: ctx.obj({ Type: 'Measure', Subtype: 'RL', R: PDFString.of(`1 ${u} = ${a.measure.ratio} ${u}`), X: [fmt(u, k)], D: [fmt(u, 1)], A: [fmt('sq ' + u, k)] }),
+    Measure: ctx.obj({ Type: 'Measure', Subtype: 'RL', R: PDFString.of(`1 ${u} = ${a.measure.ratio} ${u}`), X: [fmt(u, k)], D: [fmt(u, 1)], A: [fmt('sq ' + u, 1)] }),
   };
 }
 // A text box: frame, wrapped text and, for a callout, a leader line with an arrowhead at the point it names.
@@ -2656,9 +2665,9 @@ async function buildPdf(opts = {}) {
     }
   }
   if (opts.noComments) stripComments(base); else await writeComments(base, comments);
-  if (S.meta) { const m = S.meta; base.setTitle(m.title); base.setAuthor(m.author); base.setSubject(m.subject); base.setKeywords(m.keywords ? m.keywords.split(/\s*[,;]\s*/).filter(Boolean) : []); }
+  if (S.meta) { const m = S.meta; base.setTitle(m.title); base.setAuthor(m.author); base.setSubject(m.subject); base.getInfoDict().set(PDFName.of('Keywords'), PDFHexString.fromText(m.keywords || '')); }
   base.setModificationDate(new Date());
-  if (opts.flatten) flattenDoc(base);
+  if (opts.flatten) { await base.flush(); flattenDoc(base); }   // flush: embedded appearances become real objects first
   return await base.save();
 }
 function outName() {

@@ -55,6 +55,9 @@ export async function run(b, t) {
   const title = await ev(`(async () => { const { getDocument } = await import('./vendor/pdfjs/pdf.min.mjs'); const d = await getDocument({ data: window.__native.saves[0].slice() }).promise; const t = (await d.getMetadata()).info.Title; d.destroy(); return t; })()`);
   t.ok('document: an edited title is saved', title === 'Renamed report', title);
 
+  // a comment made in this session, which a flattened copy must draw into the page
+  await ev(`T.tool('highlight')`); await ev(`T.drag(0, [0.55, 0.6], [0.8, 0.7])`); await ev(`T.tool('select')`);
+
   // exported text and a flattened copy
   await menuPick('Export the text…');
   await waitFor(`window.__native.calls.filter(c => c[0] === 'exportFile').length === 2`);
@@ -66,6 +69,14 @@ export async function run(b, t) {
   if (ferr) throw new Error('flatten: ' + ferr + ' || ' + b.errors.join(' | '));
   const flat = await ev(`T.annots(window.__native.exported)`);
   t.ok('document: a flattened copy has no annotations left', flat.length === 0, JSON.stringify(flat.map(a => a.subtype)));
+  const px = await ev(`(async () => {
+    const { getDocument } = await import('./vendor/pdfjs/pdf.min.mjs');
+    const d = await getDocument({ data: window.__native.exported.slice() }).promise, pg = await d.getPage(1), vp = pg.getViewport({ scale: 1 });
+    const c = document.createElement('canvas'); c.width = vp.width; c.height = vp.height;
+    await pg.render({ canvasContext: c.getContext('2d'), viewport: vp }).promise;
+    const v = c.getContext('2d').getImageData(Math.round(vp.width * 0.675), Math.round(vp.height * 0.65), 1, 1).data; d.destroy(); return [v[0], v[1], v[2]];
+  })()`);
+  t.ok('document: the flattened copy draws the comments into the page', px[0] > 200 && px[1] > 170 && px[2] < 140, JSON.stringify(px));
 
   // highlight fields, shortcuts, about
   await menuPick('Highlight form fields');
