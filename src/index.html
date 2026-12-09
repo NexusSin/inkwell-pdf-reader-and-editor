@@ -31,6 +31,9 @@
   <symbol id="i-dot" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4" fill="currentColor"/></symbol>
   <symbol id="i-circle" viewBox="0 0 24 24"><circle cx="12" cy="12" r="7.5"/></symbol>
   <symbol id="i-fsline" viewBox="0 0 24 24"><path d="M4 12h16"/></symbol>
+  <symbol id="i-more" viewBox="0 0 24 24"><circle cx="5.5" cy="12" r="1.4" fill="currentColor"/><circle cx="12" cy="12" r="1.4" fill="currentColor"/><circle cx="18.5" cy="12" r="1.4" fill="currentColor"/></symbol>
+  <symbol id="i-zoomrect" viewBox="0 0 24 24"><path d="M4 8V5.5A1.5 1.5 0 0 1 5.5 4H8M16 4h2.5A1.5 1.5 0 0 1 20 5.5V8M4 16v2.5A1.5 1.5 0 0 0 5.5 20H8"/><circle cx="14.5" cy="14.5" r="3.5"/><path d="M17 17l3 3"/></symbol>
+  <symbol id="i-expand" viewBox="0 0 24 24"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></symbol>
   <symbol id="i-open" viewBox="0 0 24 24"><path d="M3 7.5A2 2 0 0 1 5 5.5h4l2 2h8a2 2 0 0 1 2 2V17a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></symbol>
   <symbol id="i-save" viewBox="0 0 24 24"><path d="M12 4v11M7 10.5l5 5 5-5M5 20h14"/></symbol>
   <symbol id="i-print" viewBox="0 0 24 24"><path d="M7 8.5V3.5h10v5M7 17H5a2 2 0 0 1-2-2v-4.5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2V15a2 2 0 0 1-2 2h-2"/><rect x="7" y="13.5" width="10" height="7" rx="1"/></symbol>
@@ -78,6 +81,7 @@
       <button class="btn icon" id="btnUndo" type="button" aria-label="Undo" title="Undo (Ctrl+Z)" disabled><svg class="i"><use href="#i-undo"/></svg></button>
       <button class="btn icon" id="btnRedo" type="button" aria-label="Redo" title="Redo (Ctrl+Shift+Z)" disabled><svg class="i"><use href="#i-redo"/></svg></button>
       <button class="btn icon" id="btnSearch" type="button" aria-label="Find in document" title="Find (Ctrl+F)"><svg class="i"><use href="#i-search"/></svg></button>
+      <button class="btn icon" id="btnMore" type="button" aria-label="More: view, document and app options" aria-haspopup="menu" title="View, document and app options"><svg class="i"><use href="#i-more"/></svg></button>
       <button class="btn icon" id="btnComments" type="button" aria-label="Comments" aria-pressed="false" title="Comments list (Ctrl+Shift+C)"><svg class="i"><use href="#i-comments"/></svg></button>
     </div>
     <button class="btn outline hasl" id="btnApp" type="button" hidden title="Install Inkwell as a desktop app" aria-label="Install as app"><svg class="i"><use href="#i-desktop"/></svg><span class="lbl">Install app</span></button>
@@ -155,11 +159,13 @@
       <div class="vrule" aria-hidden="true"></div>
       <button class="btn icon sm" id="btnZoomOut" type="button" aria-label="Zoom out" title="Zoom out (Ctrl and minus)"><svg class="i"><use href="#i-minus"/></svg></button>
       <select class="zoomsel" id="zoomSel" aria-label="Zoom">
-        <option value="auto">Automatic</option><option value="width">Fit width</option><option value="page">Fit page</option>
+        <option value="auto">Automatic</option><option value="width">Fit width</option><option value="page">Fit page</option><option value="actual">Actual size</option>
         <option value="0.5">50%</option><option value="0.75">75%</option><option value="1">100%</option><option value="1.25">125%</option><option value="1.5">150%</option><option value="2">200%</option><option value="3">300%</option><option value="4">400%</option>
         <option value="custom" id="zoomCustom" hidden></option>
       </select>
       <button class="btn icon sm" id="btnZoomIn" type="button" aria-label="Zoom in" title="Zoom in (Ctrl and plus)"><svg class="i"><use href="#i-plus"/></svg></button>
+      <button class="btn icon sm" id="btnMarquee" type="button" aria-label="Marquee zoom" aria-pressed="false" title="Marquee zoom: drag around an area to fill the window with it (Z)"><svg class="i"><use href="#i-zoomrect"/></svg></button>
+      <button class="btn icon sm" id="btnFull" type="button" aria-label="Full screen" title="Full screen (Ctrl+L)"><svg class="i"><use href="#i-expand"/></svg></button>
     </div>
     <div class="busy-bar" id="busyBar" hidden></div>
     <div class="searchbar" id="searchbar" role="search" hidden>
@@ -184,6 +190,8 @@
     </aside>
   </div>
 </div>
+
+<button class="btn outline sm exit-read" id="btnExitRead" type="button" hidden>Exit read mode</button>
 
 <div class="selmenu" id="selMenu" role="toolbar" aria-label="Selected text" hidden>
   <button class="btn sm" type="button" data-mark="highlight"><svg class="i"><use href="#i-highlight"/></svg>Highlight</button>

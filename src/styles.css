@@ -302,6 +302,27 @@ select.fw{padding:0 .15em;cursor:pointer}
 .stamp-grid button:hover,.stamp-grid button:focus-visible{border-color:var(--ink)}
 .stamp-grid img{max-width:100%;max-height:48px}
 
+/* page layouts, full screen, read mode, menus */
+.pages[data-layout="two"],.pages[data-layout="two-continuous"]{display:grid;grid-template-columns:repeat(2,max-content);justify-content:center;align-items:start;column-gap:12px;row-gap:22px}
+.pages.cover > .page:first-child{grid-column:2}
+.page[hidden]{display:none}
+.viewer[data-tool="marquee"] .ovl{cursor:zoom-in}
+html.presenting .topbar,html.presenting .toolbar,html.presenting .sidebar,html.presenting .pagebar,html.presenting .cpanel,html.presenting .searchbar{display:none !important}
+html.presenting .viewer{background:#000}
+html.presenting .pages{padding:0;gap:0;min-height:100%;align-content:center;justify-content:center}
+html.presenting .page{box-shadow:none}
+html.reading .toolbar,html.reading .sidebar,html.reading .cpanel,html.reading claude-header.topbar{display:none !important}
+.exit-read{position:fixed;top:10px;right:16px;z-index:60;box-shadow:0 4px 16px var(--shadow)}
+.menu{position:fixed;z-index:150;min-width:250px;max-width:min(340px,calc(100vw - 16px));max-height:calc(100vh - 24px);overflow:auto;background:var(--chrome);color:var(--text);border:1px solid var(--line);border-radius:12px;box-shadow:0 18px 48px var(--shadow);padding:6px}
+.menu-item{display:flex;align-items:center;gap:10px;width:100%;border:0;background:none;color:inherit;text-align:left;padding:7px 10px;border-radius:8px;font:inherit;cursor:pointer}
+.menu-item:hover,.menu-item:focus-visible{background:var(--chrome-2);outline:none}
+.menu-item[aria-disabled="true"]{opacity:.45;cursor:default}
+.menu-item .mk{width:16px;flex:none;text-align:center;color:var(--ink)}
+.menu-item .ml{flex:1}
+.menu-item .ms{color:var(--muted);font-size:12px}
+.menu-sep{height:1px;background:var(--line);margin:5px 4px}
+.menu-head{font-size:11px;letter-spacing:.08em;text-transform:uppercase;color:var(--muted);font-weight:600;padding:6px 10px 2px}
+
 .stack{display:flex;flex-direction:column;gap:12px}
 /* the desktop app's home screen */
 .empty.home{max-width:600px}
