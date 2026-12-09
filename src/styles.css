@@ -290,6 +290,18 @@ select.fw{padding:0 .15em;cursor:pointer}
 @keyframes flash{0%{opacity:1}100%{opacity:0}}
 @media (max-width: 860px){.cpanel{position:absolute;inset:0 0 0 auto;z-index:26;box-shadow:-12px 0 32px var(--shadow);width:min(320px,100%)}}
 
+/* toolbar groups, text boxes, form marks */
+.tsep{width:1px;align-self:stretch;margin:4px 3px;background:var(--line)}
+.initials-ico{font:600 11px/1 var(--font-ui);letter-spacing:.02em;border:1.5px solid currentColor;border-radius:4px;padding:2px 3px}
+.t-annot.tb-annot{white-space:pre-wrap;overflow-wrap:anywhere;border:1px solid currentColor;box-sizing:border-box;line-height:1.2}
+.viewer[data-tool="hand"] .ovl{cursor:grab}
+.viewer[data-tool="hand"].panning .ovl,.viewer.panning{cursor:grabbing}
+.viewer[data-tool="hand"] .textLayer{pointer-events:none}
+.stamp-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:8px}
+.stamp-grid button{height:62px;border:1px solid var(--line);border-radius:10px;background:var(--paper);cursor:pointer;display:grid;place-items:center;padding:6px}
+.stamp-grid button:hover,.stamp-grid button:focus-visible{border-color:var(--ink)}
+.stamp-grid img{max-width:100%;max-height:48px}
+
 .stack{display:flex;flex-direction:column;gap:12px}
 /* the desktop app's home screen */
 .empty.home{max-width:600px}
