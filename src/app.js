@@ -237,9 +237,10 @@ async function openDocument(bytes, name, opts = {}) {
     built.prox.forEach((pg, i) => proxies.set('0:' + i, pg));
     S.docs = [doc]; S.pages = built.pages; S.history = []; S.future = []; S.dirty = false; S.selected = null; S.cur = 0;
     S.fileName = name; S.isSample = !!opts.sample; S.search.index = new Map(); S.fit = 'auto';
-    S.fileId = opts.fileId || null; S.overwriteOk = false; S.viewRot = 0; viewHist.back = []; viewHist.fwd = [];   // fileId: the desktop app's handle on the file, for Save
+    S.fileId = opts.fileId || null; S.overwriteOk = false; S.meta = null; paneLoaded.clear(); S.viewRot = 0; viewHist.back = []; viewHist.fwd = [];   // fileId: the desktop app's handle on the file, for Save
     $('#emptyState')?.remove();
     S.scale = fitScale('auto');
+    if (S.pane !== 'pages') loadPane(S.pane);
     refreshAll(); viewer.scrollTop = 0; viewer.scrollLeft = 0; updateTitle(); updateZoomUI(); updateUndo();
     return true;
   } finally { setBusy(false); }
@@ -357,7 +358,8 @@ async function renderPage(key, v) {
   const canvas = document.createElement('canvas');
   canvas.width = Math.max(1, Math.floor(pvp.width * ratio)); canvas.height = Math.max(1, Math.floor(pvp.height * ratio));
   // form widgets keep their own appearance on the canvas (push buttons included); editable fields get opaque inputs on top
-  const task = page.render({ canvasContext: canvas.getContext('2d', { alpha: false }), viewport: pvp, transform: ratio === 1 ? null : [ratio, 0, 0, ratio, 0, 0] });
+  const occ = S.docs[p0.doc]?.occ;   // set once someone changes a layer in the Layers pane
+  const task = page.render({ canvasContext: canvas.getContext('2d', { alpha: false }), viewport: pvp, transform: ratio === 1 ? null : [ratio, 0, 0, ratio, 0, 0], ...(occ ? { optionalContentConfigPromise: Promise.resolve(occ) } : {}) });
   v.task = task; v.target = { scale, rot };
   try { await task.promise; }
   catch (err) { if (err?.name === 'RenderingCancelledException') return; throw err; }
@@ -1755,6 +1757,182 @@ function restoreView(st) {
 function prevView() { const st = viewHist.back.pop(); if (!st) return; viewHist.fwd.push(viewState()); restoreView(st); }
 function nextView() { const st = viewHist.fwd.pop(); if (!st) return; viewHist.back.push(viewState()); restoreView(st); }
 
+const EXTRA_MENU = [];   // the More menu's sections after View; each later part of the app adds its own
+
+/* ---------- navigation panes: pages, bookmarks, attachments, layers ---------- */
+S.pane = 'pages';
+const paneLoaded = new Set();
+function setPane(name) {
+  S.pane = name;
+  for (const b of $$('.side-tabs [data-pane]')) b.setAttribute('aria-selected', String(b.dataset.pane === name));
+  for (const sec of $$('#sidebar .pane')) sec.hidden = sec.dataset.pane !== name;
+  $('#sidebar').classList.toggle('wide', name !== 'pages');
+  if (name === 'pages') highlightThumb(); else loadPane(name);
+}
+for (const b of $$('.side-tabs [data-pane]')) b.addEventListener('click', () => setPane(b.dataset.pane));
+async function loadPane(name) {
+  if (!S.docs.length || paneLoaded.has(name)) return;
+  paneLoaded.add(name);
+  const body = { outline: $('#outlineBody'), attach: $('#attachBody'), layers: $('#layersBody') }[name];
+  body.replaceChildren(h('p', { class: 'pane-note', text: 'Loading…' }));
+  const doc = S.docs[0];
+  try {
+    if (name === 'outline') body.replaceChildren(outlineTree(await doc.pdf.getOutline()) || h('p', { class: 'pane-note', text: 'This document has no bookmarks.' }));
+    else if (name === 'attach') body.replaceChildren(...await attachmentRows());
+    else body.replaceChildren(...await layerRows(doc));
+  } catch (e) { console.warn(name, e); body.replaceChildren(h('p', { class: 'pane-note', text: 'This part of the document could not be read.' })); }
+}
+function outlineTree(items, depth = 0) {
+  if (!items?.length) return null;
+  const ul = h('ul', { class: depth ? '' : 'outline', role: depth ? 'group' : 'tree' });
+  for (const it of items) {
+    const kids = outlineTree(it.items, depth + 1);
+    const tog = h('button', { class: 'ol-tog' + (kids ? '' : ' leaf'), type: 'button', 'aria-label': 'Show or hide the sub-bookmarks', 'aria-expanded': 'false', tabindex: kids ? null : '-1' }, icon('chev'));
+    const link = h('button', { class: 'ol-link', type: 'button', role: 'treeitem', text: it.title || '(untitled)', style: { fontWeight: it.bold ? '600' : null, fontStyle: it.italic ? 'italic' : null } });
+    link.addEventListener('click', () => {
+      if (it.dest) goToDest(0, it.dest);
+      else if (safeHttpsUrl(it.url)) window.open(it.url, '_blank', 'noopener,noreferrer');
+      else toast('This bookmark does not point to a page.');
+    });
+    const li = h('li', {}, h('div', { class: 'ol-row' }, tog, link), kids);
+    if (kids) { kids.hidden = true; tog.addEventListener('click', () => { kids.hidden = !kids.hidden; tog.setAttribute('aria-expanded', String(!kids.hidden)); }); }
+    ul.append(li);
+  }
+  return ul;
+}
+// Files attached to the document, and to comments on its pages. They are saved where the person chooses, never opened.
+async function attachmentRows() {
+  const list = [];
+  const att = await S.docs[0].pdf.getAttachments();
+  for (const a of Object.values(att || {})) list.push({ name: a.filename, bytes: a.content, about: a.description || 'Attached to the document' });
+  for (const [i, p] of S.pages.entries()) for (const x of await fileAnnots(p)) if (x.subtype === 'FileAttachment' && x.file) list.push({ name: x.file.filename, bytes: x.file.content, about: `Attached to a comment on page ${i + 1}` });
+  if (!list.length) return [h('p', { class: 'pane-note', text: 'This document has no attached files.' })];
+  const size = n => n > 1048576 ? (n / 1048576).toFixed(1) + ' MB' : n > 1024 ? Math.round(n / 1024) + ' KB' : n + ' bytes';
+  return list.map(f => h('div', { class: 'att' },
+    h('span', { class: 'att-name', text: f.name, title: f.name }),
+    h('span', { class: 'att-meta', text: `${size(f.bytes?.length || 0)} · ${f.about}` }),
+    h('button', { class: 'btn outline sm', type: 'button', text: 'Save…', 'aria-label': 'Save ' + f.name, onclick: () => offerFile(f.bytes, f.name, 'application/octet-stream') })));
+}
+async function layerRows(doc) {
+  const cfg = await doc.pdf.getOptionalContentConfig({ intent: 'display' });
+  const groups = Object.entries(cfg?.getGroups() || {});
+  if (!groups.length) return [h('p', { class: 'pane-note', text: 'This document has no layers.' })];
+  return groups.map(([id, g]) => {
+    const cb = h('input', { type: 'checkbox' }); cb.checked = g.visible;
+    cb.addEventListener('change', () => {
+      cfg.setVisibility(id, cb.checked); doc.occ = cfg;
+      for (const p of S.pages) if (p.doc === 0) { const v = views.get(p.key); if (v) { v.dirty = true; v.rendered = null; } }
+      pump();
+    });
+    return h('label', { class: 'layer-row' }, cb, h('span', { text: g.name || '(unnamed layer)' }));
+  });
+}
+
+/* ---------- document properties, exported text, flattened copies ---------- */
+// Offers bytes as a file: the desktop app asks where to save, claude.ai uses its downloads, a browser downloads it.
+async function offerFile(bytes, name, type) {
+  try {
+    if (native) { const r = await native.exportFile({ bytes, suggestedName: name }); if (r.status === 'saved') toast(`Saved ${r.name}.`); else if (r.status === 'error') toast(`Couldn't save the file. ${r.message || ''}`, 'error'); return; }
+    const blob = new Blob([bytes], { type });
+    const dl = await downloadsP;
+    if (dl) { await dl.save({ filename: name, data: blob }); toast(`Saved ${name}.`); }
+    else if (window.top === window) anchorDownload(blob, name);
+    else toast('Saving is not available in this view. Open the page in its own browser tab to save.', 'error');
+  } catch (err) { if (err?.code !== 'declined') toast(`Couldn't save ${name} (${err?.code || err?.message || 'unknown error'}).`, 'error'); }
+}
+const baseName = () => (S.fileName || 'document.pdf').replace(/\.pdf$/i, '').replace(/[\\/:*?"<>|\u0000-\u001f]+/g, '-').trim() || 'document';
+async function showProperties() {
+  if (!S.docs.length) return;
+  const doc = S.docs[0];
+  let info = {}; try { ({ info } = await doc.pdf.getMetadata()); } catch { /* shown as unknown */ }
+  const m = S.meta || { title: info.Title || '', author: info.Author || '', subject: info.Subject || '', keywords: info.Keywords || '' };
+  const field = (k, label) => { const inp = h('input', { type: 'text', value: m[k], 'aria-label': label }); return [h('dt', { text: label }), h('dd', {}, inp), inp]; };
+  const fields = [['title', 'Title'], ['author', 'Author'], ['subject', 'Subject'], ['keywords', 'Keywords']].map(([k, l]) => [k, ...field(k, l)]);
+  const p = S.pages[S.cur], vp1 = makeVP(p.view, totalRot(p), 1, p.userUnit);
+  const dims = `${(vp1.width / 72 * 25.4).toFixed(0)} × ${(vp1.height / 72 * 25.4).toFixed(0)} mm (${(vp1.width / 72).toFixed(2)} × ${(vp1.height / 72).toFixed(2)} in)`;
+  const kb = doc.bytes.length;
+  const row = (label, value) => [h('dt', { text: label }), h('dd', { text: value || 'Unknown' })];
+  const dl = h('dl', { class: 'props' },
+    ...fields.flatMap(f => [f[1], f[2]]),
+    ...row('File', S.fileName), ...row('File size', kb > 1048576 ? (kb / 1048576).toFixed(2) + ' MB' : Math.max(1, Math.round(kb / 1024)) + ' KB'),
+    ...row('Pages', String(S.pages.length)), ...row('Page size', dims + (S.pages.length > 1 ? ', this page' : '')),
+    ...row('PDF version', info.PDFFormatVersion), ...row('Created', fmtDate(pdfDateIso(info.CreationDate))), ...row('Modified', fmtDate(pdfDateIso(info.ModDate))),
+    ...row('Application', info.Creator), ...row('PDF producer', info.Producer),
+    ...row('Security', info.EncryptFilterName ? 'Password protected' : 'None'), ...row('Fast web view', info.IsLinearized ? 'Yes' : 'No'),
+    ...row('Forms', info.IsXFAPresent ? 'XFA form (shown as its PDF fallback)' : info.IsAcroFormPresent ? 'Yes' : 'No'));
+  const v = await dialog({ title: 'Document properties', size: '', body: dl, buttons: [{ label: 'Cancel', value: null }, { label: 'Save changes', value: 'ok', primary: true }] });
+  if (v !== 'ok') return;
+  const next = Object.fromEntries(fields.map(f => [f[0], f[3].value.trim()]));
+  if (JSON.stringify(next) !== JSON.stringify(m)) { S.meta = next; markDirty(); toast('Saved with the document the next time you save.'); }
+}
+// The document's text, page by page in the current order, as a plain-text file.
+async function exportText() {
+  if (!S.pages.length) return;
+  setBusy(true, 'Reading the text…');
+  try {
+    const parts = [];
+    for (const [i, p] of S.pages.entries()) {
+      let text = '';
+      if (p.doc !== null) { const tc = await (await getProxy(p)).getTextContent(); text = tc.items.map(it => (it.str || '') + (it.hasEOL ? '\n' : '')).join(''); }
+      parts.push(`[Page ${i + 1}]\n${text.trim()}`);
+    }
+    await offerFile(new TextEncoder().encode(parts.join('\n\n') + '\n'), baseName() + '.txt', 'text/plain');
+  } catch (e) { console.error(e); toast(`Couldn't read the text. ${e?.message || ''}`, 'error'); }
+  finally { setBusy(false); }
+}
+// Flattening: every annotation with an appearance is drawn into its page, then removed; form fields become plain
+// page content. The copy looks the same everywhere but nothing in it can be edited or answered any more.
+function flattenDoc(doc) {
+  const ctx = doc.context;
+  try { doc.getForm().flatten(); } catch (e) { console.warn('form flatten', e); }
+  for (const pg of doc.getPages()) {
+    const annots = pg.node.Annots(); if (!annots) continue;
+    const keep = [];
+    for (let i = 0; i < annots.size(); i++) {
+      const ref = annots.get(i), a = ctx.lookup(ref, PDFDict);
+      const sub = a.get(PDFName.of('Subtype'))?.toString();
+      const flags = a.lookupMaybe(PDFName.of('F'), PDFNumber)?.asNumber() || 0;
+      const n = a.lookupMaybe(PDFName.of('AP'), PDFDict)?.get(PDFName.of('N'));
+      const ap = n instanceof PDFRef ? ctx.lookup(n) : null;
+      if (sub === '/Link' || sub === '/Popup' || !(ap instanceof PDFStream) || (flags & 2)) { if (sub === '/Link') keep.push(ref); continue; }
+      const rect = a.lookup(PDFName.of('Rect'), PDFArray).asArray().map(x => x.asNumber());
+      const bbox = ap.dict.lookupMaybe(PDFName.of('BBox'), PDFArray)?.asArray().map(x => x.asNumber()) || rect;
+      const sx = (rect[2] - rect[0]) / ((bbox[2] - bbox[0]) || 1), sy = (rect[3] - rect[1]) / ((bbox[3] - bbox[1]) || 1);
+      const name = pg.node.newXObject('Flat', n);
+      pg.pushOperators(PDFLib.pushGraphicsState(), PDFLib.concatTransformationMatrix(sx, 0, 0, sy, rect[0] - bbox[0] * sx, rect[1] - bbox[1] * sy), PDFLib.drawObject(name), PDFLib.popGraphicsState());
+    }
+    pg.node.set(PDFName.of('Annots'), ctx.obj(keep));
+  }
+}
+async function saveFlattened() {
+  if (!S.pages.length) return;
+  endTransientEdits(); setBusy(true, 'Flattening…');
+  try { await offerFile(await buildPdf({ flatten: true }), baseName() + '-flattened.pdf', 'application/pdf'); }
+  catch (e) { console.error(e); toast(e instanceof UserError ? e.message : `Couldn't flatten the document. ${e?.message || ''}`, 'error'); }
+  finally { setBusy(false); }
+}
+function setFieldHighlight(on) { viewer.classList.toggle('no-field-hl', !on); lsSet('inkwell.fieldHighlight', !!on); }
+const SHORTCUTS = [
+  ['Open a PDF', 'Ctrl+O'], ['Save', 'Ctrl+S'], ['Save As', 'Ctrl+Shift+S'], ['Print', 'Ctrl+P'], ['Find', 'Ctrl+F'], ['Document properties', 'Ctrl+D'],
+  ['Undo / Redo', 'Ctrl+Z / Ctrl+Shift+Z'], ['Comments list', 'Ctrl+Shift+C'], ['Zoom in / out', 'Ctrl++ / Ctrl+-'], ['Fit page / Actual size / Fit width', 'Ctrl+0 / Ctrl+1 / Ctrl+2'],
+  ['Rotate view', 'Ctrl+Shift++ / Ctrl+Shift+-'], ['Full screen', 'Ctrl+L'], ['Read mode', 'Ctrl+H'], ['First / last page', 'Home / End'], ['Previous / next view', 'Alt+← / Alt+→'],
+  ['Select', 'V'], ['Hand (or hold Space)', 'H'], ['Marquee zoom', 'Z'], ['Sticky note', 'N'], ['Highlight', 'U'], ['Draw', 'D'], ['Shapes', 'R'], ['Text box', 'X'],
+  ['Fill-in text', 'T'], ['Form marks', 'K'], ['Whiteout', 'W'], ['Sign', 'S'], ['Initials', 'I'], ['Delete the selected item', 'Delete'], ['Nudge it (10 pt with Shift)', 'Arrow keys'],
+  ['Finish a polygon / undo its last corner', 'Enter / Backspace'], ['This list', '?'],
+];
+function showShortcuts() {
+  const kbd = s => s.split(/( \/ |\+)/).map(part => part === '+' || part === ' / ' ? part : h('kbd', { text: part }));
+  dialog({ title: 'Keyboard shortcuts', size: '', body: h('table', { class: 'keys' }, h('tbody', {}, ...SHORTCUTS.map(([what, keys]) => h('tr', {}, h('td', { text: what }), h('td', {}, ...kbd(keys)))))), buttons: [{ label: 'Close', value: true, primary: true }] });
+}
+function showAbout() {
+  const link = h('button', { class: 'linkbtn', type: 'button', text: 'github.com/NexusSin/inkwell-pdf-reader-and-editor', onclick: () => window.open('https://github.com/NexusSin/inkwell-pdf-reader-and-editor', '_blank', 'noopener,noreferrer') });
+  dialog({ title: 'Inkwell PDF', body: h('div', { class: 'stack' },
+    h('p', { text: `Version ${native?.version || 'web'}${native ? ' for ' + ({ linux: 'Linux', win32: 'Windows', darwin: 'macOS' }[native.platform] || native.platform) : ''}. Read PDFs, fill in forms, comment, mark up and sign them. Your files stay on this computer.` }),
+    h('p', { text: 'Free software under the MIT License. Built with pdf.js (Apache 2.0) and pdf-lib (MIT); typefaces under the SIL Open Font License and Apache 2.0.' }),
+    link), buttons: [{ label: 'Close', value: true, primary: true }] });
+}
+EXTRA_MENU.push(() => [{ sep: true }, { label: 'Keyboard shortcuts', keys: '?', run: showShortcuts }, { label: 'About Inkwell PDF', run: showAbout }]);
+
 /* ---------- the More menu: view, document and app commands (the desktop app also has them in its menu bar) ---------- */
 function popMenu(anchor, items) {
   document.querySelector('.menu')?.remove();
@@ -1796,7 +1974,13 @@ function moreItems() {
     ...EXTRA_MENU.flatMap(f => f()),
   ];
 }
-const EXTRA_MENU = [];   // later sections add their own entries (document, tools, app)
+EXTRA_MENU.push(() => [
+  { sep: true }, { head: 'Document' },
+  { label: 'Document properties…', keys: 'Ctrl+D', disabled: !S.pages.length, run: showProperties },
+  { label: 'Export the text…', disabled: !S.pages.length, run: exportText },
+  { label: 'Save a flattened copy…', disabled: !S.pages.length, run: saveFlattened },
+  { label: 'Highlight form fields', check: true, on: !viewer.classList.contains('no-field-hl'), run: () => setFieldHighlight(viewer.classList.contains('no-field-hl')) },
+]);
 $('#btnMore').addEventListener('click', e => popMenu(e.currentTarget, moreItems()));
 
 /* ================= page rail ================= */
@@ -2250,10 +2434,10 @@ function purgeRemovedPages(doc, removedPages) {
   }
   for (const [ref] of ctx.enumerateIndirectObjects()) if (!seen.has(ref.toString())) ctx.delete(ref);
 }
-async function buildPdf() {
+async function buildPdf(opts = {}) {
   const pages = S.pages;   // the array is replaced, never mutated, on every change: edits during the save cannot mix in
   const identity = S.docs.length > 0 && pages.length === S.docs[0].pdf.numPages && pages.every((p, i) => p.doc === 0 && p.index === i);
-  const needsLib = !identity || pages.some(p => p.rot !== 0 || p.annots.length);
+  const needsLib = !identity || !!S.meta || !!opts.flatten || pages.some(p => p.rot !== 0 || p.annots.length);
   if (!needsLib) return await formBytes(0);
   const libDocs = new Map();
   const loadLib = async d => {
@@ -2299,7 +2483,9 @@ async function buildPdf() {
     }
   }
   await writeComments(base, comments);
+  if (S.meta) { const m = S.meta; base.setTitle(m.title); base.setAuthor(m.author); base.setSubject(m.subject); base.setKeywords(m.keywords ? m.keywords.split(/\s*[,;]\s*/).filter(Boolean) : []); }
   base.setModificationDate(new Date());
+  if (opts.flatten) flattenDoc(base);
   return await base.save();
 }
 function outName() {
@@ -2644,6 +2830,8 @@ document.addEventListener('keydown', e => {
   if (mod && e.key === '2') { e.preventDefault(); setScale(fitScale('width'), 'width'); return; }
   if (mod && e.shiftKey && (e.key === '+' || e.key === '=' || e.key === '_' || e.key === '-')) { e.preventDefault(); rotateView(e.key === '-' || e.key === '_' ? -90 : 90); return; }
   if (mod && k === 'l') { e.preventDefault(); S.present ? exitFullScreen() : enterFullScreen(); return; }
+  if (mod && k === 'd' && S.pages.length) { e.preventDefault(); showProperties(); return; }
+  if (!mod && !e.altKey && e.key === '?') { e.preventDefault(); showShortcuts(); return; }
   if (mod && k === 'h') { e.preventDefault(); toggleReadMode(); return; }
   if (e.altKey && !mod && (e.key === 'ArrowLeft' || e.key === 'ArrowRight')) { e.preventDefault(); e.key === 'ArrowLeft' ? prevView() : nextView(); return; }
   if (S.present && !mod) {
@@ -2789,6 +2977,7 @@ const COMMANDS = {
   'prev-page': () => pageStep(-1), 'next-page': () => pageStep(1), 'go-to-page': () => { $('#pageNum').focus(); $('#pageNum').select(); },
   'clear-recent': () => native?.recent.clear().then(() => { if (!S.pages.length) showHome(); }),
   'comments-panel': () => setCommentsOpen(!commentsOpen),
+  properties: () => showProperties(), 'export-text': () => exportText(), 'save-flattened': () => saveFlattened(), shortcuts: () => showShortcuts(), about: () => showAbout(),
 };
 function runCommand(cmd) {
   if (typeof cmd !== 'string' || modalStack.length) return;
@@ -2796,6 +2985,7 @@ function runCommand(cmd) {
   const fn = COMMANDS[cmd];
   if (!fn) { console.warn('unknown command', cmd); return; }
   if (!S.pages.length && !['open', 'close', 'clear-recent', 'preferences', 'shortcuts', 'about'].includes(cmd)) return;
+  if (S.present && cmd !== 'full-screen') exitFullScreen();
   try { const r = fn(); if (r?.catch) r.catch(e => console.error(cmd, e)); } catch (e) { console.error(cmd, e); }
 }
 
@@ -2831,7 +3021,7 @@ async function showHome() {
 }
 async function init() {
   const lay = lsGet('inkwell.layout'); if (['single', 'continuous', 'two', 'two-continuous'].includes(lay)) S.layout = lay;
-  S.cover = lsGet('inkwell.cover') === true; pagesEl.dataset.layout = S.layout; pagesEl.classList.toggle('cover', S.cover && isTwo());
+  S.cover = lsGet('inkwell.cover') === true; if (lsGet('inkwell.fieldHighlight') === false) viewer.classList.add('no-field-hl'); pagesEl.dataset.layout = S.layout; pagesEl.classList.toggle('cover', S.cover && isTwo());
   setSidebar(!narrow());
   updateOptions(); updateUndo(); updateNav();
   if (native) {

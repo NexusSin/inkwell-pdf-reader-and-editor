@@ -34,6 +34,11 @@
   <symbol id="i-more" viewBox="0 0 24 24"><circle cx="5.5" cy="12" r="1.4" fill="currentColor"/><circle cx="12" cy="12" r="1.4" fill="currentColor"/><circle cx="18.5" cy="12" r="1.4" fill="currentColor"/></symbol>
   <symbol id="i-zoomrect" viewBox="0 0 24 24"><path d="M4 8V5.5A1.5 1.5 0 0 1 5.5 4H8M16 4h2.5A1.5 1.5 0 0 1 20 5.5V8M4 16v2.5A1.5 1.5 0 0 0 5.5 20H8"/><circle cx="14.5" cy="14.5" r="3.5"/><path d="M17 17l3 3"/></symbol>
   <symbol id="i-expand" viewBox="0 0 24 24"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></symbol>
+  <symbol id="i-pages" viewBox="0 0 24 24"><rect x="4" y="3.5" width="10" height="13" rx="1.5"/><path d="M17 7.5h1.5A1.5 1.5 0 0 1 20 9v10a1.5 1.5 0 0 1-1.5 1.5h-8A1.5 1.5 0 0 1 9 19v-.5"/></symbol>
+  <symbol id="i-bookmark" viewBox="0 0 24 24"><path d="M6.5 3.5h11v17l-5.5-4-5.5 4z"/></symbol>
+  <symbol id="i-clip" viewBox="0 0 24 24"><path d="M19 11.5l-7.2 7.2a4.5 4.5 0 0 1-6.4-6.4l7.8-7.8a3 3 0 0 1 4.2 4.2l-7.6 7.6a1.5 1.5 0 0 1-2.1-2.1l7-7"/></symbol>
+  <symbol id="i-layers" viewBox="0 0 24 24"><path d="M12 4l8.5 4.5L12 13 3.5 8.5zM3.5 12.5L12 17l8.5-4.5M3.5 16.5L12 21l8.5-4.5"/></symbol>
+  <symbol id="i-chev" viewBox="0 0 24 24"><path d="M9 6l6 6-6 6"/></symbol>
   <symbol id="i-open" viewBox="0 0 24 24"><path d="M3 7.5A2 2 0 0 1 5 5.5h4l2 2h8a2 2 0 0 1 2 2V17a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></symbol>
   <symbol id="i-save" viewBox="0 0 24 24"><path d="M12 4v11M7 10.5l5 5 5-5M5 20h14"/></symbol>
   <symbol id="i-print" viewBox="0 0 24 24"><path d="M7 8.5V3.5h10v5M7 17H5a2 2 0 0 1-2-2v-4.5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2V15a2 2 0 0 1-2 2h-2"/><rect x="7" y="13.5" width="10" height="7" rx="1"/></symbol>
@@ -138,7 +143,17 @@
   </div>
 
   <div class="workspace">
-    <aside class="sidebar" id="sidebar" aria-label="Pages">
+    <aside class="sidebar" id="sidebar" aria-label="Navigation panes">
+      <div class="side-tabs" role="tablist" aria-label="Navigation panes">
+        <button class="btn icon sm" type="button" role="tab" data-pane="pages" aria-selected="true" aria-label="Pages" title="Pages"><svg class="i"><use href="#i-pages"/></svg></button>
+        <button class="btn icon sm" type="button" role="tab" data-pane="outline" aria-selected="false" aria-label="Bookmarks" title="Bookmarks"><svg class="i"><use href="#i-bookmark"/></svg></button>
+        <button class="btn icon sm" type="button" role="tab" data-pane="attach" aria-selected="false" aria-label="Attachments" title="Attachments"><svg class="i"><use href="#i-clip"/></svg></button>
+        <button class="btn icon sm" type="button" role="tab" data-pane="layers" aria-selected="false" aria-label="Layers" title="Layers"><svg class="i"><use href="#i-layers"/></svg></button>
+      </div>
+      <section class="pane" data-pane="outline" role="tabpanel" aria-label="Bookmarks" hidden><div class="side-head"><h2>Bookmarks</h2></div><div class="pane-body" id="outlineBody"></div></section>
+      <section class="pane" data-pane="attach" role="tabpanel" aria-label="Attachments" hidden><div class="side-head"><h2>Attachments</h2></div><div class="pane-body" id="attachBody"></div></section>
+      <section class="pane" data-pane="layers" role="tabpanel" aria-label="Layers" hidden><div class="side-head"><h2>Layers</h2></div><div class="pane-body" id="layersBody"></div></section>
+      <section class="pane" data-pane="pages" role="tabpanel" aria-label="Pages">
       <div class="side-head">
         <h2>Pages</h2>
         <div class="group">
@@ -147,6 +162,7 @@
         </div>
       </div>
       <ol class="thumbs" id="thumbs"></ol>
+      </section>
     </aside>
     <div class="stage">
     <main class="viewer" id="viewer" data-tool="select" tabindex="-1" aria-label="Document">
