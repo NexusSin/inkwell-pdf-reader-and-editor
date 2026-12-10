@@ -1932,6 +1932,7 @@ const SHORTCUTS = [
   ['Open a PDF', 'Ctrl+O'], ['Save', 'Ctrl+S'], ['Save As', 'Ctrl+Shift+S'], ['Print', 'Ctrl+P'], ['Find', 'Ctrl+F'], ['Document properties', 'Ctrl+D'],
   ['Undo / Redo', 'Ctrl+Z / Ctrl+Shift+Z'], ['Comments list', 'Ctrl+Shift+C'], ['Zoom in / out', 'Ctrl++ / Ctrl+-'], ['Fit page / Actual size / Fit width', 'Ctrl+0 / Ctrl+1 / Ctrl+2'],
   ['Rotate view', 'Ctrl+Shift++ / Ctrl+Shift+-'], ['Full screen', 'Ctrl+L'], ['Read mode', 'Ctrl+H'], ['First / last page', 'Home / End'], ['Previous / next view', 'Alt+← / Alt+→'],
+  ['Pages panel', 'F4'], ['Go to page', 'Ctrl+Shift+N'], ['Close the window (desktop app)', 'Ctrl+W'],
   ['Select', 'V'], ['Hand (or hold Space)', 'H'], ['Marquee zoom', 'Z'], ['Sticky note', 'N'], ['Highlight', 'U'], ['Draw', 'D'], ['Shapes', 'R'], ['Text box', 'X'],
   ['Fill-in text', 'T'], ['Form marks', 'K'], ['Whiteout', 'W'], ['Sign', 'S'], ['Initials', 'I'], ['Delete the selected item', 'Delete'], ['Nudge it (10 pt with Shift)', 'Arrow keys'],
   ['Finish a polygon / undo its last corner', 'Enter / Backspace'], ['Measure', 'M'], ['Read this page / to the end / stop', 'Ctrl+Shift+V / Ctrl+Shift+B / Ctrl+Shift+E'], ['Preferences', 'Ctrl+K'], ['This list', '?'],
@@ -3045,12 +3046,15 @@ document.addEventListener('keydown', e => {
   if (e.target.closest?.('input, textarea, select, [contenteditable="true"], [contenteditable="plaintext-only"]')) return;
   if (mod && k === 'z') { e.preventDefault(); e.shiftKey ? redo() : undo(); return; }
   if (mod && k === 'y') { e.preventDefault(); redo(); return; }
+  if (mod && e.shiftKey && (e.key === '+' || e.key === '=' || e.key === '_' || e.key === '-')) { e.preventDefault(); rotateView(e.key === '-' || e.key === '_' ? -90 : 90); return; }
   if (mod && (e.key === '=' || e.key === '+')) { e.preventDefault(); zoomStep(1); return; }
   if (mod && e.key === '-') { e.preventDefault(); zoomStep(-1); return; }
+  if (mod && k === 'w' && native) { e.preventDefault(); requestClose(); return; }
+  if (mod && e.shiftKey && k === 'n' && S.pages.length) { e.preventDefault(); runCommand('go-to-page'); return; }
+  if (e.key === 'F4' && !mod && !e.altKey) { e.preventDefault(); $('#btnSidebar').click(); return; }
   if (mod && e.key === '0') { e.preventDefault(); setScale(fitScale('page'), 'page'); return; }
   if (mod && e.key === '1') { e.preventDefault(); setScale(fitScale('actual'), 'actual'); return; }
   if (mod && e.key === '2') { e.preventDefault(); setScale(fitScale('width'), 'width'); return; }
-  if (mod && e.shiftKey && (e.key === '+' || e.key === '=' || e.key === '_' || e.key === '-')) { e.preventDefault(); rotateView(e.key === '-' || e.key === '_' ? -90 : 90); return; }
   if (mod && k === 'l') { e.preventDefault(); S.present ? exitFullScreen() : enterFullScreen(); return; }
   if (mod && k === 'd' && S.pages.length) { e.preventDefault(); showProperties(); return; }
   if (mod && k === 'k') { e.preventDefault(); showPreferences(); return; }
