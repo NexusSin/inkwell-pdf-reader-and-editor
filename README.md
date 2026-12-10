@@ -10,14 +10,16 @@ modelled on the free tools of Adobe Acrobat Reader. Everything runs on your comp
 - **Comments as standard PDF annotations.** Notes, highlights, shapes, text boxes, drawings and stamps are saved
   with their author, dates and replies, so Reader and other PDF apps can show and answer them.
 - **Edit text.** Change a line of the document's own text: the old words are removed from the page and the new
-  ones are drawn in the same place, size and colour, in the closest standard font. Text does not reflow.
+  ones are drawn in the same place, size and colour, in the closest standard font. Text does not reflow. Scanned
+  pages can be edited too, after their text is recognised on your computer.
 - **Fill & Sign.** Fill in form fields, add text anywhere, tick and cross marks, initials and dates. Draw, type or
   import a signature and keep it on this device.
 - **Page tools.** Rotate, delete, reorder and insert pages, or insert pages from another PDF. Whiteout covers
   content, and a flattened copy turns comments and form fields into part of the pages.
 - **Viewing.** Single page, scrolling, two-up and cover-page layouts, zoom and fit modes, full screen, a read mode,
   bookmarks, attachments, layers, find, and a dark theme. A high-contrast option replaces page colours.
-- **Read aloud.** Reads the current page or the rest of the document with the voices your system provides.
+- **Read aloud.** Reads the current page or the rest of the document. English is read in a natural voice that
+  comes with the app; other languages use the voices your system provides.
 - **Measuring.** Distance, perimeter and area, in mm, cm, in or pt, with a scale ratio you set.
 - **Printing.** Print all pages, the current page or a range, with or without comments, through your system's
   print dialog.
@@ -68,7 +70,8 @@ the Ubuntu details.
 You need Node.js 22 and npm.
 
 ```sh
-npm ci                  # installs the tools and copies pdf.js, pdf-lib and the fonts into src/vendor
+npm ci                  # installs the tools and fills src/vendor: pdf.js, pdf-lib, fonts, text recognition, and the
+                        # read-aloud voice model (107 MB from Hugging Face; INKWELL_MODEL_CACHE=dir keeps it across runs)
 npm start               # runs the app from the source folder
 npm test                # end-to-end tests in headless Chrome
 npm run smoke           # starts the app hidden and checks the app:// protocol, CSP, bridge and save path
@@ -113,6 +116,9 @@ The architecture, including the three hosts the same web app runs in and the des
 Inkwell PDF is released under the [MIT License](LICENSE). Copyright (c) 2026 NexusSin.
 
 It includes PDF.js, pdf-lib and several fonts, each under its own license, plus Electron and Chromium in the desktop
-app. The licenses and versions are listed in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
+app. The desktop app also includes the Kokoro voice and Tesseract text recognition (Apache-2.0), and eSpeak NG, which
+the voice uses to turn words into sounds. eSpeak NG is licensed under the GNU General Public License, version 3; its
+license and where to get its source code are given in the notices. Inkwell's own code stays under the MIT License.
+The licenses and versions are listed in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
 
 Acrobat and Adobe are trademarks of Adobe Inc. Inkwell PDF is not affiliated with or endorsed by Adobe.

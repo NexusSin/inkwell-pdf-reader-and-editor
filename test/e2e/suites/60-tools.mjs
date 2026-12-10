@@ -1,16 +1,20 @@
 // Read aloud (with a stand-in speech engine), measuring, and preferences (theme, page colours, units).
+// The stand-in plays a build without the natural voice's model files (like the web edition), so reading goes to the
+// system voices; 75-voice tests the natural voice.
 import { desktopBridge } from '../mocks.mjs';
 import { sleep } from '../harness.mjs';
 import { PAGE_HELPERS } from './30-comments.mjs';
 
-const FAKE_SPEECH = `
+export const FAKE_SPEECH = `
 window.__spoken = [];
 Object.defineProperty(window, 'speechSynthesis', { configurable: true, value: {
   getVoices: () => [{ name: 'Test Voice', lang: 'en-US', voiceURI: 'test-voice', default: true, localService: true }],
   speak(u) { window.__spoken.push(u.text); setTimeout(() => u.onend && u.onend(), 5); },
   cancel() {}, pause() { window.__paused = true; }, resume() { window.__paused = false; }, addEventListener() {},
 } });
-window.SpeechSynthesisUtterance = function (text) { this.text = text; };`;
+window.SpeechSynthesisUtterance = function (text) { this.text = text; };
+const fetch0 = window.fetch.bind(window);
+window.fetch = (u, o) => String(u).includes('vendor/models.json') ? Promise.resolve(new Response('', { status: 404 })) : fetch0(u, o);`;
 
 export async function run(b, t) {
   const { ev, waitFor, open } = b;

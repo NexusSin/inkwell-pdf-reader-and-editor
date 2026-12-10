@@ -1392,9 +1392,13 @@ async function beginTextEdit(key, pt) {
   const prev = p.annots.find(a => a.type === 'textedit' && px >= a.box[0] && px <= a.box[2] && py >= a.box[1] && py <= a.box[3]);
   if (prev) { editText(key, prev.id); return; }   // a line already changed: change it again
   if (p.doc === null) { toast('This page has no text of its own. Use Text to add some.'); return; }
+  const read = ocrResult(p);   // a scanned page whose text was recognised (text recognition, below)
+  const ocrLine = read && ocrLineAt(read, [px, py]);
+  if (ocrLine) { openOcrLine(p, ocrLine); return; }
   let src;
   try { src = await lineSources(p); } catch (e) { toast(e instanceof UserError ? e.message : `Couldn't read the text. ${e?.message || ''}`, 'error'); return; }
   const line = lineAt(src, [px, py]);
+  if (looksScanned(src, line) && await drawsImage(p)) { offerRecognition(p, [px, py]); return; }
   if (!line) { toast('Click on a line of the document’s text to change it.'); return; }
   if (!line.chosen.length || line.mixed) { toast('This text is part of a graphic, so it cannot be edited here. Whiteout and Text can cover and replace it.', 'error'); return; }
   if (line.chosen.some(r => r.Tr === 3 || r.Tr === 7)) { toast('This is the hidden text layer of a scanned page. The words you see are an image, so they cannot be edited.', 'error'); return; }
@@ -1413,6 +1417,14 @@ async function beginTextEdit(key, pt) {
 // While the tool is on, the line under the pointer is outlined (once the page's text has been read).
 function teHover(key, pt) {
   const p = pageByKey(key), v = views.get(key); if (!p || !v || p.doc === null) return;
+  const read = ocrResult(p), ocrLine = read && ocrLineAt(read, pageVP(p).toPdf(pt[0], pt[1]));
+  if (ocrLine) {
+    $$('.te-hover').forEach(x => x.remove());
+    if (S.tool !== 'edittext' || S.editing) return;
+    const [l, t, r, b] = boxView({ x0: ocrLine.box[0], y0: ocrLine.box[1], x1: ocrLine.box[2], y1: ocrLine.box[3] }, pageVP(p));
+    v.pop.append(h('div', { class: 'te-hover', style: { left: l + 'px', top: t + 'px', width: r - l + 'px', height: b - t + 'px' } }));
+    return;
+  }
   const src = teCache.get(p.doc + ':' + p.index);
   if (!src) { lineSources(p).catch(() => {}); return; }
   src.then(s => {
@@ -1425,9 +1437,12 @@ function teHover(key, pt) {
 }
 // Saving: the edited lines' runs are found again in the page being saved and taken out of its content. A line whose
 // runs cannot be found (which should not happen) is covered in its background colour instead, so it is never doubled.
-async function removeEditedText(doc, pg, edits) {
-  const ctx = doc.context, bytes = pageContentBytes(ctx, pg.node), missing = [];
-  if (bytes) {
+// A recognised line of a scanned page is part of a picture: the most that can be done is to paint over it in its
+// background colour, after the content edits (which need the page's content as it was).
+async function removeEditedText(doc, pg, all) {
+  const edits = all.filter(e => e.source !== 'ocr'), painted = all.filter(e => e.source === 'ocr');
+  const ctx = doc.context, bytes = edits.length ? pageContentBytes(ctx, pg.node) : null, missing = [];
+  if (!edits.length) { /* only recognised lines */ } else if (bytes) {
     const runs = textRuns(ctx, pg.node, bytes, await stdFonts()), take = new Set();
     for (const e of edits) {
       let found = 0;
@@ -1441,7 +1456,270 @@ async function removeEditedText(doc, pg, edits) {
     if (take.size) pg.node.set(PDFName.of('Contents'), ctx.register(ctx.flateStream(withoutRuns(bytes, [...take]))));
   } else missing.push(...edits);
   for (const e of missing) { console.warn('edited text not found in the page content; covering it', e.id); pg.drawRectangle({ x: e.box[0], y: e.box[1], width: e.box[2] - e.box[0], height: e.box[3] - e.box[1], color: toRgb(e.bg) }); }
+  for (const e of painted) pg.drawRectangle({ x: e.box[0], y: e.box[1], width: e.box[2] - e.box[0], height: e.box[3] - e.box[1], color: toRgb(e.bg) });
 }
+
+/* ---------- text recognition: editing scanned pages ---------- */
+// A scanned or photographed page is a picture of text. With Edit text on, clicking such a page offers to recognise
+// its text (tesseract.js, offline, from vendor/tesseract): the page is rendered at about 300 dpi, each recognised line
+// becomes an outlined line that opens in the same editor as the document's own text, with its size taken from the
+// height of its letters, its colour from their darkest pixels and its background from the light pixels around them.
+// Saving paints the old line over in that background colour, which is all that can be done to a picture, and draws
+// the new words on top in the closest standard font. These edits are { type: 'textedit', source: 'ocr' }, with no
+// content-stream runs. Results are kept per page of the open document.
+const OCR_LANGS = [['eng', 'English', 'en'], ['fra', 'French', 'fr'], ['deu', 'German', 'de'], ['spa', 'Spanish', 'es'], ['ita', 'Italian', 'it'], ['chi_sim', 'Chinese (Simplified)', 'zh'], ['rus', 'Russian', 'ru']];
+const ocrStore = new WeakMap();   // pdf.js document -> Map(page index -> { job: Promise, res: result or null })
+let ocrTool = null;   // { key: languages, worker: Promise, idle: timer }
+let ocrShow = null;   // the status text for the recognition in progress
+const ocrOk = () => !!localModels.ocr && typeof Worker === 'function' && typeof WebAssembly === 'object';
+// The languages to recognise: the ones chosen in Preferences, or English plus the system's language when it is one of them.
+function ocrLangs() {
+  const have = localModels.ocr?.langs || [], saved = lsGet('inkwell.ocrLangs');
+  const list = Array.isArray(saved) ? saved.filter(l => have.includes(l)) : [];
+  if (list.length) return list;
+  const [lang, ...rest] = String(navigator.language || '').toLowerCase().split('-');
+  const sys = OCR_LANGS.find(l => l[2] === lang && !(lang === 'zh' && rest.some(x => ['tw', 'hk', 'mo', 'hant'].includes(x))));
+  return ['eng', ...(sys && sys[0] !== 'eng' ? [sys[0]] : [])].filter(l => have.includes(l));
+}
+function ocrEntry(p) { const pdf = S.docs[p.doc]?.pdf; return (pdf && ocrStore.get(pdf)?.get(p.index)) || null; }
+const ocrResult = p => (p.doc === null ? null : ocrEntry(p)?.res || null);
+function ocrLineAt(res, [px, py]) {
+  const hits = res.lines.filter(l => px >= l.box[0] - 1 && px <= l.box[2] + 1 && py >= l.box[1] - 1 && py <= l.box[3] + 1);
+  return hits.sort((a, b) => (a.box[2] - a.box[0]) * (a.box[3] - a.box[1]) - (b.box[2] - b.box[0]) * (b.box[3] - b.box[1]))[0] || null;
+}
+// A page that is a picture of text: next to no text of its own, or only the invisible text a scanner lays over the
+// picture. Real, visible text under the pointer is always edited as such.
+function looksScanned(src, line) {
+  if (line && line.chosen.some(r => r.Tr !== 3 && r.Tr !== 7)) return false;
+  const chars = src.items.reduce((n, it) => n + it.str.trim().length, 0);
+  return chars < 20 || (src.runs.length > 0 && src.runs.every(r => r.Tr === 3 || r.Tr === 7));
+}
+// ...and draws a picture: a title page with a few words of real text and no image is not offered recognition.
+const IMAGE_OPS = new Set([pdfjsLib.OPS.paintImageXObject, pdfjsLib.OPS.paintInlineImageXObject, pdfjsLib.OPS.paintImageXObjectRepeat, pdfjsLib.OPS.paintImageMaskXObject].filter(x => x !== undefined));
+async function drawsImage(p) {
+  try { return (await (await getProxy(p)).getOperatorList()).fnArray.some(f => IMAGE_OPS.has(f)); } catch { return false; }
+}
+// One tesseract.js worker for the chosen languages, kept for a while after use. `active` counts the recognitions using
+// it: one with other languages replaces it, but the old one is only ended once nothing uses it any more.
+function ocrEngine(langs) {
+  const key = langs.join('+');
+  if (ocrTool && ocrTool.key !== key) { const old = ocrTool; ocrTool = null; old.retired = true; ocrIdle(old); }
+  if (!ocrTool) {
+    const base = new URL('tesseract/', LOCAL_MODELS_URL).href;
+    const worker = import(base + 'tesseract.esm.min.js').then(m => m.default.createWorker(langs, 1 /* LSTM only */, {
+      workerPath: base + 'worker.min.js', corePath: base + 'core/', langPath: base + 'lang',
+      workerBlobURL: false, cacheMethod: 'none', gzip: true,   // a plain worker from app:// (the CSP allows no blob: workers); the data is on disk already
+      logger: m => {
+        if (!ocrShow || !busyCount) return;
+        $('#status').textContent = m.status === 'recognizing text' ? `${ocrShow} ${Math.round((m.progress || 0) * 100)}%` : `${ocrShow} (preparing)`;
+      },
+    }));
+    const tool = ocrTool = { key, worker, active: 0, idle: null, retired: false };
+    worker.catch(() => { if (ocrTool === tool) ocrTool = null; });
+  }
+  clearTimeout(ocrTool.idle);
+  return ocrTool;
+}
+function ocrIdle(t) {   // the recogniser holds its language data in memory; let it go when it has not been used for a while
+  clearTimeout(t.idle);
+  if (t.active > 0) return;
+  const end = () => { if (ocrTool === t) ocrTool = null; t.worker.then(w => w.terminate()).catch(() => {}); };
+  if (t.retired) end(); else t.idle = setTimeout(end, 120000);
+}
+// The page as the scanner saw it, upright as it is shown (without the view's own rotation), at about 300 dpi.
+async function renderForOcr(p) {
+  const page = await getProxy(p), rot = totalRot(p), vp1 = page.getViewport({ scale: 1, rotation: rot });
+  const scale = Math.min(300 / 72, Math.sqrt(36e6 / Math.max(1, vp1.width * vp1.height)));
+  const vp = page.getViewport({ scale, rotation: rot });
+  const canvas = document.createElement('canvas'); canvas.width = Math.max(1, Math.round(vp.width)); canvas.height = Math.max(1, Math.round(vp.height));
+  const g = canvas.getContext('2d', { alpha: false, willReadFrequently: true });
+  g.fillStyle = '#ffffff'; g.fillRect(0, 0, canvas.width, canvas.height);
+  await page.render({ canvasContext: g, viewport: vp, annotationMode: pdfjsLib.AnnotationMode.DISABLE }).promise;
+  return { canvas, g, scale, rot };
+}
+const hexOf = c => '#' + c.map(n => Math.round(clamp(n, 0, 255)).toString(16).padStart(2, '0')).join('');
+// A line's ink and paper colours: the pixels of the box around it split at the Otsu threshold of their brightness. The
+// ink is the darker half of the dark pixels (their edges blend into the paper); the paper is the median light pixel.
+function lineColors(g, x0, y0, x1, y1) {
+  const w = Math.max(1, x1 - x0), hh = Math.max(1, y1 - y0), d = g.getImageData(x0, y0, w, hh).data, n = w * hh;
+  const lum = new Uint8Array(n), hist = new Array(256).fill(0);
+  for (let i = 0; i < n; i++) { const v = Math.round(0.299 * d[i * 4] + 0.587 * d[i * 4 + 1] + 0.114 * d[i * 4 + 2]); lum[i] = v; hist[v]++; }
+  let sum = 0; for (let t = 0; t < 256; t++) sum += t * hist[t];
+  let wB = 0, sumB = 0, best = -1, thr = 128;
+  for (let t = 0; t < 256; t++) {
+    wB += hist[t]; if (!wB) continue; const wF = n - wB; if (!wF) break;
+    sumB += t * hist[t]; const mB = sumB / wB, mF = (sum - sumB) / wF, between = wB * wF * (mB - mF) ** 2;
+    if (between > best) { best = between; thr = t; }
+  }
+  const dark = [], light = [];
+  for (let i = 0; i < n; i++) (lum[i] <= thr ? dark : light).push(i);
+  if (dark.length < 12 || light.length < 12) return null;
+  dark.sort((a, b) => lum[a] - lum[b]);
+  const ink = [0, 0, 0], core = dark.slice(0, Math.max(1, dark.length >> 1));
+  for (const i of core) for (let c = 0; c < 3; c++) ink[c] += d[i * 4 + c] / core.length;
+  const paper = [0, 1, 2].map(c => { const vals = light.map(i => d[i * 4 + c]).sort((a, b) => a - b); return vals[vals.length >> 1]; });
+  return { color: hexOf(ink), bg: hexOf(paper) };
+}
+async function recognisePage(p) {
+  const { canvas, g, scale, rot } = await renderForOcr(p);
+  const image = await new Promise((res, rej) => canvas.toBlob(b => (b ? res(b) : rej(new Error('The page could not be prepared.'))), 'image/png'));
+  const tool = ocrEngine(ocrLangs());
+  let data, timer;
+  tool.active++;
+  try {
+    const job = tool.worker.then(w => w.recognize(image, {}, { blocks: true, text: false }));
+    const late = new Promise((_, rej) => { timer = setTimeout(() => { tool.retired = true; rej(new Error('It took too long.')); }, 300000); });
+    ({ data } = await Promise.race([job, late]));
+  } finally { clearTimeout(timer); tool.active--; ocrIdle(tool); }
+  const vp = makeVP(p.view, rot, scale, p.userUnit), unit = scale * (p.userUnit || 1), lines = [];
+  for (const block of data.blocks || []) for (const para of block.paragraphs || []) for (const ln of para.lines || []) {
+    const text = String(ln.text || '').replace(/\s+/g, ' ').trim(), b = ln.bbox;
+    if (!text || !b || ln.confidence < 45 || b.y1 - b.y0 < 6 || b.x1 - b.x0 < 4) continue;
+    const hh = b.y1 - b.y0, bl = ln.baseline;
+    const base = bl && isFinite(bl.y0) && isFinite(bl.y1) && bl.x1 !== bl.x0 ? bl.y0 + (bl.y1 - bl.y0) * (b.x0 - bl.x0) / (bl.x1 - bl.x0) : b.y1 - hh * 0.2;
+    const sizePx = clamp((base - b.y0) / 0.72, hh * 0.7, hh * 1.5);   // capitals and ascenders reach about 0.72 em above the baseline
+    const m = Math.round(Math.max(3, hh * 0.25));
+    const cols = lineColors(g, Math.max(0, b.x0 - m), Math.max(0, b.y0 - m), Math.min(canvas.width, b.x1 + m), Math.min(canvas.height, b.y1 + m));
+    if (!cols) continue;
+    const pad = Math.max(2, hh * 0.08);
+    const box = viewRectToBox(b.x0 - pad, b.y0 - pad, b.x1 + pad, b.y1 + pad, vp);
+    const size = r2(sizePx / unit), [x, y] = vp.toPdf(b.x0, base - (BASELINE.helv * sizePx));
+    lines.push({ text, conf: ln.confidence, box: [box.x0, box.y0, box.x1, box.y1], x: r2(x), y: r2(y), rot, size, ...cols });
+  }
+  return { lines };
+}
+// Runs recognition on a page once; later calls get the same result.
+function recognise(p) {
+  const pdf = S.docs[p.doc]?.pdf; if (!pdf) return Promise.resolve(null);
+  let m = ocrStore.get(pdf); if (!m) ocrStore.set(pdf, m = new Map());
+  let entry = m.get(p.index);
+  if (!entry) {
+    const label = `Recognising the text on page ${indexOfKey(p.key) + 1}\u2026`;
+    entry = { job: null, res: null };
+    m.set(p.index, entry);
+    entry.job = (async () => {
+      ocrShow = label; setBusy(true, label);
+      try { entry.res = await recognisePage(p); return entry.res; }
+      finally { setBusy(false); if (ocrShow === label) ocrShow = null; }
+    })();
+    entry.job.catch(err => {
+      if (m.get(p.index) === entry) m.delete(p.index);
+      console.error('text recognition', err);
+      toast(`Couldn't recognise the text. ${err?.message || ''}`, 'error');
+    });
+  }
+  return entry.job.catch(() => null);
+}
+async function offerRecognition(p, at) {
+  if (!ocrOk()) {
+    toast(LOCAL_MODELS_URL ? 'This page is a picture of text. This copy of Inkwell has no text recognition to make it editable.' : 'This page is a picture of text. Text recognition, which makes it editable, is part of the Inkwell desktop app.', 'error');
+    return;
+  }
+  const e = ocrEntry(p);
+  if (e?.res) { toast('Click on one of the outlined lines to change it.'); return; }
+  if (e?.job) { toast('The text on this page is being recognised.'); return; }
+  const names = ocrLangs().map(l => OCR_LANGS.find(x => x[0] === l)?.[1] || l).join(', ');
+  const ok = await confirmDialog({ title: 'Recognise the text on this page?', body: `This page is a picture of text, so its words cannot be changed directly. Inkwell can recognise them (${names}; other languages in Preferences) and make each line editable. This runs on this computer and takes a few seconds.`, ok: 'Recognise' });
+  if (!ok) return;
+  const res = await recognise(p);
+  if (!res || !pageByKey(p.key)) return;
+  teLinesRev++; drawTeLines();
+  if (!res.lines.length) { toast('No text was found on this page.'); return; }
+  const l = ocrLineAt(res, at);
+  if (l && S.tool === 'edittext' && !S.editing) openOcrLine(pageByKey(p.key), l);
+  else toast(`${res.lines.length} line${res.lines.length === 1 ? '' : 's'} recognised. Click one to change it.`);
+}
+function openOcrLine(p, l) {
+  const before = snapshot();
+  const a = { id: nid(), type: 'textedit', source: 'ocr', x: l.x, y: l.y, rot: l.rot, text: l.text, orig: l.text,
+    size: l.size, color: l.color, font: 'helv', bold: false, italic: false, box: l.box.slice(), bg: l.bg };
+  $$('.te-hover').forEach(x => x.remove());
+  p.annots = [...p.annots, a];
+  renderOverlays(p);
+  editText(p.key, a.id, { isNew: true, before });
+}
+// Saving: the new words of a recognised line, upright in the orientation the page was recognised in (the old ones
+// were painted over in removeEditedText).
+async function drawOcrText(doc, pg, p, a, cache) {
+  if (!a.text) return;
+  const name = stdName({ family: a.font, bold: a.bold, italic: a.italic });
+  if (!cache.fonts[name]) cache.fonts[name] = await doc.embedFont(name);
+  const font = cache.fonts[name];
+  try { font.encodeText(a.text); } catch {   // letters the standard fonts do not have (Cyrillic, Chinese): drawn as an image
+    const r = rasterText(a); await drawImageAnnot(doc, pg, p, { ...a, src: r.src, w: r.w, h: r.h }, cache); return;
+  }
+  const vpR = makeVP(p.view, a.rot || 0, 1), [ax, ay] = vpR.toView(a.x, a.y);
+  const [x, y] = vpR.toPdf(ax, ay + (BASELINE[a.font] || BASELINE.helv) * a.size);
+  pg.drawText(a.text, { x, y, size: a.size, font, color: toRgb(a.color), rotate: degrees(a.rot || 0) });
+}
+// Preferences rows: the languages to recognise.
+function ocrPrefRows() {
+  if (!localModels.ocr) return { nodes: [], save() {} };
+  const cur = new Set(ocrLangs());
+  const boxes = OCR_LANGS.filter(l => localModels.ocr.langs.includes(l[0])).map(([code, name]) => {
+    const c = h('input', { type: 'checkbox', value: code }); c.checked = cur.has(code);
+    return h('label', { class: 'check' }, c, name);
+  });
+  return {
+    nodes: [h('div', { class: 'label', text: 'Text recognition' }), h('span', { text: 'Text recognition languages' }), h('div', { class: 'checks', role: 'group', 'aria-label': 'Text recognition languages' }, ...boxes)],
+    save: () => { const v = boxes.map(b => b.querySelector('input')).filter(c => c.checked).map(c => c.value); lsSet('inkwell.ocrLangs', v.length ? v : ['eng']); },
+  };
+}
+
+// While Edit text is on, every line that can be changed has a faint outline: the document's own lines, and the
+// recognised lines of a scanned page. A page's outlines sit in its top layer, placed in percentages of the page so
+// zooming carries them along; they are redrawn when the page is rendered again, recognised, or scrolled into view.
+const teLineStore = new WeakMap();   // pdf.js document -> Map(page index -> Promise of line boxes in page space)
+let teLinesRev = 0;   // bumps whenever a page is recognised
+function editableLinesOf(src) {
+  const boxes = [], found = [];
+  for (const it of src.items) {
+    if (!it.str.trim()) continue;
+    const [, , , d, x, y] = it.transform, hh = it.height || d, mid = x + it.width / 2;
+    if (found.some(l => Math.abs(y - l.base) < l.hh * 0.35 && mid > l.x0 && mid < l.x1)) continue;
+    const line = lineAt(src, [x + Math.min(1, it.width / 2), y + hh * 0.3]);
+    if (!line) continue;
+    found.push(line);
+    if (!line.chosen.length || line.mixed || line.chosen.some(r => !r.ok || r.Tr === 3 || r.Tr === 7)) continue;
+    boxes.push([line.x0 - 1, line.base - line.hh * 0.3, line.x1 + 1, line.base + line.hh * 0.95]);
+  }
+  return boxes;
+}
+function editableBoxes(p) {
+  const pdf = S.docs[p.doc]?.pdf; if (!pdf) return Promise.resolve([]);
+  let m = teLineStore.get(pdf); if (!m) teLineStore.set(pdf, m = new Map());
+  if (!m.has(p.index)) m.set(p.index, lineSources(p).then(editableLinesOf).catch(() => []));
+  return m.get(p.index).then(own => [...own, ...(ocrResult(p)?.lines.map(l => l.box) || [])]);
+}
+function drawTeLines() {
+  const on = S.tool === 'edittext';
+  for (const [key, v] of views) {
+    const old = v.pop.querySelector('.te-lines'), p = pageByKey(key);
+    if (!on || !p || p.doc === null) { old?.remove(); continue; }
+    if (!v.visible) continue;
+    const stamp = `${dispRot(p)}:${teLinesRev}`;
+    if (old?.dataset.stamp === stamp) continue;
+    editableBoxes(p).then(boxes => {
+      const v2 = views.get(key), p2 = pageByKey(key);
+      if (S.tool !== 'edittext' || !v2 || !p2 || v2.pop.querySelector('.te-lines')?.dataset.stamp === stamp) return;
+      const vp = pageVP(p2), pct = (n, of) => (n / of * 100).toFixed(3) + '%';
+      const layer = h('div', { class: 'te-lines', 'aria-hidden': 'true', 'data-stamp': stamp });
+      for (const b of boxes) {
+        const [l, t, r, bt] = boxView({ x0: b[0], y0: b[1], x1: b[2], y1: b[3] }, vp);
+        layer.append(h('div', { class: 'te-line', style: { left: pct(l, vp.width), top: pct(t, vp.height), width: pct(r - l, vp.width), height: pct(bt - t, vp.height) } }));
+      }
+      v2.pop.querySelector('.te-lines')?.remove();
+      v2.pop.prepend(layer);
+    }, () => {});
+  }
+}
+const teLinesSoon = debounce(drawTeLines, 120);
+const teLinesWatch = new MutationObserver(recs => { if (recs.some(r => r.target === pagesEl || r.target.classList?.contains('cv'))) teLinesSoon(); });
+new MutationObserver(() => {   // the tool is switched on or off (setTool sets the viewer's data-tool)
+  if (viewer.dataset.tool === 'edittext') { teLinesWatch.observe(pagesEl, { childList: true, subtree: true }); teLinesSoon(); }
+  else { teLinesWatch.disconnect(); drawTeLines(); }
+}).observe(viewer, { attributes: true, attributeFilter: ['data-tool'] });
+viewer.addEventListener('scroll', () => { if (S.tool === 'edittext') teLinesSoon(); }, { passive: true });
 
 /* ---------- text boxes and callouts (FreeText comments) ---------- */
 // A text box is anchored at its top-left corner as seen when it was made (x, y in page space), with a width and
@@ -2449,9 +2727,25 @@ function stripComments(doc) {
 }
 
 /* ---------- read aloud ---------- */
-const speech = { on: false, paused: false, token: 0 };
-const speechReady = () => typeof speechSynthesis !== 'undefined' && speechSynthesis.getVoices().length > 0;
+// Two engines read the document out loud. The natural voice is Kokoro-82M, a neural voice that ships with the desktop
+// app (src/voice-worker.js, vendor/kokoro): it reads English, a sentence at a time, generating the next sentences in
+// workers while the one before plays through the Web Audio API, so speech runs on without gaps, and Pause freezes the
+// audio clock mid-word. Pages in other languages, and editions without the model (the web edition, a plain browser),
+// use the system's speechSynthesis voices. Their Pause stops the sentence and says it again on Resume, because
+// speech-dispatcher on Linux ignores speechSynthesis.pause().
+const speech = { on: false, paused: false, token: 0, toEnd: false, end: 0, marks: [], sources: new Set(), shown: -1, tick: null, utter: false, cut: false };
+// vendor/models.json lists what this build carries: the voice model and the text recognition languages (scripts/vendor.mjs).
+const LOCAL_MODELS_URL = new URL('./vendor/models.json', import.meta.url).href;   // build-web.mjs: null (no local models)
+const localModels = { voice: null, ocr: null };
+const localModelsP = (LOCAL_MODELS_URL ? fetch(LOCAL_MODELS_URL).then(r => (r.ok ? r.json() : null)) : Promise.resolve(null))
+  .then(m => { if (m && typeof m === 'object') { localModels.voice = Array.isArray(m.voice?.voices) && m.voice.voices.length ? m.voice : null; localModels.ocr = Array.isArray(m.ocr?.langs) && m.ocr.langs.length ? m.ocr : null; } })
+  .catch(() => { /* no local models: the system voices only */ });
+const AudioCtx = window.AudioContext || window.webkitAudioContext;
+const naturalVoiceOk = () => !!localModels.voice && typeof Worker === 'function' && typeof AudioCtx === 'function' && typeof WebAssembly === 'object';
+const systemVoicesOk = () => typeof speechSynthesis !== 'undefined' && typeof SpeechSynthesisUtterance === 'function' && speechSynthesis.getVoices().length > 0;
+const speechReady = () => naturalVoiceOk() || systemVoicesOk();
 if (typeof speechSynthesis !== 'undefined') speechSynthesis.addEventListener?.('voiceschanged', () => {});
+const pause = ms => new Promise(r => setTimeout(r, ms));
 async function speechText(p) {
   if (p.doc === null) return '';
   const tc = await (await getProxy(p)).getTextContent();
@@ -2464,38 +2758,243 @@ function speechChunks(text) {
   if (cur.trim()) out.push(cur.trim());
   return out;
 }
-function speakChunk(text, token) {
+// Sentences for the natural voice. Fragments shorter than a few words ("Fig. 2.", "Mr.") join the next sentence, a
+// sentence too long for the model is cut at commas or spaces, and the first piece is kept short so speech starts soon.
+function sentencesOf(text) {
+  const raw = text.match(/[^.!?…]+(?:[.!?…]+["'”’)\]]*|$)\s*/g) || [];
+  const joined = []; let cur = '';
+  for (const s of raw) { cur += s; if (cur.trim().length >= 24) { joined.push(cur.trim()); cur = ''; } }
+  if (cur.trim()) { if (joined.length && cur.trim().length < 24) joined[joined.length - 1] += ' ' + cur.trim(); else joined.push(cur.trim()); }
+  const out = [];
+  const cut = (s, max) => {
+    while (s.length > max) {
+      let at = Math.max(s.lastIndexOf(', ', max), s.lastIndexOf('; ', max), s.lastIndexOf(': ', max));
+      if (at < max * 0.4) at = s.lastIndexOf(' ', max);
+      if (at < max * 0.4) at = max;
+      out.push(s.slice(0, at + 1).trim()); s = s.slice(at + 1).trim();
+    }
+    if (s) out.push(s);
+  };
+  joined.forEach((s, i) => cut(s, i === 0 ? 140 : 280));
+  return out.filter(s => /[\p{L}\p{N}]/u.test(s));
+}
+// Which language a page is in, roughly: the script its letters are written in, then for Latin script the most frequent
+// short words. Only English goes to the natural voice; everything else is read by a system voice for that language.
+const STOPWORDS = {
+  en: 'the and of to is in that it for with as was on are be this by not or have from at which but you were they',
+  fr: 'le la les des et est une dans que pour qui pas sur au aux du ce il elle ne se sont avec nous vous être',
+  de: 'der die das und ist nicht mit ein eine zu den von sich auf für dem des im auch es sie wird werden oder',
+  es: 'el la los las y es que en por una con para del se al lo como pero más su sus este esta son',
+  it: 'il di che è la per non una sono gli le del della con si da al nel anche questo come più',
+  pt: 'o os as e é que em um uma para com não do da dos das por no na se mais como',
+  nl: 'de het een en van is dat niet op te zijn met voor die er aan ook als bij',
+};
+const STOPSETS = Object.fromEntries(Object.entries(STOPWORDS).map(([k, v]) => [k, new Set(v.split(' '))]));
+function textLanguage(text) {
+  const sample = text.slice(0, 4000), letters = sample.match(/\p{L}/gu) || [];
+  if (letters.length < 3) return 'en';
+  const share = re => (sample.match(re) || []).length / letters.length;
+  for (const [re, lang] of [[/\p{Script=Cyrillic}/gu, 'ru'], [/[\p{Script=Hiragana}\p{Script=Katakana}]/gu, 'ja'], [/\p{Script=Han}/gu, 'zh'], [/\p{Script=Hangul}/gu, 'ko'],
+    [/\p{Script=Greek}/gu, 'el'], [/\p{Script=Arabic}/gu, 'ar'], [/\p{Script=Hebrew}/gu, 'he'], [/\p{Script=Devanagari}/gu, 'hi'], [/\p{Script=Thai}/gu, 'th']]) if (share(re) > 0.3) return lang;
+  if (share(/\p{Script=Latin}/gu) < 0.5) return 'und';
+  const words = sample.toLowerCase().match(/\p{L}+/gu) || [], score = {};
+  for (const w of words) for (const [k, set] of Object.entries(STOPSETS)) if (set.has(w)) score[k] = (score[k] || 0) + 1;
+  const best = Object.entries(score).sort((a, b) => b[1] - a[1])[0];
+  return !best || best[0] === 'en' || (score.en || 0) >= best[1] * 0.8 ? 'en' : best[0];
+}
+
+// The natural voice: Kokoro in one or two module workers. On a CPU two sentences generated side by side come out
+// sooner than one sentence on twice the threads, so machines with six or more cores get two workers.
+const kokoro = { workers: [], ready: null, abort: null, seq: 0, rr: 0, pending: new Map(), ctx: null, idle: null };
+const KOKORO_AHEAD = 12;   // seconds of speech generated ahead of what is playing, at most
+function kokoroPlan() {
+  const cores = navigator.hardwareConcurrency || 2, iso = window.crossOriginIsolated === true;
+  return cores >= 6 ? { workers: 2, threads: iso ? clamp(Math.floor(cores / 4), 1, 4) : 1 } : { workers: 1, threads: iso ? clamp(cores - 1, 1, 4) : 1 };
+}
+function kokoroShutdown(reason = 'The voice stopped.') {
+  clearTimeout(kokoro.idle); kokoro.idle = null;
+  kokoro.abort?.(new Error(reason)); kokoro.abort = null;   // a load still under way fails instead of waiting forever
+  for (const w of kokoro.workers) w.terminate();
+  for (const p of kokoro.pending.values()) p.rej(new Error(reason));
+  kokoro.workers = []; kokoro.pending.clear(); kokoro.ready = null;
+}
+function kokoroStart() {
+  clearTimeout(kokoro.idle); kokoro.idle = null;
+  if (!kokoro.ready) {
+    const plan = kokoroPlan();
+    kokoro.workers = Array.from({ length: plan.workers }, () => new Worker(new URL('./voice-worker.js', import.meta.url), { type: 'module', name: 'voice' }));
+    const aborted = new Promise((_, rej) => { kokoro.abort = rej; });
+    kokoro.ready = Promise.race([aborted, Promise.all(kokoro.workers.map(w => new Promise((res, rej) => {
+      w.onerror = e => { e.preventDefault?.(); rej(new Error(e.message || 'The voice could not start.')); kokoroShutdown(e.message || 'The voice stopped.'); };
+      w.onmessage = ({ data: m }) => {
+        if (m?.type === 'ready') res();
+        else if (m?.type === 'error' && m.id === null) rej(new Error(m.message));
+        else if (m?.type === 'audio' || m?.type === 'error') { const p = kokoro.pending.get(m.id); kokoro.pending.delete(m.id); if (m.type === 'audio') p?.res(m); else p?.rej(new Error(m.message)); }
+      };
+      w.postMessage({ type: 'load', threads: plan.threads });
+    })))]).catch(e => { kokoroShutdown(e.message); throw e; });
+  }
+  return kokoro.ready;
+}
+function kokoroSay(text, voice, speed) {
+  const id = ++kokoro.seq, w = kokoro.workers[kokoro.rr++ % kokoro.workers.length];
+  if (!w) return Promise.reject(new Error('The voice stopped.'));
+  return new Promise((res, rej) => { kokoro.pending.set(id, { res, rej }); w.postMessage({ type: 'speak', id, text, voice, speed }); });
+}
+// The voice picked in Preferences, if this build has it; Heart otherwise.
+function kokoroVoice() { const v = lsGet('inkwell.kokoroVoice'), list = localModels.voice?.voices || []; return list.includes(v) ? v : list.includes('af_heart') ? 'af_heart' : list[0]; }
+const voiceLabel = v => `${v.slice(3, 4).toUpperCase()}${v.slice(4)} (${v[0] === 'b' ? 'British' : 'American'} English, ${v[1] === 'm' ? 'male' : 'female'})`;
+// Plays one generated sentence right after the ones already queued. Each start time is noted with its page, so the
+// view can follow the voice from page to page.
+function playSamples(samples, rate, page) {
+  const ctx = kokoro.ctx, buf = ctx.createBuffer(1, samples.length, rate);
+  buf.copyToChannel(samples, 0);
+  const src = ctx.createBufferSource(); src.buffer = buf; src.connect(ctx.destination);
+  const at = Math.max(ctx.currentTime + 0.05, speech.end);
+  src.start(at); speech.end = at + buf.duration;
+  speech.sources.add(src); src.onended = () => speech.sources.delete(src);
+  speech.marks.push({ at, page });
+}
+// Waits while more than `secs` of speech is queued (the audio clock stands still while paused) or until it has all played.
+async function untilQueued(token, secs) { while (token === speech.token && kokoro.ctx && speech.end - kokoro.ctx.currentTime > secs) await pause(120); }
+// A sentence the model fails on (it happens with bare symbols or numbers) is skipped. If the voice itself stops, the
+// error carries the sentences not yet played, for the system voice to read.
+async function speakNatural(text, token, page) {
+  const list = sentencesOf(text), voice = kokoroVoice(), speed = clamp(+prefs().rate || 1, 0.5, 2), inFlight = [];
+  let next = 0, played = 0;
+  const fill = () => { while (inFlight.length < kokoro.workers.length && next < list.length) { const p = kokoroSay(list[next++], voice, speed); p.catch(() => {}); inFlight.push(p); } };
+  fill();
+  while (inFlight.length) {
+    let m = null;
+    try { m = await inFlight.shift(); }
+    catch (e) {
+      if (token !== speech.token) return;
+      if (!kokoro.workers.length) throw Object.assign(e, { rest: list.slice(played).join(' ') });
+      console.warn('natural voice: skipped a sentence', e);
+    }
+    if (token !== speech.token) return;
+    played++;
+    if (!m) { fill(); continue; }
+    playSamples(m.samples, m.rate, page);
+    await untilQueued(token, KOKORO_AHEAD);
+    if (token !== speech.token) return;
+    fill();
+  }
+}
+// Follows the natural voice: which page is being heard, and (reading to the end) shows it.
+function followVoice() {
+  if (!speech.on || !kokoro.ctx) return;
+  const now = kokoro.ctx.currentTime; let page = -1;
+  for (const m of speech.marks) if (m.at <= now + 0.01) page = m.page;
+  if (page < 0 || page === speech.shown) return;
+  speech.shown = page;
+  $('#readStatus').textContent = `Reading page ${page + 1}`;
+  if (speech.toEnd && page < S.pages.length) goToPage(page, { record: false });
+}
+// The system voice: one piece at a time, in a voice for the page's language. Resolves 'end' when the piece was read.
+function speakSystem(text, token, lang) {
   return new Promise(res => {
-    if (token !== speech.token) return res();
-    const u = new SpeechSynthesisUtterance(text), p = prefs();
-    const voice = speechSynthesis.getVoices().find(v => v.voiceURI === p.voice); if (voice) u.voice = voice;
-    u.rate = p.rate; u.onend = u.onerror = () => res();
+    if (token !== speech.token) return res('stop');
+    const u = new SpeechSynthesisUtterance(text), p = prefs(), voices = speechSynthesis.getVoices();
+    const picked = voices.find(v => v.voiceURI === p.voice);
+    const voice = picked && (lang === 'en' || picked.lang?.toLowerCase().startsWith(lang)) ? picked
+      : lang === 'en' ? picked : voices.find(v => v.lang?.toLowerCase().startsWith(lang) && v.default) || voices.find(v => v.lang?.toLowerCase().startsWith(lang));
+    if (voice) u.voice = voice;
+    if (lang !== 'und') u.lang = lang;
+    u.rate = p.rate; u.onend = () => { speech.utter = false; res('end'); }; u.onerror = () => { speech.utter = false; res('error'); };
+    speech.utter = true;
     speechSynthesis.speak(u);
   });
 }
+async function readSystem(text, token, lang) {
+  for (const c of speechChunks(text)) {
+    for (;;) {
+      while (speech.paused && token === speech.token) await pause(100);
+      if (token !== speech.token) return;
+      speech.cut = false;
+      await speakSystem(c, token, lang);
+      if (token !== speech.token) return;
+      if (!speech.cut) break;   // paused in the middle of it: say it again on Resume
+    }
+  }
+}
+let toldOtherLanguage = false;
 async function readAloud(toEnd) {
   if (!S.pages.length) return;
-  if (!speechReady()) { toast('Read aloud needs a speech voice, and none is installed on this computer.', 'error'); return; }
   stopReading();
-  const token = ++speech.token, start = S.cur, list = toEnd ? S.pages.slice(start) : [S.pages[start]];
-  speech.on = true; speech.paused = false; $('#readBar').hidden = false; $('#readPause').textContent = 'Pause';
+  const token = speech.token, natural = naturalVoiceOk();
+  if (!natural && !systemVoicesOk()) { toast('Read aloud needs a speech voice, and none is installed on this computer.', 'error'); return; }
+  if (natural) { try { kokoro.ctx = new AudioCtx(); } catch (e) { console.warn('audio', e); } }   // now, inside the click or key press that asked
+  const start = S.cur, list = toEnd ? S.pages.slice(start) : [S.pages[start]];
+  Object.assign(speech, { on: true, paused: false, toEnd, end: 0, marks: [], shown: -1 });
+  $('#readBar').hidden = false; $('#readPause').textContent = 'Pause'; $('#readStatus').textContent = 'Reading';
+  if (natural) { speech.tick = setInterval(followVoice, 200); kokoroStart().catch(() => {}); }
+  let naturalOk = natural && !!kokoro.ctx;
   for (const [k, p] of list.entries()) {
     if (token !== speech.token) return;
-    const i = start + k; if (toEnd) goToPage(i, { record: false });
-    $('#readStatus').textContent = `Reading page ${i + 1}`;
+    const i = start + k;
     let text = '';
     try { text = await speechText(p); } catch { if (token === speech.token) stopReading(); return; }   // the document was closed
+    if (token !== speech.token) return;
     if (!text) continue;
-    for (const c of speechChunks(text)) { if (token !== speech.token) return; await speakChunk(c, token); }
+    const lang = textLanguage(text);
+    if (naturalOk && lang === 'en') {
+      try { await kokoroStart(); if (token !== speech.token) return; await speakNatural(text, token, i); continue; }
+      catch (e) {
+        if (token !== speech.token) return;
+        console.warn('natural voice', e); naturalOk = false;
+        if (typeof e?.rest === 'string') text = e.rest;   // what the natural voice had not read yet
+        if (!systemVoicesOk()) { toast(`The natural voice could not start. ${e?.message || ''}`, 'error'); stopReading(); return; }
+        toast('The natural voice could not start, so a system voice reads instead.');
+      }
+    }
+    if (!systemVoicesOk()) {   // a page the natural voice does not read, and no system voice to read it
+      if (!toldOtherLanguage) { toldOtherLanguage = true; toast('This page is not in English, and this computer has no other voice to read it.'); }
+      continue;
+    }
+    if (naturalOk && !toldOtherLanguage) { toldOtherLanguage = true; toast('This page is not in English, so a system voice reads it.'); }
+    await untilQueued(token, 0);   // the natural voice finishes first
+    if (token !== speech.token) return;
+    speech.marks = [];   // and stops leading the view
+    if (toEnd) goToPage(i, { record: false });
+    speech.shown = i; $('#readStatus').textContent = `Reading page ${i + 1}`;
+    await readSystem(text, token, lang);
   }
+  await untilQueued(token, 0);
   if (token === speech.token) stopReading();
 }
-function stopReading() { speech.token++; speech.on = false; speech.paused = false; $('#readBar').hidden = true; try { speechSynthesis.resume(); speechSynthesis.cancel(); } catch { /* no engine */ } }
+function stopReading() {
+  speech.token++; speech.on = false; speech.paused = false; $('#readBar').hidden = true;
+  clearInterval(speech.tick); speech.tick = null;
+  for (const s of speech.sources) { try { s.stop(); } catch { /* not started */ } }
+  speech.sources.clear(); speech.marks = []; speech.end = 0;
+  if (kokoro.ctx) { kokoro.ctx.close().catch(() => {}); kokoro.ctx = null; }
+  if (kokoro.ready) { clearTimeout(kokoro.idle); kokoro.idle = setTimeout(() => kokoroShutdown(), 90000); }   // frees the model's memory after a while
+  try { if (typeof speechSynthesis !== 'undefined') { speechSynthesis.resume(); speechSynthesis.cancel(); } } catch { /* no engine */ }
+}
+function pauseReading() {
+  if (!speech.on || speech.paused) return;
+  speech.paused = true; $('#readPause').textContent = 'Resume';
+  kokoro.ctx?.suspend().catch(() => {});
+  if (speech.utter) { speech.cut = true; try { speechSynthesis.cancel(); } catch { /* no engine */ } }
+}
+function resumeReading() {
+  if (!speech.on || !speech.paused) return;
+  speech.paused = false; $('#readPause').textContent = 'Pause';
+  kokoro.ctx?.resume().catch(() => {});
+}
 $('#readStop').addEventListener('click', stopReading);
-$('#readPause').addEventListener('click', () => {
-  if (speech.paused) { speechSynthesis.resume(); speech.paused = false; $('#readPause').textContent = 'Pause'; }
-  else { speechSynthesis.pause(); speech.paused = true; $('#readPause').textContent = 'Resume'; }
-});
+$('#readPause').addEventListener('click', () => (speech.paused ? resumeReading() : pauseReading()));
+// Preferences rows: the natural voice, when this build has it.
+function voicePrefRows() {
+  if (!localModels.voice) return { nodes: [], save() {} };
+  const s = h('select', { 'aria-label': 'Natural voice' }, ...localModels.voice.voices.map(v => h('option', { value: v, text: voiceLabel(v) })));
+  s.value = kokoroVoice();
+  return {
+    nodes: [h('span', { text: 'Natural voice' }), s, h('span', {}), h('span', { class: 'note', text: 'Reads English. Other languages use the system voice below.' })],
+    save: () => lsSet('inkwell.kokoroVoice', s.value),
+  };
+}
 
 /* ---------- preferences ---------- */
 const PREF_DEFAULTS = { theme: 'system', pageColors: 'normal', zoom: 'auto', unit: 'cm', ratio: 1, voice: '', rate: 1 };
@@ -2528,19 +3027,21 @@ async function showPreferences() {
   const fields = h('input', { type: 'checkbox' }); fields.checked = !viewer.classList.contains('no-field-hl');
   const ask = h('input', { type: 'checkbox' }); ask.checked = !lsGet('inkwell.overwriteOk');
   const row = (label, ctl) => [h('span', { text: label }), ctl];
+  const voiceRows = voicePrefRows(), ocrRows = ocrPrefRows();   // the natural voice and text recognition (their own sections)
   const v = await dialog({
     title: 'Preferences', size: '', body: h('div', { class: 'formgrid' },
       h('div', { class: 'label', text: 'Comments' }), ...row('Your name', name),
       h('div', { class: 'label', text: 'Appearance' }), ...row('Theme', theme), ...row('Page colours', colors),
       h('div', { class: 'label', text: 'Opening documents' }), ...row('Page layout', layout), ...row('Zoom', zoom),
       h('div', { class: 'label', text: 'Measuring' }), ...row('Units', unit), ...row('Scale', h('div', { class: 'inline' }, h('span', { text: '1 on the page =' }), ratio, h('span', { text: 'in reality' }))),
-      h('div', { class: 'label', text: 'Read aloud' }), ...row('Voice', voice), ...row('Speed', rate),
+      h('div', { class: 'label', text: 'Read aloud' }), ...voiceRows.nodes, ...row('Voice', voice), ...row('Speed', rate), ...ocrRows.nodes,
       h('div', { class: 'label', text: 'Forms and saving' }),
       h('label', { class: 'check', style: { gridColumn: '1 / -1' } }, fields, 'Highlight form fields'),
       h('label', { class: 'check', style: { gridColumn: '1 / -1' } }, ask, 'Ask before saving over the original file')),
     buttons: [{ label: 'Cancel', value: null }, { label: 'Save', value: 'ok', primary: true }],
   });
   if (v !== 'ok') return;
+  voiceRows.save(); ocrRows.save();
   const r = parseFloat(ratio.value);
   lsSet('inkwell.prefs', { theme: theme.value, pageColors: colors.value, zoom: zoom.value, unit: unit.value, ratio: r > 0 && isFinite(r) ? r : 1, voice: voice.value, rate: +rate.value });
   if (name.value.trim()) { lsSet('inkwell.author', name.value.trim().slice(0, 80)); $('#commentAuthor').textContent = authorName(); }
@@ -2847,6 +3348,7 @@ async function drawImageAnnot(doc, pg, p, a, cache) {
 }
 async function drawAnnot(doc, pg, p, a, cache) {
   if (a.type === 'textedit') {
+    if (a.source === 'ocr') return drawOcrText(doc, pg, p, a, cache);   // a recognised line of a scanned page
     if (!a.text) return;   // the line was emptied: its text is gone
     const name = stdName({ family: a.font, bold: a.bold, italic: a.italic });
     if (!cache.fonts[name]) cache.fonts[name] = await doc.embedFont(name);

@@ -27,6 +27,9 @@ js = swap(js, "import * as pdfjsLib from './vendor/pdfjs/pdf.min.mjs';", `import
 js = swap(js, "const PDFJS_BASE = new URL('./vendor/pdfjs/', import.meta.url).href;", `const PDFJS_BASE = '${PDFJS_CDN}';`);
 // cdnjs does not serve pdf.js's CMaps and standard fonts; jsDelivr serves the npm package as published
 js = swap(js, 'const PDFJS_DATA = PDFJS_BASE;', "const PDFJS_DATA = 'https://cdn.jsdelivr.net/npm/pdfjs-dist@4.10.38/';");
+// The natural voice and text recognition need the model files in src/vendor, which the web edition does not carry: it
+// reads aloud with the system's voices and offers no recognition.
+js = swap(js, "const LOCAL_MODELS_URL = new URL('./vendor/models.json', import.meta.url).href;", 'const LOCAL_MODELS_URL = null;');
 if (js.includes('</script')) throw new Error('build-web: app.js contains "</script", which would end the inline script early');
 
 const pick = (re, what) => { const m = html.match(re); if (!m) throw new Error(`build-web: no ${what} in src/index.html`); return m[1]; };

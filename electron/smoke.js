@@ -1,7 +1,7 @@
 'use strict';
 // Smoke test for the desktop shell (INKWELL_SMOKE_TEST=1 or --smoke-test; `npm run smoke`). It never shows a
 // window: it loads the page hidden, waits for the sample document to render, then checks the app:// protocol,
-// the CSP, the bridge and the save path. main.js points userData at a temp folder first. Exit code 0 or 1.
+// the CSP, the read-aloud voice and text recognition, the bridge and the save path. main.js points userData at a temp folder first. Exit code 0 or 1.
 const { app, net } = require('electron');
 const fs = require('node:fs');
 const path = require('node:path');
@@ -61,7 +61,7 @@ const ESCAPES = ['/..%2fpackage.json', '/vendor/..%2f..%2fpackage.json', '/%2e%2
   '/..%5cpackage.json', '/vendor%5c..%5c..%5cpackage.json', '/..%2felectron%2fmain.js', '/../electron/main.js', '/%2e%2e/package.json',
   '/C:%5cWindows%5cwin.ini', '/vendor/', '/.git/config', '/index.html%00.png'];
 
-async function run({ win, fixtures, internals, timeoutMs = 90000 }) {
+async function run({ win, fixtures, internals, timeoutMs = 180000 }) {
   const results = [];
   const notes = [];
   const ok = (name, cond, detail = '') => { results.push({ name, pass: !!cond, detail }); };
@@ -155,6 +155,33 @@ async function run({ win, fixtures, internals, timeoutMs = 90000 }) {
     const unit = ['app://inkwell/a%2f..%2f..%2fpackage.json', 'app://inkwell/x%5c..%5c..%5cpackage.json', 'app://inkwell/a%00b', 'app://inkwell//etc/passwd',
       'app://user:pw@inkwell/index.html', 'file:///etc/passwd'].filter(u => appProtocol.resolveRequestPath(u) !== null);
     ok('resolveRequestPath() rejects crafted URLs', !unit.length, unit.join(' '));
+
+    // 4b. The read-aloud voice and text recognition run from the files inside the app (app.asar when packaged), with
+    // no network: the session refuses anything that is not app://, data: or blob:.
+    const iso = await page(`const r = await fetch('/index.html'); return { isolated: crossOriginIsolated, coop: r.headers.get('cross-origin-opener-policy'), coep: r.headers.get('cross-origin-embedder-policy'),
+      wasm: (await fetch('/vendor/kokoro/js/ort-wasm-simd-threaded.jsep.wasm', { method: 'HEAD' })).headers.get('content-type'), models: await (await fetch('/vendor/models.json')).json() };`);
+    ok('the page is cross-origin isolated (COOP and COEP on app://)', iso.isolated === true && iso.coop === 'same-origin' && iso.coep === 'require-corp', JSON.stringify(iso));
+    ok('the voice model and text recognition ship with the app', iso.wasm === 'application/wasm' && iso.models?.voice?.voices?.includes('af_heart') && iso.models?.ocr?.langs?.includes('eng'), JSON.stringify(iso));
+    const voice = await page(`return await new Promise(res => {
+      const w = new Worker('./voice-worker.js', { type: 'module' }), t0 = performance.now();
+      const done = v => { w.terminate(); res(v); };
+      w.onerror = e => done({ error: 'worker: ' + e.message });
+      w.onmessage = ({ data }) => {
+        if (data.type === 'ready') w.postMessage({ type: 'speak', id: 1, text: 'Hello from Inkwell.', voice: 'af_heart', speed: 1 });
+        else if (data.type === 'audio') { let nz = 0; for (const v of data.samples) if (v !== 0) nz++; done({ seconds: data.samples.length / data.rate, nz: nz / data.samples.length, ms: Math.round(performance.now() - t0) }); }
+        else done({ error: data.message });
+      };
+      w.postMessage({ type: 'load', threads: 2 });
+      setTimeout(() => done({ error: 'no audio after 60 s' }), 60000);
+    });`);
+    ok('the natural voice speaks a sentence offline (Kokoro)', !voice.error && voice.seconds > 0.6 && voice.seconds < 4 && voice.nz > 0.9, JSON.stringify(voice));
+    const ocr = await page(`const c = document.createElement('canvas'); c.width = 1200; c.height = 240; const g = c.getContext('2d');
+      g.fillStyle = '#fff'; g.fillRect(0, 0, c.width, c.height); g.fillStyle = '#111'; g.font = '56px sans-serif'; g.fillText('Inkwell reads scanned pages', 40, 140);
+      const T = (await import('./vendor/tesseract/tesseract.esm.min.js')).default, t0 = performance.now();
+      const w = await T.createWorker(['eng'], 1, { workerPath: './vendor/tesseract/worker.min.js', corePath: './vendor/tesseract/core/', langPath: './vendor/tesseract/lang', workerBlobURL: false, cacheMethod: 'none' });
+      try { const { data } = await w.recognize(await new Promise(r => c.toBlob(r, 'image/png'))); return { text: data.text.trim(), ms: Math.round(performance.now() - t0) }; }
+      finally { await w.terminate(); }`).catch(err => ({ error: err.message }));
+    ok('text recognition reads a line offline (tesseract.js)', ocr.text === 'Inkwell reads scanned pages', JSON.stringify(ocr));
 
     // 5. window.open never opens a window; http: and file: links aren't even offered to the browser.
     const before = internals.wins.size;

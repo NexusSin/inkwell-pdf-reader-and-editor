@@ -8,7 +8,11 @@ directories:
   output: dist
   buildResources: build
 
-# The app has no runtime dependencies: src/vendor holds the copies of pdf.js, pdf-lib and the fonts it loads.
+# The app has no runtime dependencies: src/vendor holds the copies of pdf.js, pdf-lib and the fonts it loads, and the
+# read-aloud voice (vendor/kokoro: the 88 MB ONNX model, voices, ONNX Runtime's .wasm) and text recognition
+# (vendor/tesseract: Tesseract's WebAssembly builds, language data), about 150 MB. They stay inside app.asar: the
+# app:// handler reads them with Electron's asar-aware fs and the page compiles the .wasm from those bytes, so
+# nothing needs asarUnpack. The smoke test runs both from the packaged app.
 files:
   - package.json
   - electron/**

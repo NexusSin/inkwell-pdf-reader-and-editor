@@ -124,11 +124,11 @@ sha256sum --ignore-missing -c SHA256SUMS        # Linux, in the folder with the 
 ## Building the packages
 
 ```sh
-npm ci                  # also copies pdf.js, pdf-lib and the fonts into src/vendor
+npm ci                  # also fills src/vendor: pdf.js, pdf-lib, fonts, text recognition and the voice model
 npm run dist:linux      # dist/: the AppImage, the .deb and Inkwell-PDF-Setup-x86_64.run
 npm run dist:win        # dist/Inkwell-PDF-Setup.exe (on Windows; on Linux electron-builder needs Wine)
 npm run dist            # the packages for the system you're on
-npm run smoke           # starts the app hidden and checks the protocol, CSP and bridge; exit code 0 or 1
+npm run smoke           # starts the app hidden and checks the protocol, CSP, voice, text recognition and bridge
 ```
 
 Where AppArmor blocks the sandbox of the development copy of Electron (Ubuntu 24.04 and later, started from a

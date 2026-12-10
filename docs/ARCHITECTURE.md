@@ -9,11 +9,13 @@ Inkwell is one web app (`src/`) that runs in three hosts:
 | Plain browser tab | neither | file picker; saving as a browser download | `window.print()` |
 
 ```
-src/            the app: index.html, styles.css, app.js (one ES module), vendor/ (generated, not committed)
+src/            the app: index.html, styles.css, app.js (one ES module), voice-worker.js (the read-aloud voice),
+                vendor/ (generated, not committed)
 electron/       main.js (main process) and preload.js (the bridge below)
 build/          icons and installer resources used by electron-builder
 installer/      install wizards: linux/install.sh, windows/install.ps1
-scripts/        vendor.mjs (copies pdf.js, pdf-lib and fonts into src/vendor), build-web.mjs (single-file web edition)
+scripts/        vendor.mjs (copies pdf.js, pdf-lib, fonts, the voice and text recognition into src/vendor; the voice
+                model comes from kokoro-model.mjs), build-web.mjs (single-file web edition)
 test/e2e/       headless-Chrome tests for the app
 ```
 
@@ -90,7 +92,7 @@ Packaged builds have no Reload or Developer Tools items.
 
 ### Content Security Policy
 
-Sent by the `app://` protocol handler on every response (the page and its module worker):
+Sent by the `app://` protocol handler on every response (the page and its workers):
 
 ```
 default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self'; style-src 'self'; img-src 'self' data: blob:;
@@ -99,6 +101,47 @@ font-src 'self' data:; connect-src 'self' data: blob:; object-src 'none'; base-u
 
 `src/` therefore has no inline `<style>` or `style="..."` markup; scripts set styles through the CSSOM. The e2e tests
 serve `src/` with the same header.
+
+The read-aloud voice and text recognition need nothing more: their workers are plain `app://` scripts (worker-src
+'self'; tesseract.js is told not to use `blob:` workers), their WebAssembly is compiled under `'wasm-unsafe-eval'`,
+and their models are fetched from `app://` (connect-src 'self').
+
+### Cross-origin isolation
+
+Every `app://` response also carries
+
+```
+Cross-Origin-Opener-Policy: same-origin
+Cross-Origin-Embedder-Policy: require-corp
+```
+
+so the page and its workers are cross-origin isolated (`crossOriginIsolated`, `SharedArrayBuffer`), which the
+voice's WebAssembly runtime needs to use several threads. Everything the page loads is same-origin, `data:` or
+`blob:`, so `require-corp` blocks nothing; links to the web open in the system browser, never in a window of the
+app. The e2e tests send the same two headers, and the smoke test checks `crossOriginIsolated`.
+
+## Read aloud and text recognition
+
+Both run on the computer, from files `scripts/vendor.mjs` puts in `src/vendor`, with no network access at run time
+(the desktop app's session refuses everything that is not `app://`, `data:` or `blob:` anyway).
+`vendor/models.json` says what a build carries; the page reads it to decide what to offer. The web edition
+(`build-web.mjs`) carries neither and never asks.
+
+- **The natural voice** is [Kokoro-82M](https://huggingface.co/onnx-community/Kokoro-82M-v1.0-ONNX) (8-bit ONNX
+  model, the 28 English voices) through kokoro-js and transformers.js, in module workers (`src/voice-worker.js`;
+  transformers.js with `allowRemoteModels = false` and every path in `./vendor`). The page splits a page's text into
+  sentences and sends them to one worker, or two on machines with six or more cores, keeping the next sentences
+  generating while one plays. Each is played through the Web Audio API, queued to start as the one before ends;
+  Pause suspends the AudioContext. Pages that are not in English, and builds without the model, use the system's
+  `speechSynthesis` voices. The model files are downloaded from Hugging Face at a fixed commit by
+  `scripts/kokoro-model.mjs`, checked against SHA-256 hashes and cached in `node_modules/.cache/inkwell` (or
+  `INKWELL_MODEL_CACHE`).
+- **Text recognition** is tesseract.js (Tesseract's LSTM engine in WebAssembly) in its own worker, with the
+  language data of `@tesseract.js-data`. Edit text offers it on pages that are pictures of text; see
+  "editing the document's own text" and "text recognition" in `src/app.js`.
+
+In the desktop app the model files sit inside `app.asar` and the protocol handler reads them from there; nothing
+needs to be unpacked.
 
 ## Saved annotations
 
@@ -110,3 +153,5 @@ is drawn into the page content, the way a filled-in paper form would be.
 Edit text changes the document's own text: the text-showing operations that draw the line are taken out of the page's
 content stream (each leaves an empty `TJ` with its advance, so the rest of the line stays put) and the new text is
 drawn in their place. The content-stream reader is the "editing the document's own text" section of `src/app.js`.
+On a scanned page, whose text is part of a picture, a recognised line is painted over in the colour of the paper
+around it and the new text is drawn on top (`{ type: 'textedit', source: 'ocr' }`, with no content-stream runs).

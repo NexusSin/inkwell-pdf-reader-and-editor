@@ -57,6 +57,30 @@ function addComments(doc) {
   pg.node.set(PDFName.of('Annots'), ctx.obj([note, reply, hl]));
 }
 
+// A scanned page: printed text rendered to a canvas in the browser (Node has no canvas), as a PNG that fills the whole
+// page, on warm paper in dark blue ink. SCAN describes it for the text recognition tests. Called once the browser is up.
+export const SCAN = {
+  dpi: 200, paper: [243, 239, 228], ink: [30, 42, 58], px: 44,   // 44 px at 200 dpi is a 15.84 pt font
+  lines: [['Quarterly maintenance report', 300, 60], ['The boiler was inspected on 4 March.', 520], ['Please pay within thirty days.', 620],
+    ['All filters were replaced and cleaned.', 720], ['Contact the office with any questions.', 820]],   // [text, baseline y in px, size in px]
+  left: 200, width: 1700, height: 2200,
+};
+export async function buildBrowserFixtures(b) {
+  const png = await b.ev(`(() => {
+    const S = ${JSON.stringify(SCAN)}, c = document.createElement('canvas'); c.width = S.width; c.height = S.height;
+    const g = c.getContext('2d'); g.fillStyle = 'rgb(' + S.paper + ')'; g.fillRect(0, 0, c.width, c.height);
+    g.fillStyle = 'rgb(' + S.ink + ')';
+    for (const [text, y, size] of S.lines) { g.font = (size || S.px) + 'px "DejaVu Sans", "Liberation Sans", Arial, sans-serif'; g.fillText(text, S.left, y); }
+    return c.toDataURL('image/png').split(',')[1];
+  })()`);
+  const doc = await PDFDocument.create();
+  doc.setTitle('Scanned page'); doc.setCreator('test/e2e/fixtures.mjs');
+  const img = await doc.embedPng(Buffer.from(png, 'base64'));
+  const pg = doc.addPage([SCAN.width / SCAN.dpi * 72, SCAN.height / SCAN.dpi * 72]);
+  pg.drawImage(img, { x: 0, y: 0, width: pg.getWidth(), height: pg.getHeight() });
+  writeFileSync(join(dir, 'scan.pdf'), await doc.save());
+}
+
 export async function buildFixtures() {
   mkdirSync(dir, { recursive: true });
   const basic = await textDoc(3, 'Basic document');
@@ -69,4 +93,17 @@ export async function buildFixtures() {
   writeFileSync(join(dir, 'rich.pdf'), await rich.save({ useObjectStreams: false }));
   const land = await textDoc(2, 'Landscape document', [792, 612]);
   writeFileSync(join(dir, 'landscape.pdf'), await land.save());
+  // a page in French, which the natural voice leaves to a system voice
+  const fr = await PDFDocument.create(), font = await fr.embedFont(StandardFonts.Helvetica), frPage = fr.addPage([612, 792]);
+  ['Le rapport annuel est prêt.', 'Nous vous remercions de votre confiance et de votre patience.', 'La réunion aura lieu dans la salle des fêtes.']
+    .forEach((l, j) => frPage.drawText(l, { x: 72, y: 700 - j * 22, size: 13, font }));
+  writeFileSync(join(dir, 'french.pdf'), await fr.save());
+  // one short English page, then the French one; and a title page with a few words and no picture
+  const mixed = await PDFDocument.create(), mFont = await mixed.embedFont(StandardFonts.Helvetica);
+  mixed.addPage([612, 792]).drawText('This first page is in English.', { x: 72, y: 700, size: 13, font: mFont });
+  const [frCopy] = await mixed.copyPages(fr, [0]); mixed.addPage(frCopy);
+  writeFileSync(join(dir, 'mixed.pdf'), await mixed.save());
+  const sparse = await PDFDocument.create();
+  sparse.addPage([612, 792]).drawText('Chapter 3', { x: 240, y: 420, size: 28, font: await sparse.embedFont(StandardFonts.Helvetica) });
+  writeFileSync(join(dir, 'sparse.pdf'), await sparse.save());
 }
