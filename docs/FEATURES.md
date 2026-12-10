@@ -31,7 +31,7 @@ the paid Acrobat Pro tools are out of scope; Inkwell has a few page tools of its
 | Tabs for several documents | ◐ | Each document opens in its own window |
 | Dark theme | ✓ | System, light or dark (Preferences) |
 | Replace document colours (high contrast) | ✓ | Dark pages, white on black, yellow on black |
-| Read out loud | ✓ | This page or to the end; voice and speed in Preferences. Uses the system's voices (on Linux, speech-dispatcher) |
+| Read out loud | ✓ | This page or to the end, with Pause, Resume and Stop. English in a natural voice that comes with the desktop app (Kokoro, 28 voices), other languages and the web edition in the system's voices (on Linux, speech-dispatcher). Voices and speed in Preferences |
 | Document properties | ✓ | Title, author, subject and keywords can also be edited |
 | Keyboard shortcuts | ✓ | Press ? for the list |
 
@@ -75,10 +75,11 @@ Acrobat Reader cannot change a PDF's own text; that is an Acrobat Pro tool. Inkw
 
 | Acrobat Pro | Inkwell | Notes |
 |---|---|---|
-| Change existing text | ◐ | E, then click a line. The old words are removed from the page, not covered, and the new ones are drawn in the same place, size and colour, in the closest standard font (Helvetica, Times or Courier, with bold and italic) |
+| Change existing text | ◐ | E, then click a line; every line that can be changed is outlined. The old words are removed from the page, not covered, and the new ones are drawn in the same place, size and colour, in the closest standard font (Helvetica, Times or Courier, with bold and italic) |
+| Change text in scanned pages | ◐ | Desktop app. Clicking a scanned page with Edit text on offers to recognise its text (on this computer; English, French, German, Spanish, Italian, Chinese and Russian, chosen in Preferences). A recognised line is painted over in the colour of the paper and the new words are drawn in Helvetica, at the size and in the colour of the old ones |
 | Reflow a paragraph | ✗ | Each line stays on its own line; longer text is not wrapped onto the next |
 | Keep the document's own embedded font | ✗ | Embedded fonts usually hold only the letters the document already used |
-| Text in scanned pages, inside graphics, or rotated | ✗ | Whiteout and Text can cover and replace it |
+| Text inside graphics, or rotated | ✗ | Whiteout and Text can cover and replace it |
 
 ## Measuring
 
@@ -99,8 +100,8 @@ Acrobat Reader cannot change a PDF's own text; that is an Acrobat Pro tool. Inkw
 ## Out of scope
 
 - **Adobe services:** cloud storage, Share, Request e-signatures, Adobe accounts, the AI assistant.
-- **Acrobat Pro tools:** reflowing edited paragraphs, OCR, export to Office formats, compression, passwords,
-  redaction. Inkwell's whiteout covers content but does not remove it; it is not redaction.
+- **Acrobat Pro tools:** reflowing edited paragraphs, making whole scanned documents searchable (OCR text layers),
+  export to Office formats, compression, passwords, redaction. Inkwell's whiteout covers content but does not remove it; it is not redaction.
 - **Rich media:** 3D models, video, sound and Liquid Mode.
 
 ## Inkwell's own tools
