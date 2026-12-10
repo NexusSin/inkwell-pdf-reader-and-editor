@@ -1397,7 +1397,7 @@ async function beginTextEdit(key, pt) {
   let src;
   try { src = await lineSources(p); } catch (e) { toast(e instanceof UserError ? e.message : `Couldn't read the text. ${e?.message || ''}`, 'error'); return; }
   const line = lineAt(src, [px, py]);
-  if (looksScanned(src, line)) { offerRecognition(p, [px, py]); return; }
+  if (looksScanned(src, line) && await drawsImage(p)) { offerRecognition(p, [px, py]); return; }
   if (!line) { toast('Click on a line of the document’s text to change it.'); return; }
   if (!line.chosen.length || line.mixed) { toast('This text is part of a graphic, so it cannot be edited here. Whiteout and Text can cover and replace it.', 'error'); return; }
   if (line.chosen.some(r => r.Tr === 3 || r.Tr === 7)) { toast('This is the hidden text layer of a scanned page. The words you see are an image, so they cannot be edited.', 'error'); return; }
@@ -1491,12 +1491,18 @@ function ocrLineAt(res, [px, py]) {
 function looksScanned(src, line) {
   if (line && line.chosen.some(r => r.Tr !== 3 && r.Tr !== 7)) return false;
   const chars = src.items.reduce((n, it) => n + it.str.trim().length, 0);
-  return chars < 20 || (src.runs.length > 0 && src.runs.every(r => r.Tr === 3 || r.Tr === 7 || !r.adv));
+  return chars < 20 || (src.runs.length > 0 && src.runs.every(r => r.Tr === 3 || r.Tr === 7));
 }
+// ...and draws a picture: a title page with a few words of real text and no image is not offered recognition.
+const IMAGE_OPS = new Set([pdfjsLib.OPS.paintImageXObject, pdfjsLib.OPS.paintInlineImageXObject, pdfjsLib.OPS.paintImageXObjectRepeat, pdfjsLib.OPS.paintImageMaskXObject].filter(x => x !== undefined));
+async function drawsImage(p) {
+  try { return (await (await getProxy(p)).getOperatorList()).fnArray.some(f => IMAGE_OPS.has(f)); } catch { return false; }
+}
+// One tesseract.js worker for the chosen languages, kept for a while after use. `active` counts the recognitions using
+// it: one with other languages replaces it, but the old one is only ended once nothing uses it any more.
 function ocrEngine(langs) {
   const key = langs.join('+');
-  if (ocrTool && ocrTool.key !== key) { ocrTool.worker.then(w => w.terminate()).catch(() => {}); ocrTool = null; }
-  clearTimeout(ocrTool?.idle);
+  if (ocrTool && ocrTool.key !== key) { const old = ocrTool; ocrTool = null; old.retired = true; ocrIdle(old); }
   if (!ocrTool) {
     const base = new URL('tesseract/', LOCAL_MODELS_URL).href;
     const worker = import(base + 'tesseract.esm.min.js').then(m => m.default.createWorker(langs, 1 /* LSTM only */, {
@@ -1507,15 +1513,17 @@ function ocrEngine(langs) {
         $('#status').textContent = m.status === 'recognizing text' ? `${ocrShow} ${Math.round((m.progress || 0) * 100)}%` : `${ocrShow} (preparing)`;
       },
     }));
-    ocrTool = { key, worker };
-    worker.catch(() => { if (ocrTool?.worker === worker) ocrTool = null; });
+    const tool = ocrTool = { key, worker, active: 0, idle: null, retired: false };
+    worker.catch(() => { if (ocrTool === tool) ocrTool = null; });
   }
-  return ocrTool.worker;
+  clearTimeout(ocrTool.idle);
+  return ocrTool;
 }
-function ocrIdle() {   // the recogniser holds its language data in memory; let it go when it has not been used for a while
-  const t = ocrTool; if (!t) return;
+function ocrIdle(t) {   // the recogniser holds its language data in memory; let it go when it has not been used for a while
   clearTimeout(t.idle);
-  t.idle = setTimeout(() => { if (ocrTool === t) { ocrTool = null; t.worker.then(w => w.terminate()).catch(() => {}); } }, 120000);
+  if (t.active > 0) return;
+  const end = () => { if (ocrTool === t) ocrTool = null; t.worker.then(w => w.terminate()).catch(() => {}); };
+  if (t.retired) end(); else t.idle = setTimeout(end, 120000);
 }
 // The page as the scanner saw it, upright as it is shown (without the view's own rotation), at about 300 dpi.
 async function renderForOcr(p) {
@@ -1553,10 +1561,15 @@ function lineColors(g, x0, y0, x1, y1) {
 }
 async function recognisePage(p) {
   const { canvas, g, scale, rot } = await renderForOcr(p);
-  const worker = await ocrEngine(ocrLangs());
   const image = await new Promise((res, rej) => canvas.toBlob(b => (b ? res(b) : rej(new Error('The page could not be prepared.'))), 'image/png'));
-  let data;
-  try { ({ data } = await worker.recognize(image, {}, { blocks: true, text: false })); } finally { ocrIdle(); }
+  const tool = ocrEngine(ocrLangs());
+  let data, timer;
+  tool.active++;
+  try {
+    const job = tool.worker.then(w => w.recognize(image, {}, { blocks: true, text: false }));
+    const late = new Promise((_, rej) => { timer = setTimeout(() => { tool.retired = true; rej(new Error('It took too long.')); }, 300000); });
+    ({ data } = await Promise.race([job, late]));
+  } finally { clearTimeout(timer); tool.active--; ocrIdle(tool); }
   const vp = makeVP(p.view, rot, scale, p.userUnit), unit = scale * (p.userUnit || 1), lines = [];
   for (const block of data.blocks || []) for (const para of block.paragraphs || []) for (const ln of para.lines || []) {
     const text = String(ln.text || '').replace(/\s+/g, ' ').trim(), b = ln.bbox;
@@ -2671,7 +2684,7 @@ function sentencesOf(text) {
     if (s) out.push(s);
   };
   joined.forEach((s, i) => cut(s, i === 0 ? 140 : 280));
-  return out;
+  return out.filter(s => /[\p{L}\p{N}]/u.test(s));
 }
 // Which language a page is in, roughly: the script its letters are written in, then for Latin script the most frequent
 // short words. Only English goes to the natural voice; everything else is read by a system voice for that language.
@@ -2700,7 +2713,7 @@ function textLanguage(text) {
 
 // The natural voice: Kokoro in one or two module workers. On a CPU two sentences generated side by side come out
 // sooner than one sentence on twice the threads, so machines with six or more cores get two workers.
-const kokoro = { workers: [], ready: null, seq: 0, rr: 0, pending: new Map(), ctx: null, idle: null };
+const kokoro = { workers: [], ready: null, abort: null, seq: 0, rr: 0, pending: new Map(), ctx: null, idle: null };
 const KOKORO_AHEAD = 12;   // seconds of speech generated ahead of what is playing, at most
 function kokoroPlan() {
   const cores = navigator.hardwareConcurrency || 2, iso = window.crossOriginIsolated === true;
@@ -2708,6 +2721,7 @@ function kokoroPlan() {
 }
 function kokoroShutdown(reason = 'The voice stopped.') {
   clearTimeout(kokoro.idle); kokoro.idle = null;
+  kokoro.abort?.(new Error(reason)); kokoro.abort = null;   // a load still under way fails instead of waiting forever
   for (const w of kokoro.workers) w.terminate();
   for (const p of kokoro.pending.values()) p.rej(new Error(reason));
   kokoro.workers = []; kokoro.pending.clear(); kokoro.ready = null;
@@ -2717,7 +2731,8 @@ function kokoroStart() {
   if (!kokoro.ready) {
     const plan = kokoroPlan();
     kokoro.workers = Array.from({ length: plan.workers }, () => new Worker(new URL('./voice-worker.js', import.meta.url), { type: 'module', name: 'voice' }));
-    kokoro.ready = Promise.all(kokoro.workers.map(w => new Promise((res, rej) => {
+    const aborted = new Promise((_, rej) => { kokoro.abort = rej; });
+    kokoro.ready = Promise.race([aborted, Promise.all(kokoro.workers.map(w => new Promise((res, rej) => {
       w.onerror = e => { e.preventDefault?.(); rej(new Error(e.message || 'The voice could not start.')); kokoroShutdown(e.message || 'The voice stopped.'); };
       w.onmessage = ({ data: m }) => {
         if (m?.type === 'ready') res();
@@ -2725,7 +2740,7 @@ function kokoroStart() {
         else if (m?.type === 'audio' || m?.type === 'error') { const p = kokoro.pending.get(m.id); kokoro.pending.delete(m.id); if (m.type === 'audio') p?.res(m); else p?.rej(new Error(m.message)); }
       };
       w.postMessage({ type: 'load', threads: plan.threads });
-    }))).catch(e => { kokoroShutdown(e.message); throw e; });
+    })))]).catch(e => { kokoroShutdown(e.message); throw e; });
   }
   return kokoro.ready;
 }
@@ -2750,14 +2765,24 @@ function playSamples(samples, rate, page) {
 }
 // Waits while more than `secs` of speech is queued (the audio clock stands still while paused) or until it has all played.
 async function untilQueued(token, secs) { while (token === speech.token && kokoro.ctx && speech.end - kokoro.ctx.currentTime > secs) await pause(120); }
+// A sentence the model fails on (it happens with bare symbols or numbers) is skipped. If the voice itself stops, the
+// error carries the sentences not yet played, for the system voice to read.
 async function speakNatural(text, token, page) {
   const list = sentencesOf(text), voice = kokoroVoice(), speed = clamp(+prefs().rate || 1, 0.5, 2), inFlight = [];
-  let next = 0;
+  let next = 0, played = 0;
   const fill = () => { while (inFlight.length < kokoro.workers.length && next < list.length) { const p = kokoroSay(list[next++], voice, speed); p.catch(() => {}); inFlight.push(p); } };
   fill();
   while (inFlight.length) {
-    const m = await inFlight.shift();
+    let m = null;
+    try { m = await inFlight.shift(); }
+    catch (e) {
+      if (token !== speech.token) return;
+      if (!kokoro.workers.length) throw Object.assign(e, { rest: list.slice(played).join(' ') });
+      console.warn('natural voice: skipped a sentence', e);
+    }
     if (token !== speech.token) return;
+    played++;
+    if (!m) { fill(); continue; }
     playSamples(m.samples, m.rate, page);
     await untilQueued(token, KOKORO_AHEAD);
     if (token !== speech.token) return;
@@ -2784,10 +2809,10 @@ function speakSystem(text, token, lang) {
       : lang === 'en' ? picked : voices.find(v => v.lang?.toLowerCase().startsWith(lang) && v.default) || voices.find(v => v.lang?.toLowerCase().startsWith(lang));
     if (voice) u.voice = voice;
     if (lang !== 'und') u.lang = lang;
-    u.rate = p.rate; u.onend = () => res('end'); u.onerror = () => res('error');
+    u.rate = p.rate; u.onend = () => { speech.utter = false; res('end'); }; u.onerror = () => { speech.utter = false; res('error'); };
     speech.utter = true;
     speechSynthesis.speak(u);
-  }).finally(() => { speech.utter = false; });
+  });
 }
 async function readSystem(text, token, lang) {
   for (const c of speechChunks(text)) {
@@ -2826,6 +2851,7 @@ async function readAloud(toEnd) {
       catch (e) {
         if (token !== speech.token) return;
         console.warn('natural voice', e); naturalOk = false;
+        if (typeof e?.rest === 'string') text = e.rest;   // what the natural voice had not read yet
         if (!systemVoicesOk()) { toast(`The natural voice could not start. ${e?.message || ''}`, 'error'); stopReading(); return; }
         toast('The natural voice could not start, so a system voice reads instead.');
       }
@@ -2837,6 +2863,7 @@ async function readAloud(toEnd) {
     if (naturalOk && !toldOtherLanguage) { toldOtherLanguage = true; toast('This page is not in English, so a system voice reads it.'); }
     await untilQueued(token, 0);   // the natural voice finishes first
     if (token !== speech.token) return;
+    speech.marks = [];   // and stops leading the view
     if (toEnd) goToPage(i, { record: false });
     speech.shown = i; $('#readStatus').textContent = `Reading page ${i + 1}`;
     await readSystem(text, token, lang);

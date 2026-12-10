@@ -98,4 +98,12 @@ export async function buildFixtures() {
   ['Le rapport annuel est prêt.', 'Nous vous remercions de votre confiance et de votre patience.', 'La réunion aura lieu dans la salle des fêtes.']
     .forEach((l, j) => frPage.drawText(l, { x: 72, y: 700 - j * 22, size: 13, font }));
   writeFileSync(join(dir, 'french.pdf'), await fr.save());
+  // one short English page, then the French one; and a title page with a few words and no picture
+  const mixed = await PDFDocument.create(), mFont = await mixed.embedFont(StandardFonts.Helvetica);
+  mixed.addPage([612, 792]).drawText('This first page is in English.', { x: 72, y: 700, size: 13, font: mFont });
+  const [frCopy] = await mixed.copyPages(fr, [0]); mixed.addPage(frCopy);
+  writeFileSync(join(dir, 'mixed.pdf'), await mixed.save());
+  const sparse = await PDFDocument.create();
+  sparse.addPage([612, 792]).drawText('Chapter 3', { x: 240, y: 420, size: 28, font: await sparse.embedFont(StandardFonts.Helvetica) });
+  writeFileSync(join(dir, 'sparse.pdf'), await sparse.save());
 }

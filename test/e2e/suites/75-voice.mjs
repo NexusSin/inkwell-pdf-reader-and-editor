@@ -94,4 +94,16 @@ export async function run(b, t) {
   t.ok('voice: a French page goes to a French system voice', spoken.length > 0 && spoken.every(s => s[1] === 'fr' && s[2] === 'fr') && /rapport annuel/.test(spoken.map(s => s[0]).join(' ')), JSON.stringify(spoken).slice(0, 200));
   t.ok('voice: ...with a note that a system voice reads it', /system voice/.test(await ev(`[...document.querySelectorAll('#toasts .toast')].map(x => x.textContent).join(' ')`)));
   t.ok('voice: ...and nothing through the natural voice', await ev(`window.__audio.played.length`) === 0);
+
+  // reading to the end through an English page, then a French one: the view follows the voice and stays on page 2
+  await open('app/index.html', { before: AUDIO_SPY + SYSTEM_VOICE.replace('setTimeout(() => u.onend && u.onend(), 5)', 'setTimeout(() => u.onend && u.onend(), 2500)') + desktopBridge({ ready: ['mixed'] }) + PAGE_HELPERS });
+  await waitFor(`document.querySelectorAll('#pages .page').length === 2`);
+  await sleep(300);
+  await menuPick('Read to the end');
+  await waitFor(`window.__audio.played.length === 1`, 90000);
+  await waitFor(`window.__spoken.length > 0`, 60000);
+  await sleep(600);
+  const during = await ev(`({ status: document.querySelector('#readStatus').textContent, page: document.querySelector('#pageNum').value, natural: window.__audio.played.length })`);
+  t.ok('voice: reading to the end goes from the natural voice to the system voice and stays on the new page', during.status === 'Reading page 2' && during.page === '2' && during.natural === 1, JSON.stringify(during));
+  await waitFor(`document.querySelector('#readBar').hidden`, 30000);
 }

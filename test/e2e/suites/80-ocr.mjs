@@ -24,6 +24,14 @@ export async function run(b, t) {
   await ev(`T.tool('select')`); await sleep(250);
   t.ok('ocr: the outlines go when the tool does', await ev(`document.querySelectorAll('.te-lines').length`) === 0);
 
+  // a title page with a few words of real text and no picture: clicking beside them is not taken for a scan
+  await open('app/index.html', { before: desktopBridge({ ready: ['sparse'] }) + PAGE_HELPERS });
+  await waitFor(`!!T.page(0)?.querySelector('.cv canvas')`);
+  await ev(`T.settle(0)`); await ev(`T.tool('edittext')`);
+  await ev(`T.click(0, [0.2, 0.8])`); await sleep(800);
+  t.ok('ocr: a page with little text and no picture is not offered recognition', !(await ev(`!!document.querySelector('#cfModal:not([hidden])')`))
+    && /Click on a line/.test(await ev(`[...document.querySelectorAll('#toasts .toast')].map(x => x.textContent).join(' ')`)));
+
   // a scanned page
   await open('app/index.html', { before: desktopBridge({ ready: ['scan'] }) + PAGE_HELPERS });
   await waitFor(`!!T.page(0)?.querySelector('.cv canvas')`);
