@@ -1,8 +1,10 @@
-// Copies the third-party files the app loads (pdf.js, pdf-lib, fonts) from node_modules into src/vendor,
-// so the desktop app works offline. Runs after `npm install`; src/vendor is not committed.
+// Copies the third-party files the app loads (pdf.js, pdf-lib, fonts, the read-aloud voice and text recognition) from
+// node_modules into src/vendor, so the desktop app works offline. The voice model itself comes from Hugging Face
+// (scripts/kokoro-model.mjs). Runs after `npm install`; src/vendor is not committed.
 import { cpSync, mkdirSync, readFileSync, rmSync, writeFileSync, existsSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { fetchKokoro, KOKORO_REPO, KOKORO_REVISION, KOKORO_VOICES } from './kokoro-model.mjs';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 const nm = join(root, 'node_modules');
@@ -51,4 +53,62 @@ for (const [pkg, files] of FONTS) {
   if (lic) cpSync(lic, join(fontsDir, pkg, 'LICENSE'));
 }
 writeFileSync(join(fontsDir, 'fonts.css'), css);
-console.log('vendor: copied pdf.js, pdf-lib and fonts into src/vendor');
+
+// The natural read-aloud voice: Kokoro-82M through kokoro-js, run by transformers.js (ONNX Runtime Web) in a worker
+// (src/voice-worker.js). kokoro-js's own module names its dependencies by package name, which only a bundler can
+// resolve, so those imports are pointed at the copies next to it. Its two Node-only imports (path, fs/promises) become
+// a reader for the voice files in vendor/kokoro/voices, which is where kokoro-js looks for them outside the browser.
+const version = pkg => JSON.parse(readFileSync(need(join(nm, ...pkg.split('/'), 'package.json')), 'utf8')).version;
+const kokoro = join(out, 'kokoro');
+const kjs = join(kokoro, 'js');
+mkdirSync(kjs, { recursive: true });
+let kokoroJs = readFileSync(need(join(nm, 'kokoro-js', 'dist', 'kokoro.js')), 'utf8');
+const swaps = [
+  ['from"@huggingface/transformers"', 'from"./transformers.min.js"'],
+  ['from"phonemizer"', 'from"./phonemizer.js"'],
+  ['import s from"path";import i from"fs/promises";',
+    'const s={resolve:(_,p)=>new URL(p,import.meta.url).href},i={readFile:async u=>{const r=await fetch(u);if(!r.ok)throw new Error(`${u}: HTTP ${r.status}`);return{buffer:await r.arrayBuffer()}}};'],
+];
+for (const [from, to] of swaps) {
+  if (kokoroJs.split(from).length !== 2) throw new Error(`vendor: expected one ${JSON.stringify(from)} in kokoro-js ${version('kokoro-js')}`);
+  kokoroJs = kokoroJs.replace(from, to);
+}
+writeFileSync(join(kjs, 'kokoro.js'), '// kokoro-js ' + version('kokoro-js') + ' (Apache-2.0), dist/kokoro.js with its imports pointed at the files beside it by scripts/vendor.mjs.\n' + kokoroJs);
+const tf = join(nm, '@huggingface', 'transformers', 'dist');
+for (const f of ['transformers.min.js', 'ort-wasm-simd-threaded.jsep.mjs', 'ort-wasm-simd-threaded.jsep.wasm']) cpSync(need(join(tf, f)), join(kjs, f));
+cpSync(need(join(nm, 'phonemizer', 'dist', 'phonemizer.js')), join(kjs, 'phonemizer.js'));
+cpSync(need(join(nm, 'kokoro-js', 'LICENSE')), join(kokoro, 'LICENSE.kokoro-js'));
+cpSync(need(join(nm, '@huggingface', 'transformers', 'LICENSE')), join(kokoro, 'LICENSE.transformers'));
+cpSync(need(join(nm, 'phonemizer', 'LICENSE')), join(kokoro, 'LICENSE.phonemizer'));
+cpSync(need(join(root, 'licenses', 'GPL-3.0.txt')), join(kokoro, 'COPYING.espeak-ng'));
+writeFileSync(join(kokoro, 'NOTICE'), `Kokoro-82M v1.0 (ONNX), ${KOKORO_REPO} at revision ${KOKORO_REVISION}: Apache-2.0, see LICENSE.kokoro-js.
+kokoro-js ${version('kokoro-js')}: Apache-2.0 (LICENSE.kokoro-js). https://github.com/hexgrad/kokoro
+transformers.js ${version('@huggingface/transformers')}: Apache-2.0 (LICENSE.transformers). https://github.com/huggingface/transformers.js
+ONNX Runtime Web (bundled in transformers.min.js and ort-wasm-simd-threaded.jsep.*): MIT License, Copyright (c) Microsoft Corporation. https://github.com/microsoft/onnxruntime
+phonemizer ${version('phonemizer')} (phonemizer.js): Apache-2.0 (LICENSE.phonemizer). https://github.com/xenova/phonemizer.js
+phonemizer.js contains eSpeak NG compiled to WebAssembly, which is licensed under the GNU General Public License,
+version 3 or later (COPYING.espeak-ng). Its source code: https://github.com/espeak-ng/espeak-ng, and the build used
+by phonemizer.js: https://github.com/xenova/phonemizer.js
+`);
+const model = await fetchKokoro(kokoro, process.env.INKWELL_MODEL_CACHE || join(nm, '.cache', 'inkwell'));
+
+// Text recognition: tesseract.js, its worker, the LSTM builds of the Tesseract core (relaxed SIMD and SIMD; the
+// worker picks the one the browser runs) and the language data (tessdata "best_int" models) from the npm packages.
+const OCR_LANGS = ['eng', 'fra', 'deu', 'spa', 'ita', 'chi_sim', 'rus'];
+const tess = join(out, 'tesseract');
+mkdirSync(join(tess, 'core'), { recursive: true });
+mkdirSync(join(tess, 'lang'), { recursive: true });
+for (const f of ['tesseract.esm.min.js', 'worker.min.js']) cpSync(need(join(nm, 'tesseract.js', 'dist', f)), join(tess, f));
+for (const f of ['tesseract-core-relaxedsimd-lstm.wasm.js', 'tesseract-core-simd-lstm.wasm.js']) cpSync(need(join(nm, 'tesseract.js-core', f)), join(tess, 'core', f));
+for (const l of OCR_LANGS) cpSync(need(join(nm, '@tesseract.js-data', l, '4.0.0_best_int', `${l}.traineddata.gz`)), join(tess, 'lang', `${l}.traineddata.gz`));
+cpSync(need(join(nm, 'tesseract.js', 'LICENSE.md')), join(tess, 'LICENSE.tesseract.js'));
+cpSync(need(join(nm, 'tesseract.js-core', 'LICENSE')), join(tess, 'LICENSE.tesseract.js-core'));
+writeFileSync(join(tess, 'NOTICE'), `tesseract.js ${version('tesseract.js')}: Apache-2.0 (LICENSE.tesseract.js). https://github.com/naptha/tesseract.js
+tesseract.js-core ${version('tesseract.js-core')} (Tesseract OCR compiled to WebAssembly): Apache-2.0 (LICENSE.tesseract.js-core). https://github.com/naptha/tesseract.js-core
+Language data (lang/): the tessdata_best models of the Tesseract project, Apache-2.0, https://github.com/tesseract-ocr/tessdata_best,
+as packaged in @tesseract.js-data 1.0.0 (MIT), https://github.com/naptha/tessdata
+`);
+
+// What the page may use, so it can tell a full desktop build from the web edition or a partial copy.
+writeFileSync(join(out, 'models.json'), JSON.stringify({ voice: { model: 'kokoro', dtype: 'q8', voices: Object.keys(KOKORO_VOICES) }, ocr: { langs: OCR_LANGS } }, null, 2) + '\n');
+console.log(`vendor: copied pdf.js, pdf-lib, fonts, the Kokoro voice (${model.files} model files, ${model.fetched} downloaded) and tesseract.js into src/vendor`);
