@@ -52,6 +52,8 @@ const api = {
   onCloseRequested: cb => listen('inkwell:close-requested', () => cb()),
   close: () => { ipcRenderer.send('inkwell:close'); },
   print: () => call('inkwell:print'),
+  printers: () => call('inkwell:printers'),
+  printTo: req => call('inkwell:print-to', { deviceName: String(req?.deviceName ?? ''), copies: Number(req?.copies) || 1 }),
 
   onMenu: cb => listen('inkwell:menu', command => cb(command)),
 };

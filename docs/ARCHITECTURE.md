@@ -62,6 +62,9 @@ interface InkwellNative {
   onCloseRequested(cb: () => void): () => void;       // fired instead of closing while dirty
   close(): void;                                      // close for real, after the page asked the person
   print(): Promise<boolean>;                          // system print dialog for this page; true if printed
+  printers(): Promise<{ name: string; displayName: string; description: string; isDefault: boolean }[]>;
+  printTo(req: { deviceName: string; copies: number }): Promise<{ ok: boolean; reason?: string }>;   // no dialog: the
+                                                      // page's own printer choice (the system dialog fails on Wayland)
 
   // Menu
   onMenu(cb: (command: string) => void): () => void;  // native menu picks, as command strings (below)
@@ -77,7 +80,7 @@ The native menu shows keyboard shortcuts but does not register them (`registerAc
 handles every shortcut itself, so a key press never runs twice. Copy, cut, paste and select-all use Electron's roles.
 Packaged builds have no Reload or Developer Tools items.
 
-`open`, `save`, `save-as`, `save-flattened`, `print`, `close`, `properties`, `export-text`, `preferences`,
+`open`, `save`, `save-as`, `save-flattened`, `print`, `close`, `properties`, `export-text`, `export-images`, `preferences`,
 `find`, `undo`, `redo`, `zoom-in`, `zoom-out`, `actual-size`, `fit-page`, `fit-width`, `rotate-view-cw`,
 `rotate-view-ccw`, `layout-single`, `layout-continuous`, `layout-two`, `layout-two-continuous`, `cover-page`,
 `full-screen`, `read-mode`, `toggle-sidebar`, `comments-panel`, `first-page`, `prev-page`, `next-page`, `last-page`,

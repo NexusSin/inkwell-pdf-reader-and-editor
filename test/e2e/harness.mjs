@@ -13,7 +13,7 @@ const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.mjs': 'text/ja
 export const sleep = ms => new Promise(r => setTimeout(r, ms));
 // The desktop app's Content-Security-Policy (docs/ARCHITECTURE.md), sent with everything under /app/.
 export const CSP = "default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self'; style-src 'self'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self' data: blob:; object-src 'none'; base-uri 'none'; form-action 'none'; frame-src 'none'";
-const WATCH_CSP = "window.__csp = []; document.addEventListener('securitypolicyviolation', e => window.__csp.push(e.violatedDirective + ' ' + (e.blockedURI || '') + ' ' + (e.sourceFile || '') + ':' + (e.lineNumber || '')));";
+const WATCH_CSP = "try { localStorage.setItem('inkwell.askedName', 'true'); } catch {} window.__csp = []; document.addEventListener('securitypolicyviolation', e => window.__csp.push(e.violatedDirective + ' ' + (e.blockedURI || '') + ' ' + (e.sourceFile || '') + ':' + (e.lineNumber || '')));";
 
 // /app/* is src/, /fixtures/* is test/e2e/fixtures/. Requests cannot leave those folders.
 function serve(port) {

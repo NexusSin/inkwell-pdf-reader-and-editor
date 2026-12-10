@@ -55,6 +55,8 @@ export function desktopBridge({ ready = [], recent = ['basic', 'second'], pick =
     onCloseRequested: on('close'),
     close: () => { N.calls.push(['close']); },
     print: async () => { N.calls.push(['print']); return true; },
+    printers: async () => [{ name: 'office-laser', displayName: 'Office Laser', description: '', isDefault: true }, { name: 'pdf-writer', displayName: 'PDF Writer', description: '', isDefault: false }],
+    printTo: async req => { N.calls.push(['printTo', req]); return N.printResult || { ok: true }; },
     onMenu: on('menu'),
   });
 })();`;

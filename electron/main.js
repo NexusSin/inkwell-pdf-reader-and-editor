@@ -725,6 +725,21 @@ function registerIpc() {
   handle('inkwell:print', win => new Promise(resolve => {
     win.webContents.print({ silent: false, printBackground: true }, success => resolve(!!success));
   }));
+  // Inkwell's own printer choice. The system print dialog does not open on some Linux desktops (Wayland), so the
+  // page lists the printers itself and sends the job straight to the one picked.
+  handle('inkwell:printers', async win => (await win.webContents.getPrintersAsync()).map(p => ({
+    name: String(p.name), displayName: String(p.displayName || p.name), description: String(p.description || ''),
+    isDefault: !!(p.isDefault ?? (p.options && p.options['printer-is-default'] === 'true')),
+  })));
+  handle('inkwell:print-to', async (win, st, req) => {
+    if (!req || typeof req !== 'object' || typeof req.deviceName !== 'string' || req.deviceName.length > 512) throw new Error('Bad print request.');
+    const printers = await win.webContents.getPrintersAsync();
+    if (!printers.some(p => p.name === req.deviceName)) return { ok: false, reason: 'That printer is no longer available.' };
+    const copies = Number.isInteger(req.copies) && req.copies >= 1 && req.copies <= 99 ? req.copies : 1;
+    return new Promise(resolve => win.webContents.print(
+      { silent: true, printBackground: true, deviceName: req.deviceName, copies, margins: { marginType: 'none' } },
+      (ok, reason) => resolve(ok ? { ok: true } : { ok: false, reason: String(reason || 'The printer did not accept the job.') })));
+  });
 }
 
 // ---------- menu ----------

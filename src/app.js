@@ -993,6 +993,7 @@ $('#commentFilter').addEventListener('keydown', e => e.stopPropagation());
 $('#commentAuthorChange').addEventListener('click', changeAuthor);
 
 /* ================= tools ================= */
+const placing = label => S.tool === 'place' && S.pending?.label === label;   // that item is waiting to be placed
 function setTool(t) {
   if (t !== 'edittext') $$('.te-hover').forEach(x => x.remove());
   if (S.poly && t !== (S.poly.kind.startsWith('measure-') ? 'measure' : 'shape')) finishPoly();
@@ -1776,6 +1777,11 @@ function applyStyle(prop, value) {
 const selMenu = $('#selMenu');
 function hideSelMenu() { selMenu.hidden = true; }
 function checkSelection() {
+  if (S.tool === 'highlight') {
+    const sel = getSelection(), node = sel?.anchorNode, el = node && (node.nodeType === 1 ? node : node.parentElement);
+    if (!S.editing && sel && !sel.isCollapsed && sel.toString().trim() && el && pagesEl.contains(el)) markSelection('highlight');
+    return hideSelMenu();
+  }
   if (S.tool !== 'select' || S.editing) return hideSelMenu();
   const sel = getSelection();
   if (!sel || sel.isCollapsed || !sel.rangeCount || !sel.toString().trim()) return hideSelMenu();
@@ -2197,6 +2203,92 @@ async function layerRows(doc) {
   });
 }
 
+/* ---------- the welcome question: the name shown on comments ---------- */
+async function askNameOnce() {
+  if (lsGet('inkwell.askedName') || lsGet('inkwell.author')) return;
+  if (modalStack.length) { setTimeout(askNameOnce, 1500); return; }
+  lsSet('inkwell.askedName', true);
+  const inp = h('input', { class: 'field-input', type: 'text', maxlength: '80', placeholder: 'Your name', 'aria-label': 'Your name', autocomplete: 'name' });
+  const v = await dialog({
+    title: 'Welcome to Inkwell PDF',
+    body: h('div', { class: 'stack' }, h('p', { text: 'What should Inkwell call you? Your name appears on the comments and replies you add. You can change it any time in Preferences.' }), inp),
+    buttons: [{ label: 'Skip', value: null }, { label: 'Continue', value: 'ok', primary: true }],
+    onOpen: (_, done) => { inp.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); done('ok'); } }); setTimeout(() => inp.focus(), 0); },
+  });
+  if (v === 'ok' && inp.value.trim()) { lsSet('inkwell.author', inp.value.trim().slice(0, 80)); $('#commentAuthor').textContent = authorName(); toast(`Thanks, ${authorName()}. Your comments will carry this name.`); }
+}
+
+/* ---------- pages as images (PNG or JPEG; several pages come as one ZIP) ---------- */
+const CRC_TABLE = (() => { const t = new Uint32Array(256); for (let n = 0; n < 256; n++) { let c = n; for (let k = 0; k < 8; k++) c = c & 1 ? 0xEDB88320 ^ (c >>> 1) : c >>> 1; t[n] = c >>> 0; } return t; })();
+function crc32(b) { let c = 0xFFFFFFFF; for (let i = 0; i < b.length; i++) c = CRC_TABLE[(c ^ b[i]) & 255] ^ (c >>> 8); return (c ^ 0xFFFFFFFF) >>> 0; }
+// A ZIP archive of the files as they are (images are already compressed), with UTF-8 names.
+function zipStore(files) {
+  const enc = new TextEncoder(), local = [], central = [], d = new Date();
+  const time = (d.getHours() << 11) | (d.getMinutes() << 5) | (d.getSeconds() >> 1), date = ((d.getFullYear() - 1980) << 9) | ((d.getMonth() + 1) << 5) | d.getDate();
+  let offset = 0;
+  for (const f of files) {
+    const name = enc.encode(f.name), crc = crc32(f.bytes), size = f.bytes.length;
+    const lh = new DataView(new ArrayBuffer(30));
+    [[0, 0x04034b50, 4], [4, 20, 2], [6, 0x0800, 2], [8, 0, 2], [10, time, 2], [12, date, 2], [14, crc, 4], [18, size, 4], [22, size, 4], [26, name.length, 2], [28, 0, 2]].forEach(([o, v, n]) => n === 4 ? lh.setUint32(o, v, true) : lh.setUint16(o, v, true));
+    local.push(new Uint8Array(lh.buffer), name, f.bytes);
+    const ch = new DataView(new ArrayBuffer(46));
+    [[0, 0x02014b50, 4], [4, 20, 2], [6, 20, 2], [8, 0x0800, 2], [10, 0, 2], [12, time, 2], [14, date, 2], [16, crc, 4], [20, size, 4], [24, size, 4], [28, name.length, 2], [30, 0, 2], [32, 0, 2], [34, 0, 2], [36, 0, 2], [38, 0, 4], [42, offset, 4]].forEach(([o, v, n]) => n === 4 ? ch.setUint32(o, v, true) : ch.setUint16(o, v, true));
+    central.push(new Uint8Array(ch.buffer), name);
+    offset += 30 + name.length + size;
+  }
+  const cdSize = central.reduce((s, x) => s + x.length, 0), end = new DataView(new ArrayBuffer(22));
+  end.setUint32(0, 0x06054b50, true); end.setUint16(8, files.length, true); end.setUint16(10, files.length, true); end.setUint32(12, cdSize, true); end.setUint32(16, offset, true);
+  const parts = [...local, ...central, new Uint8Array(end.buffer)], out = new Uint8Array(parts.reduce((s, x) => s + x.length, 0));
+  let o = 0; for (const x of parts) { out.set(x, o); o += x.length; }
+  return out;
+}
+async function exportImages() {
+  if (!S.pages.length) return;
+  endTransientEdits();
+  const n = S.pages.length;
+  const radio = (name, value, label, on) => { const r = h('input', { type: 'radio', name, value }); r.checked = on; return [r, h('label', {}, r, label)]; };
+  const [, lAll] = radio('ew', 'all', `All ${n} pages`, true), [rCur, lCur] = radio('ew', 'current', `This page (${S.cur + 1})`, false), [rRange, lRange] = radio('ew', 'range', 'Pages:', false);
+  const range = h('input', { type: 'text', value: `1-${n}`, 'aria-label': 'Pages to export, for example 1-3, 5' });
+  range.addEventListener('focus', () => { rRange.checked = true; }); lRange.append(range);
+  const fmt = h('select', { 'aria-label': 'Format' }, h('option', { value: 'png', text: 'PNG (sharp, larger files)' }), h('option', { value: 'jpeg', text: 'JPEG (photos, smaller files)' }));
+  const dpi = h('select', { 'aria-label': 'Resolution' }, h('option', { value: '96', text: 'Screen (96 dpi)' }), h('option', { value: '150', text: 'Standard (150 dpi)' }), h('option', { value: '300', text: 'High (300 dpi)' }));
+  dpi.value = '150';
+  const v = await dialog({
+    title: 'Export pages as images', body: h('div', { class: 'stack' },
+      h('div', { class: 'label', text: 'Pages' }), h('div', { class: 'choice' }, lAll, lCur, lRange),
+      h('div', { class: 'formgrid' }, h('span', { text: 'Format' }), fmt, h('span', { text: 'Resolution' }), dpi),
+      h('p', { class: 'fine', text: 'One page is saved as a single image; several pages come as a ZIP file of images. Comments, signatures and edits are included.' })),
+    buttons: [{ label: 'Cancel', value: null }, { label: 'Export', value: 'ok', primary: true }],
+  });
+  if (v !== 'ok') return;
+  const which = rCur.checked ? [S.cur] : rRange.checked ? parseRange(range.value, n) : [...Array(n).keys()];
+  if (!which?.length) { toast(`"${range.value}" is not a page range in this ${n}-page document. Use numbers like 1-3, 5.`, 'error'); return; }
+  const type = fmt.value === 'jpeg' ? 'image/jpeg' : 'image/png', ext = fmt.value === 'jpeg' ? 'jpg' : 'png', scale = +dpi.value / 72;
+  setBusy(true, 'Making images…');
+  try {
+    const bytes = await buildPdf();
+    const pdf = await pdfjsLib.getDocument({ data: bytes.slice(), isEvalSupported: false, enableXfa: false, maxImageSize: 64 * 1024 * 1024, ...PDFJS_ASSETS }).promise;
+    const files = [];
+    try {
+      for (const [k, i] of which.entries()) {
+        $('#status').textContent = `Making image ${k + 1} of ${which.length}…`;
+        const page = await pdf.getPage(i + 1);
+        let vp = page.getViewport({ scale });
+        if (vp.width * vp.height > 40e6) vp = page.getViewport({ scale: scale * Math.sqrt(40e6 / (vp.width * vp.height)) });   // a size the canvas can hold
+        const c = document.createElement('canvas'); c.width = Math.floor(vp.width); c.height = Math.floor(vp.height);
+        const g = c.getContext('2d', { alpha: false }); g.fillStyle = '#fff'; g.fillRect(0, 0, c.width, c.height);
+        await page.render({ canvasContext: g, viewport: vp }).promise;
+        const blob = await new Promise((res, rej) => c.toBlob(b => b ? res(b) : rej(new Error('A page could not be turned into an image.')), type, 0.92));
+        c.width = c.height = 0; page.cleanup();
+        files.push({ name: `${baseName()}-page-${String(i + 1).padStart(3, '0')}.${ext}`, bytes: new Uint8Array(await blob.arrayBuffer()) });
+      }
+    } finally { pdf.destroy().catch(() => {}); }
+    if (files.length === 1) await offerFile(files[0].bytes, files[0].name, type);
+    else await offerFile(zipStore(files), `${baseName()}-pages.zip`, 'application/zip');
+  } catch (e) { console.error(e); toast(e instanceof UserError ? e.message : `Couldn't make the images. ${e?.message || ''}`, 'error'); }
+  finally { setBusy(false); }
+}
+
 /* ---------- document properties, exported text, flattened copies ---------- */
 // Offers bytes as a file: the desktop app asks where to save, claude.ai uses its downloads, a browser downloads it.
 async function offerFile(bytes, name, type) {
@@ -2503,6 +2595,7 @@ EXTRA_MENU.push(() => [
   { sep: true }, { head: 'Document' },
   { label: 'Document properties…', keys: 'Ctrl+D', disabled: !S.pages.length, run: showProperties },
   { label: 'Export the text…', disabled: !S.pages.length, run: exportText },
+  { label: 'Export pages as images\u2026', disabled: !S.pages.length, run: exportImages },
   { label: 'Save a flattened copy…', disabled: !S.pages.length, run: saveFlattened },
   { label: 'Highlight form fields', check: true, on: !viewer.classList.contains('no-field-hl'), run: () => setFieldHighlight(viewer.classList.contains('no-field-hl')) },
 ]);
@@ -2724,7 +2817,7 @@ async function useSignature() {
   pickSignature(res);
 }
 $('#sigUse').addEventListener('click', useSignature);
-$('#btnSign').addEventListener('click', () => openSignature());
+$('#btnSign').addEventListener('click', () => placing('signature') ? setTool('select') : openSignature());
 
 /* ================= building the output PDF ================= */
 class UserError extends Error {}
@@ -3173,7 +3266,7 @@ async function renderForPrint(po) {
   } catch (e) { for (const u of urls) URL.revokeObjectURL(u); throw e; }
   finally { pdf.destroy().catch(() => {}); }
 }
-let lastPrintOpts = { which: 'all', range: '', comments: true, actual: false };
+let lastPrintOpts = { which: 'all', range: '', comments: true, actual: false, deviceName: '', copies: 1 };
 // Inkwell's print options, before the system print dialog: which pages, comments or not, fit or actual size.
 async function printOptions() {
   const o = lastPrintOpts, n = S.pages.length;
@@ -3184,20 +3277,32 @@ async function printOptions() {
   const com = h('input', { type: 'checkbox' }); com.checked = o.comments;
   const [rFit, lFit] = radio('ps', 'fit', 'Fit to the paper', !o.actual), [rAct, lAct] = radio('ps', 'actual', 'Actual size', o.actual);
   lRange.append(range);
+  // the desktop app sends the job straight to a printer picked here (the system dialog does not open everywhere)
+  let printerSel = null, copiesInp = null;
+  if (native) {
+    let printers = [];
+    try { printers = await native.printers(); } catch (e) { console.warn('printers', e); }
+    if (!printers.length) { toast('No printers are set up on this computer. Add one in your system settings (Settings > Printers > Add Printer), then print again. To keep a copy instead, use Save As.', 'error'); return null; }
+    printerSel = h('select', { 'aria-label': 'Printer' }, ...printers.map(pr => h('option', { value: pr.name, text: pr.displayName + (pr.isDefault ? ' (default)' : '') })));
+    printerSel.value = printers.some(pr => pr.name === o.deviceName) ? o.deviceName : (printers.find(pr => pr.isDefault) || printers[0]).name;
+    copiesInp = h('input', { type: 'number', min: '1', max: '99', value: String(o.copies || 1), 'aria-label': 'Copies' });
+  }
   const v = await dialog({
     title: 'Print', body: h('div', { class: 'stack' },
+      ...(printerSel ? [h('div', { class: 'formgrid' }, h('span', { text: 'Printer' }), printerSel, h('span', { text: 'Copies' }), copiesInp)] : []),
       h('div', { class: 'label', text: 'Pages' }), h('div', { class: 'choice' }, lAll, lCur, lRange),
       h('div', { class: 'label', text: 'Size' }), h('div', { class: 'choice' }, lFit, lAct),
       h('label', { class: 'check' }, com, 'Print comments and markup'),
-      h('p', { class: 'fine', text: 'Copies, paper and the printer are chosen in the next dialog.' })),
+      native ? null : h('p', { class: 'fine', text: 'Copies, paper and the printer are chosen in the next dialog.' })),
     buttons: [{ label: 'Cancel', value: null }, { label: 'Print', value: 'ok', primary: true }],
   });
   if (v !== 'ok') return null;
   const which = rCur.checked ? 'current' : rRange.checked ? 'range' : 'all';
   const pages = which === 'current' ? [S.cur] : which === 'range' ? parseRange(range.value, n) : [...Array(n).keys()];
   if (!pages?.length) { toast(`"${range.value}" is not a page range in this ${n}-page document. Use numbers like 1-3, 5.`, 'error'); return null; }
-  lastPrintOpts = { which, range: range.value, comments: com.checked, actual: rAct.checked };
-  return { pages, comments: com.checked, actual: rAct.checked };
+  const copies = clamp(parseInt(copiesInp?.value, 10) || 1, 1, 99), deviceName = printerSel?.value || '';
+  lastPrintOpts = { which, range: range.value, comments: com.checked, actual: rAct.checked, deviceName, copies };
+  return { pages, comments: com.checked, actual: rAct.checked, deviceName, copies };
 }
 // "1-3, 5, 8-" -> zero-based page indices, in order, without repeats; null if any part is not a range in 1..n.
 function parseRange(text, n) {
@@ -3216,7 +3321,7 @@ async function printPdf() {
   endTransientEdits();
   const po = await printOptions(); if (!po) return;
   printing = true; $('#btnPrint').disabled = true; $('#btnSave').disabled = true;
-  const pages = S.pages, rev = editRev, okey = JSON.stringify(po);
+  const pages = S.pages, rev = editRev, okey = JSON.stringify([po.pages, po.comments, po.actual]);   // printer and copies don't change the pages
   try {
     if (!printPrep || printPrep.pages !== pages || printPrep.rev !== rev || printPrep.okey !== okey) {
       clearPrint();
@@ -3235,15 +3340,16 @@ async function printPdf() {
     }
     document.documentElement.classList.add('print-ready');
     let ok;
-    try { ok = await printFn(); }
+    try { ok = await printFn(po); }
     catch (err) {
       const c = err?.code;
       if (c === 'EBUSY') toast("The print dialog couldn't open just now. Click Print again.", 'error');
       else if (c === 'ENOTSUP') toast("Inkwell can't print while its window is hidden or minimized.", 'error');
+      else if (c === 'EPRINT') toast(`Couldn't print: ${err.message}`, 'error');
       else toast(`The print dialog didn't open (${c || err?.message || 'unknown error'}). Click Print again.`, 'error');
       return;   // the rendered pages stay, so the next click prints at once
     } finally { document.documentElement.classList.remove('print-ready'); }
-    if (ok === true) toast(printPrep.count === 1 ? 'Sent 1 page to the printer.' : `Sent ${printPrep.count} pages to the printer.`);
+    if (ok === true) toast(`Sent ${printPrep.count === 1 ? '1 page' : printPrep.count + ' pages'} to ${po.deviceName ? 'the printer ' + po.deviceName : 'the printer'}.`);
     clearPrint();
   } catch (err) {
     console.error(err); clearPrint();
@@ -3342,6 +3448,14 @@ viewer.addEventListener('pointerdown', e => {
   if (S.editing && !e.target.closest('.t-annot.editing')) finishEdit(S.editing.el);
   if (S.notePop && !e.target.closest('.popover')) closeNote();
   if (filePop && !e.target.closest('.popover') && !e.target.closest('.note-pin')) closeFilePop();
+  if (S.tool === 'highlight') {
+    const pageEl = e.target.closest('.page');
+    if (pageEl && (e.pointerType !== 'mouse' || e.button === 0) && !e.target.closest('.textLayer span, .fw, .lnk, .note-pin, .popover')) {
+      const v = views.get(pageEl.dataset.key);   // not on text: an area highlight, drawn on the overlay as before
+      if (v) { v.ovl.style.pointerEvents = 'auto'; window.addEventListener('pointerup', () => { v.ovl.style.pointerEvents = ''; }, { once: true }); onOverlayDown(e, pageEl.dataset.key); }
+    }
+    return;
+  }
   if (S.tool !== 'select') return;
   if (e.pointerType === 'mouse' && e.button !== 0) return;
   if (e.target.closest('.sel-bar, .popover, .fw, .lnk, .sig-field, .note-pin.from-file')) return;
@@ -3363,15 +3477,15 @@ document.addEventListener('pointerup', () => setTimeout(checkSelection, 0));
 document.addEventListener('keyup', e => { if (e.shiftKey || e.key === 'Shift') checkSelection(); });
 document.addEventListener('selectionchange', () => { if (!selMenu.hidden && getSelection().isCollapsed) hideSelMenu(); });
 
-for (const b of $$('#tools [data-tool]')) b.addEventListener('click', () => setTool(b.dataset.tool));
+for (const b of $$('#tools [data-tool]')) b.addEventListener('click', () => setTool(S.tool === b.dataset.tool ? 'select' : b.dataset.tool));   // a second press turns it off
 for (const b of $$('#optTextbox [data-tb]')) b.addEventListener('click', () => { S.tbKind = b.dataset.tb; if (S.tool !== 'textbox') setTool('textbox'); else updateOptions(); });
 for (const b of $$('#optMeasure [data-measure]')) b.addEventListener('click', () => { if (S.poly) finishPoly(); S.measureKind = b.dataset.measure; if (S.tool !== 'measure') setTool('measure'); else updateOptions(); });
 for (const b of $$('#optMark [data-markkind]')) b.addEventListener('click', () => { S.markKind = b.dataset.markkind; if (S.tool !== 'mark') setTool('mark'); else updateOptions(); });
-$('#btnStamp').addEventListener('click', openStamps);
-$('#btnInitials').addEventListener('click', () => openSignature(null, 'initials'));
+$('#btnStamp').addEventListener('click', () => placing('stamp') ? setTool('select') : openStamps());
+$('#btnInitials').addEventListener('click', () => placing('initials') ? setTool('select') : openSignature(null, 'initials'));
 for (const b of $$('#optShape [data-shape]')) b.addEventListener('click', () => { if (S.poly) finishPoly(); S.shape = b.dataset.shape; if (S.tool !== 'shape') setTool('shape'); else updateOptions(); });
-$('#btnImage').addEventListener('click', () => { if (S.pages.length) $('#imageInput').click(); });
-$('#btnDate').addEventListener('click', startDateStamp);
+$('#btnImage').addEventListener('click', () => { if (placing('image')) setTool('select'); else if (S.pages.length) $('#imageInput').click(); });
+$('#btnDate').addEventListener('click', () => placing('date') ? setTool('select') : startDateStamp());
 $('#optSize').addEventListener('change', e => applyStyle('size', +e.target.value));
 $('#optFont').addEventListener('change', e => applyStyle('font', e.target.value));
 $('#btnUndo').addEventListener('click', undo);
@@ -3457,7 +3571,7 @@ document.addEventListener('keydown', e => {
     lastNudge = { id: a.id, t: now }; return;
   }
   const map = { e: 'edittext', m: 'measure', z: 'marquee', v: 'select', h: 'hand', t: 'text', u: 'highlight', d: 'draw', r: 'shape', x: 'textbox', k: 'mark', w: 'whiteout', n: 'note' };
-  if (map[k] && S.pages.length) { setTool(map[k]); return; }
+  if (map[k] && S.pages.length) { setTool(S.tool === map[k] ? 'select' : map[k]); return; }
   if (k === 's' && S.pages.length) openSignature();
   if (k === 'i' && S.pages.length) openSignature(null, 'initials');
 });
@@ -3576,7 +3690,7 @@ const COMMANDS = {
   'clear-recent': () => native?.recent.clear().then(() => { if (!S.pages.length) showHome(); }),
   'comments-panel': () => setCommentsOpen(!commentsOpen),
   preferences: () => showPreferences(), 'read-aloud': () => speech.on ? stopReading() : readAloud(false),
-  properties: () => showProperties(), 'export-text': () => exportText(), 'save-flattened': () => saveFlattened(), shortcuts: () => showShortcuts(), about: () => showAbout(),
+  properties: () => showProperties(), 'export-text': () => exportText(), 'export-images': () => exportImages(), 'save-flattened': () => saveFlattened(), shortcuts: () => showShortcuts(), about: () => showAbout(),
 };
 function runCommand(cmd) {
   if (typeof cmd !== 'string' || modalStack.length) return;
@@ -3620,13 +3734,14 @@ async function showHome() {
 }
 async function init() {
   applyPrefs();
+  setTimeout(askNameOnce, 400);   // after the first document or the home screen is up
   const lay = lsGet('inkwell.layout'); if (['single', 'continuous', 'two', 'two-continuous'].includes(lay)) S.layout = lay;
   S.cover = lsGet('inkwell.cover') === true; if (lsGet('inkwell.fieldHighlight') === false) viewer.classList.add('no-field-hl'); pagesEl.dataset.layout = S.layout; pagesEl.classList.toggle('cover', S.cover && isTwo());
   setSidebar(!narrow());
   updateOptions(); updateUndo(); updateNav();
   if (native) {
     $('#btnSave .lbl').textContent = 'Save'; $('#btnSave').title = 'Save (Ctrl+S). Save As: Ctrl+Shift+S';
-    printFn = () => native.print(); updatePrintBtn();
+    printFn = po => native.printTo({ deviceName: po.deviceName, copies: po.copies }).then(r => r?.ok ? true : Promise.reject(Object.assign(new Error(r?.reason || 'The printer did not accept the job.'), { code: 'EPRINT' }))); updatePrintBtn();
     native.onOpenFiles(files => { openNativeFiles(files); });
     native.onMenu(cmd => runCommand(cmd));
     native.onCloseRequested(() => { requestClose(); });

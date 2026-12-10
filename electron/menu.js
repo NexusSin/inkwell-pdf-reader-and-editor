@@ -6,7 +6,7 @@ const { Menu } = require('electron');
 
 // Every command the page understands. The smoke test checks that the menu offers each one.
 const COMMANDS = [
-  'open', 'save', 'save-as', 'save-flattened', 'print', 'close', 'properties', 'export-text', 'preferences',
+  'open', 'save', 'save-as', 'save-flattened', 'print', 'close', 'properties', 'export-text', 'export-images', 'preferences',
   'find', 'undo', 'redo', 'zoom-in', 'zoom-out', 'actual-size', 'fit-page', 'fit-width', 'rotate-view-cw',
   'rotate-view-ccw', 'layout-single', 'layout-continuous', 'layout-two', 'layout-two-continuous', 'cover-page',
   'full-screen', 'read-mode', 'toggle-sidebar', 'comments-panel', 'first-page', 'prev-page', 'next-page', 'last-page',
@@ -56,6 +56,7 @@ function buildTemplate({ isPackaged, platform, recent, windows, send, focusWindo
         cmd('Save &As…', 'save-as', 'CmdOrCtrl+Shift+S'),
         cmd('Save &Flattened Copy…', 'save-flattened'),
         cmd('&Export Text…', 'export-text'),
+        cmd('Export Pages as &Images…', 'export-images'),
         { type: 'separator' },
         cmd('&Print…', 'print', 'CmdOrCtrl+P'),
         { type: 'separator' },

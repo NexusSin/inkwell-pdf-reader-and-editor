@@ -375,6 +375,11 @@ html.reading .toolbar,html.reading .sidebar,html.reading .cpanel,html.reading cl
 .te-mask{position:absolute;pointer-events:none}
 .te-hover{position:absolute;pointer-events:none;outline:1.5px solid var(--ink-paper);outline-offset:1px;border-radius:2px;background:color-mix(in srgb,var(--ink-paper) 8%,transparent)}
 
+/* the Highlight tool highlights the text you drag across; elsewhere on the page it draws an area */
+.viewer[data-tool="highlight"] .ovl{pointer-events:none}
+.viewer[data-tool="highlight"] .textLayer{cursor:text}
+.viewer[data-tool="highlight"] .page{cursor:crosshair}
+
 .stack{display:flex;flex-direction:column;gap:12px}
 /* the desktop app's home screen */
 .empty.home{max-width:600px}
