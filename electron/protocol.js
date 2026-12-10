@@ -90,10 +90,16 @@ function resolveRequestPath(url, root = SRC_ROOT) {
   return isInside(root, file) ? file : null;
 }
 
+// Cross-origin isolation (docs/ARCHITECTURE.md): with these two headers the page and its workers get
+// SharedArrayBuffer, which the read-aloud voice's WebAssembly runtime needs to run on several threads. Everything the
+// page loads is same-origin (app://inkwell), data: or blob:, so require-corp blocks nothing it uses.
+const ISOLATION = { 'Cross-Origin-Opener-Policy': 'same-origin', 'Cross-Origin-Embedder-Policy': 'require-corp' };
+
 function headers(type) {
   return {
     'Content-Type': type,
     'Content-Security-Policy': CSP,
+    ...ISOLATION,
     'X-Content-Type-Options': 'nosniff',
     'Referrer-Policy': 'no-referrer',
     'Cache-Control': 'no-cache',
@@ -134,4 +140,4 @@ function isAppUrl(url) {
   return typeof url === 'string' && url.startsWith(`${ORIGIN}/`);
 }
 
-module.exports = { SCHEME, HOST, ORIGIN, SRC_ROOT, CSP, TYPES, contentType, registerSchemes, registerHandler, resolveRequestPath, isAppUrl };
+module.exports = { SCHEME, HOST, ORIGIN, SRC_ROOT, CSP, ISOLATION, TYPES, contentType, registerSchemes, registerHandler, resolveRequestPath, isAppUrl };

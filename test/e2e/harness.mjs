@@ -9,10 +9,12 @@ import { fileURLToPath } from 'node:url';
 const here = dirname(fileURLToPath(import.meta.url));
 export const ROOT = join(here, '..', '..');
 export const OUT = join(here, 'out');
-const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.mjs': 'text/javascript', '.css': 'text/css', '.json': 'application/json', '.pdf': 'application/pdf', '.woff2': 'font/woff2', '.woff': 'font/woff', '.png': 'image/png', '.svg': 'image/svg+xml', '.bcmap': 'application/octet-stream', '.pfb': 'application/octet-stream', '.ttf': 'font/ttf' };
+const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.mjs': 'text/javascript', '.css': 'text/css', '.json': 'application/json', '.pdf': 'application/pdf', '.woff2': 'font/woff2', '.woff': 'font/woff', '.png': 'image/png', '.svg': 'image/svg+xml', '.bcmap': 'application/octet-stream', '.pfb': 'application/octet-stream', '.ttf': 'font/ttf', '.wasm': 'application/wasm' };
 export const sleep = ms => new Promise(r => setTimeout(r, ms));
 // The desktop app's Content-Security-Policy (docs/ARCHITECTURE.md), sent with everything under /app/.
 export const CSP = "default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self'; style-src 'self'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self' data: blob:; object-src 'none'; base-uri 'none'; form-action 'none'; frame-src 'none'";
+// ...and its cross-origin isolation headers (electron/protocol.js), which let the voice model use several threads.
+export const ISOLATION = { 'cross-origin-opener-policy': 'same-origin', 'cross-origin-embedder-policy': 'require-corp' };
 const WATCH_CSP = "window.__csp = []; document.addEventListener('securitypolicyviolation', e => window.__csp.push(e.violatedDirective + ' ' + (e.blockedURI || '') + ' ' + (e.sourceFile || '') + ':' + (e.lineNumber || '')));";
 
 // /app/* is src/, /fixtures/* is test/e2e/fixtures/. Requests cannot leave those folders.
@@ -24,7 +26,7 @@ function serve(port) {
     const base = roots[top];
     const file = base && normalize(join(base, ...rest.map(decodeURIComponent)));
     if (!file || !file.startsWith(base + sep) || !existsSync(file) || !statSync(file).isFile()) { res.writeHead(404); res.end(); return; }
-    res.writeHead(200, { 'content-type': TYPES[extname(file)] || 'application/octet-stream', 'cache-control': 'no-store', ...(top === 'app' ? { 'content-security-policy': CSP } : {}) });
+    res.writeHead(200, { 'content-type': TYPES[extname(file)] || 'application/octet-stream', 'cache-control': 'no-store', ...(top === 'app' ? { 'content-security-policy': CSP, ...ISOLATION } : {}) });
     res.end(readFileSync(file));
   });
   return new Promise(r => server.listen(port, '127.0.0.1', () => r(server)));
@@ -36,10 +38,11 @@ function findChrome() {
   throw new Error('No Chrome or Chromium found. Set CHROME to the browser binary.');
 }
 
-export async function launch({ port = 8766, cdpPort = 9336 } = {}) {
+// INKWELL_E2E_PORT / INKWELL_E2E_CDP_PORT move the test server and Chrome's debugging port, so two checkouts can test at once.
+export async function launch({ port = +process.env.INKWELL_E2E_PORT || 8766, cdpPort = +process.env.INKWELL_E2E_CDP_PORT || 9336 } = {}) {
   mkdirSync(OUT, { recursive: true });
   const server = await serve(port);
-  const chrome = spawn(findChrome(), ['--headless=new', `--remote-debugging-port=${cdpPort}`, `--user-data-dir=${join(OUT, 'profile')}`, '--no-first-run', '--no-default-browser-check', '--window-size=1280,900', 'about:blank'], { stdio: 'ignore' });
+  const chrome = spawn(findChrome(), ['--headless=new', `--remote-debugging-port=${cdpPort}`, `--user-data-dir=${join(OUT, 'profile')}`, '--no-first-run', '--no-default-browser-check', '--mute-audio', '--window-size=1280,900', 'about:blank'], { stdio: 'ignore' });
   let list;
   for (let i = 0; i < 80 && !list; i++) { try { list = await (await fetch(`http://127.0.0.1:${cdpPort}/json`)).json(); } catch { await sleep(250); } }
   if (!list) { chrome.kill(); server.close(); throw new Error('Chrome did not start.'); }
