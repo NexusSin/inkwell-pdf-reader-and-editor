@@ -1,0 +1,93 @@
+# Packaging for Inkwell PDF (electron-builder 26). `npm run dist:linux` / `npm run dist:win`; CI: .github/workflows/release.yml
+appId: io.github.nexussin.inkwell
+productName: Inkwell PDF
+executableName: inkwell-pdf
+copyright: Copyright © 2026 NexusSin
+
+directories:
+  output: dist
+  buildResources: build
+
+# The app has no runtime dependencies: src/vendor holds the copies of pdf.js, pdf-lib and the fonts it loads.
+files:
+  - package.json
+  - electron/**
+  - src/**
+  - build/icon.png
+asar: true
+
+# Electron reads desktopName to set the Wayland app_id / X11 WM_CLASS, so the dock matches windows to the
+# inkwell-pdf.desktop entry. It goes into the packaged package.json only.
+extraMetadata:
+  desktopName: inkwell-pdf.desktop
+
+electronFuses:
+  runAsNode: false
+  enableNodeOptionsEnvironmentVariable: false
+  enableNodeCliInspectArguments: false
+  onlyLoadAppFromAsar: true
+  enableEmbeddedAsarIntegrityValidation: true   # checked on Windows (and macOS); Linux has no integrity check
+  grantFileProtocolExtraPrivileges: false
+
+# Windows: registers the .pdf ProgID and "Open with". The MIME type goes in linux.mimeTypes instead of here:
+# with mimeType set on the association, electron-builder also installs its own shared-mime-info definition of
+# application/pdf (a different comment and icon for every PDF on the system).
+fileAssociations:
+  - ext: pdf
+    name: PDF Document
+    description: PDF Document
+    role: Viewer
+
+linux:
+  target:
+    - target: AppImage
+      arch: [x64]
+    - target: deb
+      arch: [x64]
+  category: Office
+  icon: build/icons   # 16x16.png ... 512x512.png, made by build/make-icons.mjs
+  synopsis: Read, fill in, mark up and sign PDFs
+  description: Inkwell PDF reads PDFs and lets you fill in forms, comment, highlight, draw and sign them. Everything stays on your computer.
+  maintainer: NexusSin <77777859+NexusSin@users.noreply.github.com>
+  vendor: NexusSin
+  mimeTypes:
+    - application/pdf
+  desktop:
+    entry:
+      Name: Inkwell PDF
+      GenericName: PDF Reader and Editor
+      Keywords: pdf;reader;viewer;editor;sign;signature;annotate;form;
+      StartupWMClass: inkwell-pdf
+
+appImage:
+  artifactName: Inkwell-PDF-x86_64.AppImage
+
+deb:
+  artifactName: inkwell-pdf_${version}_amd64.deb
+  packageName: inkwell-pdf
+  priority: optional
+
+win:
+  target:
+    - target: nsis
+      arch: [x64]
+  icon: build/icon.ico
+
+nsis:
+  artifactName: Inkwell-PDF-Setup.exe
+  oneClick: false
+  perMachine: false            # the installer asks: just for me, or for everyone on this computer
+  allowElevation: true
+  allowToChangeInstallationDirectory: true
+  createDesktopShortcut: always
+  createStartMenuShortcut: true
+  shortcutName: Inkwell PDF
+  runAfterFinish: true
+  license: LICENSE
+  installerIcon: build/icon.ico
+  uninstallerIcon: build/icon.ico
+  uninstallDisplayName: Inkwell PDF
+  deleteAppDataOnUninstall: false   # saved signatures and recent files stay unless the person removes them
+  include: build/installer.nsh
+
+publish: null

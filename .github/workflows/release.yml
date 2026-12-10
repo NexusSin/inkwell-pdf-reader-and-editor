@@ -1,0 +1,84 @@
+# Builds the Linux and Windows packages for a version tag (v1.2.3) and publishes them as a GitHub Release,
+# with SHA256SUMS for install.sh and install.ps1 to check against.
+name: Release
+
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  linux:
+    name: Linux (AppImage, deb, .run)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 22   # no dependency cache in release builds: every install comes from the lockfile
+      - name: Check the tag matches package.json
+        run: |
+          version="v$(node -p "require('./package.json').version")"
+          if [ "$version" != "$GITHUB_REF_NAME" ]; then
+            echo "::error::Tag $GITHUB_REF_NAME does not match package.json version $version"
+            exit 1
+          fi
+      - run: npm ci
+      - run: npm run dist:linux   # electron-builder --publish never, then the .run
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: linux
+          if-no-files-found: error
+          path: |
+            dist/Inkwell-PDF-x86_64.AppImage
+            dist/inkwell-pdf_*_amd64.deb
+            dist/Inkwell-PDF-Setup-x86_64.run
+
+  windows:
+    name: Windows (NSIS)
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 22   # no dependency cache in release builds: every install comes from the lockfile
+      - run: npm ci
+      - run: npm run dist:win     # electron-builder --win nsis --publish never
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: windows
+          if-no-files-found: error
+          path: dist/Inkwell-PDF-Setup.exe
+
+  release:
+    name: GitHub Release
+    needs: [linux, windows]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          path: artifacts
+          merge-multiple: true
+      - name: Write SHA256SUMS
+        working-directory: artifacts
+        run: |
+          sha256sum Inkwell-PDF-x86_64.AppImage inkwell-pdf_*_amd64.deb Inkwell-PDF-Setup-x86_64.run Inkwell-PDF-Setup.exe > SHA256SUMS
+          cat SHA256SUMS
+      - name: Create the release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" \
+            --repo "$GITHUB_REPOSITORY" \
+            --title "Inkwell PDF ${GITHUB_REF_NAME#v}" \
+            --generate-notes \
+            --verify-tag \
+            artifacts/*

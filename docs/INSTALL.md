@@ -1,0 +1,138 @@
+# Installing Inkwell PDF
+
+Every release on the [Releases page](https://github.com/NexusSin/inkwell-pdf-reader-and-editor/releases/latest)
+has these files:
+
+| File | For |
+|---|---|
+| `Inkwell-PDF-Setup-x86_64.run` | Linux: the install wizard with the app inside (no download needed) |
+| `inkwell-pdf_<version>_amd64.deb` | Debian, Ubuntu, Linux Mint, Pop!_OS |
+| `Inkwell-PDF-x86_64.AppImage` | other Linux distributions |
+| `Inkwell-PDF-Setup.exe` | Windows 10 and 11 (64-bit) |
+| `SHA256SUMS` | checksums of all of the above |
+
+All builds are 64-bit (x86_64). Inkwell keeps your settings, saved signatures and recent files in
+`~/.config/Inkwell PDF` on Linux and `%APPDATA%\Inkwell PDF` on Windows. Uninstalling leaves that folder alone.
+
+## Linux
+
+### The install wizard (recommended)
+
+```sh
+sh Inkwell-PDF-Setup-x86_64.run
+```
+
+The wizard uses dialog windows when your desktop has `zenity`, a text interface (`whiptail`) in a terminal, or
+plain questions otherwise. It asks how to install:
+
+- **As a system package (.deb)**, on Debian, Ubuntu, Mint and Pop!_OS. apt installs it into `/opt/Inkwell PDF`,
+  sets up Chromium's sandbox helper, and on Ubuntu 24.04 and later adds an AppArmor profile so the app can use
+  its sandbox. Needs your password.
+- **Just for me**: the AppImage, in `~/.local/opt/inkwell-pdf`, with a menu entry and icons. No password. Not
+  available on Ubuntu 24.04 and later (see below).
+- **For everyone**: the AppImage in `/opt/inkwell-pdf`. Needs your password.
+
+At the end it offers to make Inkwell your default PDF app and to open it.
+
+From a copy of this repository you can run the same wizard: `bash installer/linux/install.sh`. It uses a build in
+`./dist` if there is one, and otherwise downloads the latest release and checks it against `SHA256SUMS` (it
+refuses to install a file whose checksum doesn't match). The `.run` file checks the files packed inside it the
+same way.
+
+| Option | What it does |
+|---|---|
+| `--yes` | no questions: the .deb on Debian-like systems, the AppImage just for you elsewhere |
+| `--system` | install for everyone |
+| `--appimage` | use the AppImage even where the .deb would be used |
+| `--from-source` | build first (`npm ci && npm run dist:linux`; needs Node.js 22) |
+| `--default-viewer` / `--no-default-viewer` | answer the default-PDF-app question in advance |
+| `--skip-apparmor` | on Ubuntu 24.04+, install the AppImage without an AppArmor profile (you then allow the app yourself) |
+| `--dry-run` | print every step it would take, change nothing |
+| `--uninstall` | remove everything the installer added, and put back your previous default PDF app |
+
+**Ubuntu 24.04 and later.** These releases only let a program use unprivileged user namespaces when an AppArmor
+profile allows it, and Inkwell's security sandbox (Chromium's) needs them. The .deb brings its own profile. For an
+AppImage installed for everyone, the wizard explains this and offers to add a profile that covers only Inkwell's
+program file (`/etc/apparmor.d/inkwell-pdf-appimage`). It doesn't add one for an install in your home folder,
+because anything running as you could replace that program file; there it asks you to choose the .deb or an
+install for everyone instead. It never turns the sandbox off.
+
+**No libfuse2?** AppImages normally mount themselves with FUSE 2. Where `libfuse2` is missing, the wizard unpacks
+the AppImage instead, so you don't need to install anything.
+
+### Installing a package yourself
+
+```sh
+sudo apt install ./inkwell-pdf_<version>_amd64.deb     # Debian, Ubuntu, Mint, Pop!_OS
+sudo apt remove inkwell-pdf                            # to uninstall
+```
+
+Use `apt install ./file.deb` rather than `dpkg -i`: apt pulls in the dependencies.
+
+You can also run the AppImage directly (`chmod +x Inkwell-PDF-x86_64.AppImage`, then start it). It needs
+`libfuse2` (`libfuse2t64` on Ubuntu 24.04 and later), and on Ubuntu 24.04 and later it needs an AppArmor profile
+for its sandbox, which a directly started AppImage doesn't have. The wizard handles both.
+
+To make Inkwell the default PDF app later: `xdg-mime default inkwell-pdf.desktop application/pdf`.
+
+## Windows
+
+Run `Inkwell-PDF-Setup.exe`. The installer asks whether to install just for you or for everyone on the computer
+(everyone needs administrator approval), and where. It adds Start-menu and desktop shortcuts and registers
+Inkwell as an app that opens PDF files.
+
+Windows doesn't let an installer make itself the default PDF app. On the last page, tick **Make Inkwell PDF my
+default PDF app** to open Settings > Default apps, then choose Inkwell PDF for `.pdf`.
+
+The installer isn't code-signed yet, so SmartScreen may say "Windows protected your PC". Choose **More info**,
+then **Run anyway**. Uninstall from Settings > Apps > Installed apps.
+
+### The PowerShell installer
+
+`installer/windows/install.ps1` downloads the latest `Inkwell-PDF-Setup.exe` and `SHA256SUMS`, refuses to go on
+if the checksum doesn't match, and then starts the installer:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File .\install.ps1            # the installer's wizard
+powershell -ExecutionPolicy Bypass -File .\install.ps1 -Silent    # no wizard, just for you
+powershell -ExecutionPolicy Bypass -File .\install.ps1 -Silent -AllUsers
+```
+
+About the execution policy: Windows doesn't run unsigned PowerShell scripts by default. `-ExecutionPolicy Bypass`
+on the command line applies to that one run only and doesn't change your settings. If you downloaded the script
+with a browser, `Unblock-File .\install.ps1` removes the downloaded-from-the-internet mark first. To run it
+straight from GitHub without saving it (read it first):
+
+```powershell
+irm https://raw.githubusercontent.com/NexusSin/inkwell-pdf-reader-and-editor/main/installer/windows/install.ps1 | iex
+```
+
+## Checking a download yourself
+
+`SHA256SUMS` protects against damaged or incomplete downloads. It is published next to the files it describes,
+though, so it is not a signature: it can't prove who made a release. The Windows installer isn't code-signed yet
+either.
+
+```sh
+sha256sum --ignore-missing -c SHA256SUMS        # Linux, in the folder with the downloads
+```
+
+```powershell
+(Get-FileHash .\Inkwell-PDF-Setup.exe -Algorithm SHA256).Hash   # compare with the line in SHA256SUMS
+```
+
+## Building the packages
+
+```sh
+npm ci                  # also copies pdf.js, pdf-lib and the fonts into src/vendor
+npm run dist:linux      # dist/: the AppImage, the .deb and Inkwell-PDF-Setup-x86_64.run
+npm run dist:win        # dist/Inkwell-PDF-Setup.exe (on Windows; on Linux electron-builder needs Wine)
+npm run dist            # the packages for the system you're on
+npm run smoke           # starts the app hidden and checks the protocol, CSP and bridge; exit code 0 or 1
+```
+
+Where AppArmor blocks the sandbox of the development copy of Electron (Ubuntu 24.04 and later, started from a
+normal terminal), run the smoke test as `npm run smoke -- --no-sandbox`. Packaging settings are in
+`electron-builder.yml`; the icons are made from `build/icon.svg` with `node build/make-icons.mjs` (needs Google
+Chrome), and the results are committed. Tagging a commit `v<version>` builds and publishes a release
+(`.github/workflows/release.yml`).

@@ -17,7 +17,11 @@
     "vendor": "node scripts/vendor.mjs",
     "start": "electron .",
     "build:web": "node scripts/build-web.mjs",
-    "test": "node test/e2e/run.mjs"
+    "test": "node test/e2e/run.mjs",
+    "smoke": "electron . --smoke-test",
+    "dist:linux": "electron-builder --linux --x64 --publish never && bash scripts/make-linux-setup.sh",
+    "dist:win": "electron-builder --win nsis --x64 --publish never",
+    "dist": "node -e \"require('child_process').execSync(process.platform === 'win32' ? 'npm run dist:win' : 'npm run dist:linux', { stdio: 'inherit' })\""
   },
   "devDependencies": {
     "@fontsource/caveat": "5.3.1",
