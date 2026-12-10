@@ -125,5 +125,3 @@ app. The desktop app also includes the Kokoro voice and Tesseract text recogniti
 the voice uses to turn words into sounds. eSpeak NG is licensed under the GNU General Public License, version 3; its
 license and where to get its source code are given in the notices. Inkwell's own code stays under the MIT License.
 The licenses and versions are listed in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
-
-Acrobat and Adobe are trademarks of Adobe Inc. Inkwell PDF is not affiliated with or endorsed by Adobe.
