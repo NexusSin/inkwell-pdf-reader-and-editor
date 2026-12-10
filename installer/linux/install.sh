@@ -361,7 +361,8 @@ run_steps() {
     case $ROOT_TOOL in
       none) /bin/bash -c "$root_script" >>"$LOG" 2>&1 || status=$? ;;
       pkexec) pkexec /bin/bash -c "$root_script" >>"$LOG" 2>&1 || status=$? ;;
-      sudo) sudo /bin/bash -c "$root_script" >>"$LOG" 2>&1 || status=$? ;;
+      # The log is the user's own file, so it is written as the user (the braces make that explicit); only the script runs as root.
+      sudo) { sudo /bin/bash -c "$root_script"; } >>"$LOG" 2>&1 || status=$? ;;
     esac
     if (( status == 126 || status == 127 )) && [[ $ROOT_TOOL == pkexec ]]; then
       die "The password prompt was closed, so nothing that needs administrator rights was done."
