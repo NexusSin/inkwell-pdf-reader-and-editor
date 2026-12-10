@@ -103,3 +103,7 @@ Comments and markup (notes, highlights, underline, strikethrough, squiggly, shap
 stamps) are written as real PDF annotations with appearance streams, author and date, so other PDF readers can show,
 edit and reply to them. Fill & Sign content (typed text, signatures, initials, check marks, dates, images, whiteout)
 is drawn into the page content, the way a filled-in paper form would be.
+
+Edit text changes the document's own text: the text-showing operations that draw the line are taken out of the page's
+content stream (each leaves an empty `TJ` with its advance, so the rest of the line stays put) and the new text is
+drawn in their place. The content-stream reader is the "editing the document's own text" section of `src/app.js`.

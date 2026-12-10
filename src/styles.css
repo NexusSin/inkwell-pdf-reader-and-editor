@@ -370,6 +370,11 @@ html.reading .toolbar,html.reading .sidebar,html.reading .cpanel,html.reading cl
 .choice label{display:flex;align-items:center;gap:8px}
 .choice input[type="radio"],.choice input[type="checkbox"]{accent-color:var(--ink)}
 
+/* editing the document's own text */
+.viewer[data-tool="edittext"] .ovl{cursor:text}
+.te-mask{position:absolute;pointer-events:none}
+.te-hover{position:absolute;pointer-events:none;outline:1.5px solid var(--ink-paper);outline-offset:1px;border-radius:2px;background:color-mix(in srgb,var(--ink-paper) 8%,transparent)}
+
 .stack{display:flex;flex-direction:column;gap:12px}
 /* the desktop app's home screen */
 .empty.home{max-width:600px}

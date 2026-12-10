@@ -69,6 +69,17 @@ readers show them and can reply to them.
 | Date | ✓ | |
 | Validate certificate-based digital signatures | ✗ | Signature fields are shown, but certificates are not checked |
 
+## Editing the document's own text
+
+Acrobat Reader cannot change a PDF's own text; that is an Acrobat Pro tool. Inkwell can, one line at a time.
+
+| Acrobat Pro | Inkwell | Notes |
+|---|---|---|
+| Change existing text | ◐ | E, then click a line. The old words are removed from the page, not covered, and the new ones are drawn in the same place, size and colour, in the closest standard font (Helvetica, Times or Courier, with bold and italic) |
+| Reflow a paragraph | ✗ | Each line stays on its own line; longer text is not wrapped onto the next |
+| Keep the document's own embedded font | ✗ | Embedded fonts usually hold only the letters the document already used |
+| Text in scanned pages, inside graphics, or rotated | ✗ | Whiteout and Text can cover and replace it |
+
 ## Measuring
 
 | Reader | Inkwell | Notes |
@@ -88,7 +99,7 @@ readers show them and can reply to them.
 ## Out of scope
 
 - **Adobe services:** cloud storage, Share, Request e-signatures, Adobe accounts, the AI assistant.
-- **Acrobat Pro tools:** editing the document's own text, OCR, export to Office formats, compression, passwords,
+- **Acrobat Pro tools:** reflowing edited paragraphs, OCR, export to Office formats, compression, passwords,
   redaction. Inkwell's whiteout covers content but does not remove it; it is not redaction.
 - **Rich media:** 3D models, video, sound and Liquid Mode.
 

@@ -9,6 +9,8 @@ modelled on the free tools of Adobe Acrobat Reader. Everything runs on your comp
 
 - **Comments as standard PDF annotations.** Notes, highlights, shapes, text boxes, drawings and stamps are saved
   with their author, dates and replies, so Reader and other PDF apps can show and answer them.
+- **Edit text.** Change a line of the document's own text: the old words are removed from the page and the new
+  ones are drawn in the same place, size and colour, in the closest standard font. Text does not reflow.
 - **Fill & Sign.** Fill in form fields, add text anywhere, tick and cross marks, initials and dates. Draw, type or
   import a signature and keep it on this device.
 - **Page tools.** Rotate, delete, reorder and insert pages, or insert pages from another PDF. Whiteout covers
