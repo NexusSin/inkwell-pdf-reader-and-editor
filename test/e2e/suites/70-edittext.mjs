@@ -8,7 +8,7 @@ import { writeFileSync } from 'node:fs';
 import { PDFDocument, PDFRawStream, PDFName, PDFArray, decodePDFRawStream } from 'pdf-lib';
 import { join } from 'node:path';
 
-const TEXT_OF = `async (bytes) => {
+export const TEXT_OF = `async (bytes) => {
   const { getDocument } = await import('./vendor/pdfjs/pdf.min.mjs');
   const d = await getDocument({ data: bytes.slice() }).promise, out = [];
   for (let n = 1; n <= d.numPages; n++) for (const it of (await (await d.getPage(n)).getTextContent()).items) if (it.str.trim()) out.push({ page: n, str: it.str, x: +it.transform[4].toFixed(1), y: +it.transform[5].toFixed(1) });

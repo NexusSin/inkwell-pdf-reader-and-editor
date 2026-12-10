@@ -1,7 +1,7 @@
 {
   "name": "inkwell-pdf",
   "productName": "Inkwell PDF",
-  "version": "1.2.0",
+  "version": "1.2.1",
   "description": "Read, fill in, mark up and sign PDFs. A free desktop PDF reader and editor for Linux and Windows.",
   "license": "MIT",
   "author": "NexusSin",

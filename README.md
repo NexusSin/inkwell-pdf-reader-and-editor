@@ -10,8 +10,9 @@ modelled on the free tools of Adobe Acrobat Reader. Everything runs on your comp
 - **Comments as standard PDF annotations.** Notes, highlights, shapes, text boxes, drawings and stamps are saved
   with their author, dates and replies, so Reader and other PDF apps can show and answer them.
 - **Edit text.** Change a line of the document's own text: the old words are removed from the page and the new
-  ones are drawn in the same place, size and colour, in the closest standard font. Text does not reflow. Scanned
-  pages can be edited too, after their text is recognised on your computer.
+  ones are drawn in the same place, size and colour, in the closest standard font. Text does not reflow. This works
+  on pages pulled in from another PDF too, such as a LaTeX cover page. Scanned pages can be edited too, after their
+  text is recognised on your computer.
 
   ![Edit text: every editable line is outlined, and the invoice total is being changed in place](docs/images/edit-text.png)
 

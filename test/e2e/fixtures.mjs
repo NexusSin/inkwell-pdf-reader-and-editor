@@ -81,6 +81,38 @@ export async function buildBrowserFixtures(b) {
   writeFileSync(join(dir, 'scan.pdf'), await doc.save());
 }
 
+// Text inside form XObjects, the way LaTeX's \includepdf and many report tools draw it: page 1 is one form, like a
+// thesis cover with two names on one line; a header form is drawn twice on page 2 and once on page 3; page 4 draws a
+// form that draws a form, scaled. Each source is saved first, so its font is written before the page is embedded.
+async function formsDoc() {
+  const src = await PDFDocument.create(), sf = await src.embedFont(StandardFonts.Helvetica);
+  const cover = src.addPage([612, 792]);
+  cover.drawText('Doctoral thesis cover', { x: 180, y: 640, size: 22, font: sf });
+  cover.drawText('Supervisor: Dr Ada Lovelace', { x: 72, y: 560, size: 13, font: sf });
+  cover.drawText('Co-supervisor: Dr Alan Turing', { x: 340, y: 560, size: 13, font: sf });
+  src.addPage([612, 60]).drawText('Running header in a shared form', { x: 72, y: 24, size: 11, font: sf });
+  src.addPage([400, 100]).drawText('Nested form text to change', { x: 10, y: 40, size: 12, font: sf });
+  const srcBytes = await src.save();
+  const mid = await PDFDocument.create(), [innerE] = await mid.embedPdf(srcBytes, [2]);
+  mid.addPage([500, 200]).drawPage(innerE, { x: 40, y: 40 });
+  const doc = await PDFDocument.create();
+  doc.setTitle('Forms document'); doc.setCreator('test/e2e/fixtures.mjs');
+  const [coverE, headerE] = await doc.embedPdf(srcBytes, [0, 1]), [midE] = await doc.embedPdf(await mid.save(), [0]);
+  doc.addPage([612, 792]).drawPage(coverE);
+  const p2 = doc.addPage([612, 792]); p2.drawPage(headerE, { x: 0, y: 720 }); p2.drawPage(headerE, { x: 0, y: 40 });
+  doc.addPage([612, 792]).drawPage(headerE, { x: 0, y: 720 });
+  doc.addPage([612, 792]).drawPage(midE, { x: 50, y: 400, xScale: 1.2, yScale: 1.2 });
+  // page 5: a text form drawn by the page, and again, 100 pt lower, by a form with no resources of its own, which finds
+  // it by name through the page's resources
+  const ctx = doc.context, p5 = doc.addPage([612, 792]);
+  const helv = ctx.register(ctx.obj({ Type: 'Font', Subtype: 'Type1', BaseFont: 'Helvetica', Encoding: 'WinAnsiEncoding' }));
+  const inner = ctx.register(ctx.flateStream('BT /F1 12 Tf 72 300 Td (Inherited inner text) Tj ET', { Type: 'XObject', Subtype: 'Form', BBox: [0, 0, 612, 792], Resources: { Font: { F1: helv } } }));
+  const wrapper = ctx.register(ctx.flateStream('q 1 0 0 1 0 -100 cm /Inner Do Q', { Type: 'XObject', Subtype: 'Form', BBox: [0, 0, 612, 792] }));
+  p5.node.set(PDFName.of('Resources'), ctx.obj({ XObject: { Inner: inner, Wrapper: wrapper } }));
+  p5.node.set(PDFName.of('Contents'), ctx.register(ctx.flateStream('/Inner Do /Wrapper Do')));
+  return doc;
+}
+
 export async function buildFixtures() {
   mkdirSync(dir, { recursive: true });
   const basic = await textDoc(3, 'Basic document');
@@ -106,4 +138,5 @@ export async function buildFixtures() {
   const sparse = await PDFDocument.create();
   sparse.addPage([612, 792]).drawText('Chapter 3', { x: 240, y: 420, size: 28, font: await sparse.embedFont(StandardFonts.Helvetica) });
   writeFileSync(join(dir, 'sparse.pdf'), await sparse.save());
+  writeFileSync(join(dir, 'forms.pdf'), await (await formsDoc()).save());
 }

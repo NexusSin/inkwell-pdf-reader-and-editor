@@ -1103,8 +1103,10 @@ function onOverlayDown(e, key) {
 // Edit text changes a line of the document's own text, the way a PDF editor does: the text-showing operations that
 // draw the line are taken out of the page's content stream (each leaves its advance behind, so whatever follows on the
 // same line stays put) and the new text is drawn in their place, at the same size and colour, in the closest standard
-// font. Text inside graphics (form XObjects), invisible text (the OCR layer of scanned pages), Type 3 fonts and slanted
-// or vertical text are not editable this way; for those, Whiteout and Text cover and replace.
+// font. Text inside forms (form XObjects: a page pulled in from another PDF, such as a LaTeX cover page, or a header
+// drawn on every page) is edited too, in a copy of the form used only where the line was clicked. Invisible text (the
+// OCR layer of scanned pages), Type 3 fonts and slanted or vertical text are not editable this way; for those,
+// Whiteout and Text cover and replace.
 
 // A content stream as operators with their operands and the byte range each occupies (operands included).
 const isWsB = c => c === 0 || c === 9 || c === 10 || c === 12 || c === 13 || c === 32;
@@ -1208,101 +1210,143 @@ function fontInfo(ctx, fd, std) {
   return { two: false, ok: sub !== 'Type3', width: c => { try { return f.widthOfTextAtSize(String.fromCharCode(c), 1000); } catch { return 556; } }, style };
 }
 const mulM = (m, k) => [m[0] * k[0] + m[1] * k[2], m[0] * k[1] + m[1] * k[3], m[2] * k[0] + m[3] * k[2], m[2] * k[1] + m[3] * k[3], m[4] * k[0] + m[5] * k[2] + k[4], m[4] * k[1] + m[5] * k[3] + k[5]];
-// Every text-showing operation on a page: where it starts and ends in page space, its size, colour, font and bytes.
+// Every text-showing operation on a page, including those inside the forms (form XObjects) it draws, however deeply
+// nested: where each starts and ends in page space, its size, colour, font and bytes. Each run notes the content stream
+// it is in (`sk`: '' for the page's own content; for a form, the byte offsets of the Do operations that reached it, so
+// two uses of one form are two streams). The returned array's `streams` map says how each use of a form was reached,
+// so saving can change that one use and leave the others alone. Each form is decoded and read once however often it is
+// drawn; forms with no text and no forms of their own (symbols, plot markers) are not entered, and a page entering more
+// than FORM_USES forms stops there (`capped`), so a hostile or map-heavy page cannot stall the reader.
+const FORM_DEPTH = 8, FORM_USES = 400, SHOW_OPS = new Set(['Tj', 'TJ', "'", '"']);
+const dictIn = (res, key) => { try { const d = res?.lookup(PDFName.of(key)); return d instanceof PDFDict ? d : null; } catch { return null; } };
 function textRuns(ctx, node, bytes, std) {
-  const ops = parseContent(bytes), res = node.Resources(), fonts = new Map();
-  const resDict = key => { try { const d = res?.lookup(PDFName.of(key)); return d instanceof PDFDict ? d : null; } catch { return null; } };
-  const fontsDict = resDict('Font'), spaces = resDict('ColorSpace');
-  const fontOf = name => {
-    if (!fonts.has(name)) {
-      let info = null;
-      try { const fd = fontsDict?.lookup(PDFName.of(name)); if (fd instanceof PDFDict) info = fontInfo(ctx, fd, std); } catch (e) { console.warn('font', name, e); }
-      fonts.set(name, info);
+  const runs = [], streams = new Map(), fontCache = new Map();   // font dictionary -> what the reader needs from it
+  const forms = new Map();   // form stream -> { bytes, ops, worth } once read, or null if it cannot be decoded
+  const formOf = xo => {
+    if (!forms.has(xo)) {
+      let v = null;
+      try { const b = PDFLib.decodePDFRawStream(xo).decode(), ops = parseContent(b); v = { bytes: b, ops, worth: ops.some(o => SHOW_OPS.has(o.op) || o.op === 'Do') }; }
+      catch { /* a filter pdf-lib cannot undo: its text stays as it is */ }
+      forms.set(xo, v);
     }
-    return fonts.get(name);
+    return forms.get(xo);
   };
-  // Which components a colour space's values have: 1 gray, 3 RGB, 4 CMYK. Anything else (spot colours, patterns,
-  // indexed) counts as black, since the replacement is drawn in a plain colour.
-  const spaceKind = name => {
-    if (name === 'DeviceGray' || name === 'CalGray') return 1;
-    if (name === 'DeviceRGB' || name === 'CalRGB') return 3;
-    if (name === 'DeviceCMYK') return 4;
-    try {
-      const cs = spaces?.lookup(PDFName.of(name)), arr = cs instanceof PDFArray ? cs.asArray().map(x => ctx.lookup(x)) : null;
-      const fam = arr?.[0] instanceof PDFName ? arr[0].toString().slice(1) : cs instanceof PDFName ? cs.toString().slice(1) : '';
-      if (fam === 'ICCBased') { const n = arr[1]?.dict?.lookup(PDFName.of('N')); return n instanceof PDFNumber ? n.asNumber() : 0; }
-      if (fam && fam !== name && /^(Device|Cal)/.test(fam)) return spaceKind(fam);
-    } catch { /* unknown: black */ }
-    return 0;
-  };
-  const num = v => typeof v === 'number' && isFinite(v) ? v : 0, cmyk = ([c, m, y, k]) => [(1 - c) * (1 - k), (1 - m) * (1 - k), (1 - y) * (1 - k)];
-  let g = { ctm: [1, 0, 0, 1, 0, 0], fill: [0, 0, 0], space: 1, Tc: 0, Tw: 0, Th: 1, TL: 0, font: null, size: 0, Ts: 0, Tr: 0 }, Tm = [1, 0, 0, 1, 0, 0], Tlm = Tm;
-  const stack = [], runs = [], marks = [];   // marks: the open marked-content sequences (BDC/BMC), for /ActualText
-  const nextLine = (tx, ty) => { Tlm = mulM([1, 0, 0, 1, tx, ty], Tlm); Tm = Tlm; };
-  for (const o of ops) {
-    const a = o.args;
-    switch (o.op) {
-      case 'q': stack.push({ ...g }); break;
-      case 'Q': if (stack.length) g = stack.pop(); break;
-      case 'cm': if (a.length === 6) g.ctm = mulM(a.map(num), g.ctm); break;
-      case 'g': g.space = 1; g.fill = [num(a[0]), num(a[0]), num(a[0])]; break;
-      case 'rg': g.space = 3; g.fill = [num(a[0]), num(a[1]), num(a[2])]; break;
-      case 'k': g.space = 4; g.fill = cmyk(a.map(num)); break;
-      case 'cs': g.space = spaceKind(a[0]?.name); g.fill = [0, 0, 0]; break;   // a newly set colour space starts at black
-      case 'sc': case 'scn': {
-        const v = a.filter(x => typeof x === 'number');
-        if (g.space === 1 && v.length === 1) g.fill = [v[0], v[0], v[0]];
-        else if (g.space === 3 && v.length === 3) g.fill = v;
-        else if (g.space === 4 && v.length === 4) g.fill = cmyk(v);
-        else g.fill = [0, 0, 0];
-        break;
+  let entered = 0;
+  runs.streams = streams; runs.capped = false;
+  const walk = (ops, res, g0, sk, outer, seen) => {
+    const fonts = new Map(), fontsDict = dictIn(res, 'Font'), spaces = dictIn(res, 'ColorSpace'), xobjects = dictIn(res, 'XObject');
+    const fontOf = name => {
+      if (!fonts.has(name)) {
+        let info = null;
+        try {
+          const fd = fontsDict?.lookup(PDFName.of(name));
+          if (fd instanceof PDFDict) { if (!fontCache.has(fd)) fontCache.set(fd, fontInfo(ctx, fd, std)); info = fontCache.get(fd); }
+        } catch (e) { console.warn('font', name, e); }
+        fonts.set(name, info);
       }
-      case 'BDC': marks.push({ start: o.start, end: o.end, tag: a[0], props: a[1] }); break;
-      case 'BMC': marks.push(null); break;
-      case 'EMC': marks.pop(); break;
-      case 'BT': Tm = Tlm = [1, 0, 0, 1, 0, 0]; break;
-      case 'Tc': g.Tc = num(a[0]); break;
-      case 'Tw': g.Tw = num(a[0]); break;
-      case 'Tz': g.Th = num(a[0]) / 100; break;
-      case 'TL': g.TL = num(a[0]); break;
-      case 'Ts': g.Ts = num(a[0]); break;
-      case 'Tr': g.Tr = num(a[0]); break;
-      case 'Tf': g.font = a[0]?.name ?? null; g.size = num(a[1]); break;
-      case 'Td': nextLine(num(a[0]), num(a[1])); break;
-      case 'TD': g.TL = -num(a[1]); nextLine(num(a[0]), num(a[1])); break;
-      case 'Tm': if (a.length === 6) Tlm = Tm = a.map(num); break;
-      case 'T*': nextLine(0, -g.TL); break;
-      case 'Tj': case 'TJ': case "'": case '"': {
-        if (o.op === '"') { g.Tw = num(a[0]); g.Tc = num(a[1]); }
-        if (o.op === "'" || o.op === '"') nextLine(0, -g.TL);
-        const f = g.font ? fontOf(g.font) : null, sc = g.size * g.Th;
-        const parts = o.op === 'TJ' ? (Array.isArray(a[0]) ? a[0] : []) : [a[a.length - 1]];
-        const trm = mulM(mulM([sc, 0, 0, g.size, 0, g.Ts], Tm), g.ctm);
-        let adv = 0;
-        for (const part of parts) {
-          if (typeof part === 'number') adv -= part / 1000 * sc;
-          else if (part?.str) {
-            const s = part.str, two = !!f?.two;
-            for (let i = 0; i < s.length; i += two ? 2 : 1) {
-              const code = two ? (s[i] << 8) | (s[i + 1] ?? 0) : s[i];
-              adv += ((f ? f.width(code) : 500) / 1000 * g.size + g.Tc + (!two && code === 32 ? g.Tw : 0)) * g.Th;
+      return fonts.get(name);
+    };
+    // Which components a colour space's values have: 1 gray, 3 RGB, 4 CMYK. Anything else (spot colours, patterns,
+    // indexed) counts as black, since the replacement is drawn in a plain colour.
+    const spaceKind = name => {
+      if (name === 'DeviceGray' || name === 'CalGray') return 1;
+      if (name === 'DeviceRGB' || name === 'CalRGB') return 3;
+      if (name === 'DeviceCMYK') return 4;
+      try {
+        const cs = spaces?.lookup(PDFName.of(name)), arr = cs instanceof PDFArray ? cs.asArray().map(x => ctx.lookup(x)) : null;
+        const fam = arr?.[0] instanceof PDFName ? arr[0].toString().slice(1) : cs instanceof PDFName ? cs.toString().slice(1) : '';
+        if (fam === 'ICCBased') { const n = arr[1]?.dict?.lookup(PDFName.of('N')); return n instanceof PDFNumber ? n.asNumber() : 0; }
+        if (fam && fam !== name && /^(Device|Cal)/.test(fam)) return spaceKind(fam);
+      } catch { /* unknown: black */ }
+      return 0;
+    };
+    let g = { ...g0 }, Tm = [1, 0, 0, 1, 0, 0], Tlm = Tm;
+    const stack = [], marks = [];   // marks: the open marked-content sequences (BDC/BMC), for /ActualText
+    const spelled = () => [...outer, ...marks.filter(mk => mk && mk.props?.dict && 'ActualText' in mk.props.dict)];
+    const nextLine = (tx, ty) => { Tlm = mulM([1, 0, 0, 1, tx, ty], Tlm); Tm = Tlm; };
+    for (const o of ops) {
+      const a = o.args;
+      switch (o.op) {
+        case 'q': stack.push({ ...g }); break;
+        case 'Q': if (stack.length) g = stack.pop(); break;
+        case 'cm': if (a.length === 6) g.ctm = mulM(a.map(num), g.ctm); break;
+        case 'g': g.space = 1; g.fill = [num(a[0]), num(a[0]), num(a[0])]; break;
+        case 'rg': g.space = 3; g.fill = [num(a[0]), num(a[1]), num(a[2])]; break;
+        case 'k': g.space = 4; g.fill = cmyk(a.map(num)); break;
+        case 'cs': g.space = spaceKind(a[0]?.name); g.fill = [0, 0, 0]; break;   // a newly set colour space starts at black
+        case 'sc': case 'scn': {
+          const v = a.filter(x => typeof x === 'number');
+          if (g.space === 1 && v.length === 1) g.fill = [v[0], v[0], v[0]];
+          else if (g.space === 3 && v.length === 3) g.fill = v;
+          else if (g.space === 4 && v.length === 4) g.fill = cmyk(v);
+          else g.fill = [0, 0, 0];
+          break;
+        }
+        case 'BDC': marks.push({ start: o.start, end: o.end, tag: a[0], props: a[1], sk }); break;
+        case 'BMC': marks.push(null); break;
+        case 'EMC': marks.pop(); break;
+        case 'BT': Tm = Tlm = [1, 0, 0, 1, 0, 0]; break;
+        case 'Tc': g.Tc = num(a[0]); break;
+        case 'Tw': g.Tw = num(a[0]); break;
+        case 'Tz': g.Th = num(a[0]) / 100; break;
+        case 'TL': g.TL = num(a[0]); break;
+        case 'Ts': g.Ts = num(a[0]); break;
+        case 'Tr': g.Tr = num(a[0]); break;
+        case 'Tf': g.font = a[0]?.name ?? null; g.size = num(a[1]); break;
+        case 'Td': nextLine(num(a[0]), num(a[1])); break;
+        case 'TD': g.TL = -num(a[1]); nextLine(num(a[0]), num(a[1])); break;
+        case 'Tm': if (a.length === 6) Tlm = Tm = a.map(num); break;
+        case 'T*': nextLine(0, -g.TL); break;
+        case 'Tj': case 'TJ': case "'": case '"': {
+          if (o.op === '"') { g.Tw = num(a[0]); g.Tc = num(a[1]); }
+          if (o.op === "'" || o.op === '"') nextLine(0, -g.TL);
+          const f = g.font ? fontOf(g.font) : null, sc = g.size * g.Th;
+          const parts = o.op === 'TJ' ? (Array.isArray(a[0]) ? a[0] : []) : [a[a.length - 1]];
+          const trm = mulM(mulM([sc, 0, 0, g.size, 0, g.Ts], Tm), g.ctm);
+          let adv = 0;
+          for (const part of parts) {
+            if (typeof part === 'number') adv -= part / 1000 * sc;
+            else if (part?.str) {
+              const s = part.str, two = !!f?.two;
+              for (let i = 0; i < s.length; i += two ? 2 : 1) {
+                const code = two ? (s[i] << 8) | (s[i + 1] ?? 0) : s[i];
+                adv += ((f ? f.width(code) : 500) / 1000 * g.size + g.Tc + (!two && code === 32 ? g.Tw : 0)) * g.Th;
+              }
             }
           }
+          Tm = mulM([1, 0, 0, 1, adv, 0], Tm);
+          const end = mulM(mulM([sc, 0, 0, g.size, 0, g.Ts], Tm), g.ctm);
+          const flat = Math.abs(trm[1]) < 1e-3 * Math.abs(trm[0]) && Math.abs(trm[2]) < 1e-3 * Math.abs(trm[3]) && trm[0] > 0 && trm[3] > 0;
+          runs.push({ op: o.op, args: a, start: o.start, end: o.end, x0: trm[4], y0: trm[5], x1: end[4], size: Math.hypot(trm[2], trm[3]), flat,
+            fill: g.fill.slice(), style: f?.style || fontStyleOf(''), ok: !!f?.ok, Tr: g.Tr, adv, sc, sk, actual: spelled() });
+          break;
         }
-        Tm = mulM([1, 0, 0, 1, adv, 0], Tm);
-        const end = mulM(mulM([sc, 0, 0, g.size, 0, g.Ts], Tm), g.ctm);
-        const flat = Math.abs(trm[1]) < 1e-3 * Math.abs(trm[0]) && Math.abs(trm[2]) < 1e-3 * Math.abs(trm[3]) && trm[0] > 0 && trm[3] > 0;
-        runs.push({ op: o.op, args: a, start: o.start, end: o.end, x0: trm[4], y0: trm[5], x1: end[4], size: Math.hypot(trm[2], trm[3]), flat,
-          fill: g.fill.slice(), style: f?.style || fontStyleOf(''), ok: !!f?.ok, Tr: g.Tr, adv, sc,
-          actual: marks.filter(mk => mk && mk.props?.dict && 'ActualText' in mk.props.dict) });
-        break;
+        // A form draws its own content, with its own resources (or those around it, if it has none), placed by its
+        // /Matrix. Images and anything this reader cannot decode are passed over; a form already being drawn (a loop)
+        // or nested too deep is not entered again.
+        case 'Do': {
+          const name = a[0]?.name; if (!name) break;
+          let xo = null; try { xo = xobjects?.lookup(PDFName.of(name)); } catch { /* a broken reference */ }
+          if (!(xo instanceof PDFLib.PDFRawStream) || seen.includes(xo)) break;
+          let sub = null; try { sub = xo.dict.lookup(PDFName.of('Subtype')); } catch { /* none */ }
+          if (!(sub instanceof PDFName) || sub.toString() !== '/Form') break;
+          const form = formOf(xo); if (!form?.worth) break;
+          if (seen.length >= FORM_DEPTH || ++entered > FORM_USES) { runs.capped = true; break; }
+          let own = null, m = [1, 0, 0, 1, 0, 0];
+          try { own = xo.dict.lookupMaybe(PDFName.of('Resources'), PDFDict) || null; } catch { /* not a dictionary: use the surrounding ones */ }
+          try { const mx = xo.dict.lookupMaybe(PDFName.of('Matrix'), PDFArray)?.asArray().map(x => ctx.lookup(x)?.asNumber?.()); if (mx?.length === 6 && mx.every(Number.isFinite)) m = mx; } catch { /* identity */ }
+          const fk = sk + '/' + o.start, scope = own || res;
+          streams.set(fk, { parent: sk, at: o.start, end: o.end, name, stream: xo, bytes: form.bytes, ops: form.ops, scope, inherits: !own });
+          walk(form.ops, scope, { ...g, ctm: mulM(m, g.ctm) }, fk, spelled(), [...seen, xo]);
+          break;
+        }
       }
     }
-  }
+  };
+  const num = v => typeof v === 'number' && isFinite(v) ? v : 0, cmyk = ([c, m, y, k]) => [(1 - c) * (1 - k), (1 - m) * (1 - k), (1 - y) * (1 - k)];
+  walk(parseContent(bytes), node.Resources(), { ctm: [1, 0, 0, 1, 0, 0], fill: [0, 0, 0], space: 1, Tc: 0, Tw: 0, Th: 1, TL: 0, font: null, size: 0, Ts: 0, Tr: 0 }, '', [], []);
   return runs;
 }
-// The content with the given runs taken out. Each leaves an empty TJ that moves the text position as the run did, so
-// text drawn after it in the same text object does not shift.
 function pdfToken(v) {   // a parsed operand written back
   if (typeof v === 'number') return String(+v.toFixed(6));
   if (v === true || v === false || v === null) return String(v);
@@ -1312,17 +1356,21 @@ function pdfToken(v) {   // a parsed operand written back
   if (v?.dict) return '<<' + Object.entries(v.dict).map(([k, x]) => pdfToken({ name: k }) + ' ' + pdfToken(x)).join(' ') + '>>';
   return 'null';
 }
-function withoutRuns(bytes, runs) {
-  const fx = v => +(+v || 0).toFixed(4), enc = new TextEncoder(), parts = []; let at = 0;
-  const edits = new Map();   // byte offset -> { end, text }
-  for (const r of runs) {
-    const nAdv = r.sc ? -r.adv / r.sc * 1000 : 0, tj = Math.abs(nAdv) > 1e-6 ? `[${fx(nAdv)}] TJ` : '';
-    edits.set(r.start, { end: r.end, text: r.op === "'" ? `T* ${tj}` : r.op === '"' ? `${fx(r.args[0])} Tw ${fx(r.args[1])} Tc T* ${tj}` : tj });
-    for (const mk of r.actual || []) if (!edits.has(mk.start)) { const { ActualText, ...rest } = mk.props.dict; edits.set(mk.start, { end: mk.end, text: `${pdfToken(mk.tag)} ${pdfToken({ dict: rest })} BDC` }); }
-  }
-  for (const [start, e] of [...edits.entries()].sort((a, b) => a[0] - b[0])) {
-    if (start < at) continue;
-    parts.push(bytes.subarray(at, start), enc.encode(' ' + e.text + ' ')); at = e.end;
+// Taking a run out of its stream: an empty TJ that moves the text position as the run did, so text drawn after it in
+// the same text object does not shift. Marked content that spelled the run out (/ActualText) loses that entry.
+function runEdit(r) {
+  const fx = v => +(+v || 0).toFixed(4), nAdv = r.sc ? -r.adv / r.sc * 1000 : 0, tj = Math.abs(nAdv) > 1e-6 ? `[${fx(nAdv)}] TJ` : '';
+  return { start: r.start, end: r.end, text: r.op === "'" ? `T* ${tj}` : r.op === '"' ? `${fx(r.args[0])} Tw ${fx(r.args[1])} Tc T* ${tj}` : tj };
+}
+function actualTextEdit(mk) { const { ActualText, ...rest } = mk.props.dict; return { start: mk.start, end: mk.end, text: `${pdfToken(mk.tag)} ${pdfToken({ dict: rest })} BDC` }; }
+// A content stream with byte ranges replaced. The first edit given for an offset wins, and one that would overlap a
+// range already replaced is left out.
+function applyEdits(bytes, list) {
+  const enc = new TextEncoder(), parts = [], byStart = new Map(); let at = 0;
+  for (const e of list) if (!byStart.has(e.start)) byStart.set(e.start, e);
+  for (const e of [...byStart.values()].sort((a, b) => a.start - b.start)) {
+    if (e.start < at) continue;
+    parts.push(bytes.subarray(at, e.start), enc.encode(' ' + e.text + ' ')); at = e.end;
   }
   parts.push(bytes.subarray(at));
   const out = new Uint8Array(parts.reduce((s, x) => s + x.length, 0)); let o = 0; for (const x of parts) { out.set(x, o); o += x.length; }
@@ -1353,7 +1401,10 @@ async function lineSources(p) {
 }
 // The document's line under a point (page space): the clicked text, grown to every run that draws part of it.
 function lineAt(src, [px, py]) {
-  const hit = src.items.find(it => { const [, , , d, x, y] = it.transform, hh = it.height || d; return px >= x - 1 && px <= x + it.width + 1 && py >= y - hh * 0.3 && py <= y + hh; });
+  // words before blank items: a reader reports the gap between two pieces of text on one line as a blank item, which
+  // can reach the point too (two names on one line of a cover page)
+  const under = it => { const [, , , d, x, y] = it.transform, hh = it.height || d; return px >= x - 1 && px <= x + it.width + 1 && py >= y - hh * 0.3 && py <= y + hh; };
+  const hit = src.items.find(it => it.str.trim() && under(it)) || src.items.find(under);
   if (!hit) return null;
   const base = hit.transform[5], hh = hit.height || hit.transform[3], near = y => Math.abs(y - base) < hh * 0.35;
   const items = src.items.filter(it => near(it.transform[5])), runs = src.runs.filter(r => r.flat && near(r.y0));
@@ -1408,7 +1459,7 @@ async function beginTextEdit(key, pt) {
   const color = '#' + r0.fill.map(c => Math.round(clamp(c, 0, 1) * 255).toString(16).padStart(2, '0')).join('');
   const before = snapshot();
   const a = { id: nid(), type: 'textedit', x: r2(r0.x0), y: r2(line.base + (BASELINE[st.family] || BASELINE.helv) * size), rot: 0, text: line.text, orig: line.text,
-    size, color, font: st.family, bold: st.bold, italic: st.italic, box, bg: sampleBackground(p, box), runs: line.chosen.map(r => [r2(r.x0), r2(r.y0), r2(r.size), r.start, r2(r.adv)]) };
+    size, color, font: st.family, bold: st.bold, italic: st.italic, box, bg: sampleBackground(p, box), runs: line.chosen.map(r => [r2(r.x0), r2(r.y0), r2(r.size), r.start, r2(r.adv), r.sk]) };
   $$('.te-hover').forEach(x => x.remove());
   p.annots = [...p.annots, a];
   renderOverlays(p);
@@ -1446,17 +1497,57 @@ async function removeEditedText(doc, pg, all) {
     const runs = textRuns(ctx, pg.node, bytes, await stdFonts()), take = new Set();
     for (const e of edits) {
       let found = 0;
-      for (const [x, y, s, at, adv] of e.runs) {
+      for (const [x, y, s, at, adv, sk] of e.runs) {   // sk: the stream the run was read from (two uses of a form can overlap)
         const near = q => !take.has(q) && Math.abs(q.x0 - x) < 0.6 && Math.abs(q.y0 - y) < 0.6 && Math.abs(q.size - s) < 0.6;
-        const r = runs.find(q => near(q) && q.start === at) || runs.find(q => near(q) && q.adv !== 0 && Math.abs(q.adv - adv) < 0.5);
+        const same = q => sk === undefined || q.sk === sk, sized = q => q.adv !== 0 && Math.abs(q.adv - adv) < 0.5;
+        const r = runs.find(q => near(q) && same(q) && q.start === at) || runs.find(q => near(q) && same(q) && sized(q)) || runs.find(q => near(q) && sized(q));
         if (r) { take.add(r); found++; }
       }
       if (found < e.runs.length) missing.push(e);
     }
-    if (take.size) pg.node.set(PDFName.of('Contents'), ctx.register(ctx.flateStream(withoutRuns(bytes, [...take]))));
+    if (take.size) rewriteStreams(ctx, pg, bytes, runs, [...take]);
   } else missing.push(...edits);
   for (const e of missing) { console.warn('edited text not found in the page content; covering it', e.id); pg.drawRectangle({ x: e.box[0], y: e.box[1], width: e.box[2] - e.box[0], height: e.box[3] - e.box[1], color: toRgb(e.bg) }); }
   for (const e of painted) pg.drawRectangle({ x: e.box[0], y: e.box[1], width: e.box[2] - e.box[0], height: e.box[3] - e.box[1], color: toRgb(e.bg) });
+}
+// Takes the runs out of the streams they are in. The page's own content is replaced. A form is never changed in
+// place, since other pages, or other places on this page, may draw it too: this use of it draws a changed copy under a
+// new name instead, and so does every form on the way to it from the page. A form nothing draws any more leaves the
+// file when it is saved (purgeRemovedPages), and the old words with it.
+function rewriteStreams(ctx, pg, pageBytes, runs, take) {
+  const streams = runs.streams, edits = new Map(), add = (k, e) => { if (!edits.has(k)) edits.set(k, []); edits.get(k).push(e); };
+  for (const r of take) { add(r.sk, runEdit(r)); for (const mk of r.actual || []) add(mk.sk, actualTextEdit(mk)); }
+  const todo = new Set();   // the forms with edits, and the forms that draw them
+  for (let k of [...edits.keys()]) while (k && !todo.has(k)) { todo.add(k); k = streams.get(k).parent; }
+  const added = new Map();   // stream key -> [[new name, ref, old name]]: the changed copies its content now draws
+  // A resource dictionary that names the changed copies. The name each replaced goes, so the old form can leave the
+  // file, unless something still draws it: the new content (a header drawn twice on a page keeps its unchanged copy),
+  // or a form with no resources of its own, which looks its names up here. A page whose forms were not all read keeps
+  // every name.
+  const drawsIn = ops => ops.filter(o => o.op === 'Do' && o.args[0]?.name).map(o => o.args[0].name);
+  const withAdded = (scope, list, content) => {
+    const res = scope instanceof PDFDict ? scope.clone(ctx) : ctx.obj({}), xo = dictIn(scope, 'XObject')?.clone(ctx) || ctx.obj({});
+    const drawn = new Set(drawsIn(parseContent(content)));
+    for (const s of streams.values()) if (s.inherits && s.scope === scope) for (const nm of drawsIn(s.ops)) drawn.add(nm);
+    for (const [nm, ref, old] of list) { xo.set(PDFName.of(nm), ref); if (!drawn.has(old) && !runs.capped) xo.delete(PDFName.of(old)); }
+    res.set(PDFName.of('XObject'), xo);
+    return res;
+  };
+  const SKIP = new Set(['/Length', '/Filter', '/DecodeParms', '/DL']), depth = k => k.split('/').length;
+  for (const k of [...todo].sort((a, b) => depth(b) - depth(a))) {   // the deepest first, so each parent knows its children's new names
+    const st = streams.get(k), content = applyEdits(st.bytes, edits.get(k) || []), copy = ctx.flateStream(content);
+    for (const [key, v] of st.stream.dict.entries()) if (!SKIP.has(key.toString())) copy.dict.set(key, v);
+    if (added.has(k)) copy.dict.set(PDFName.of('Resources'), withAdded(st.scope, added.get(k), content));
+    const ref = ctx.register(copy), siblings = added.get(st.parent) || [];
+    const names = dictIn(st.parent ? streams.get(st.parent).scope : pg.node.Resources(), 'XObject');
+    let nm, n = 1; do nm = `${st.name}_ink${n++}`; while (siblings.some(([s]) => s === nm) || names?.has(PDFName.of(nm)));
+    add(st.parent, { start: st.at, end: st.end, text: `${pdfToken({ name: nm })} Do` });
+    added.set(st.parent, [...siblings, [nm, ref, st.name]]);
+  }
+  if (!edits.has('')) return;
+  const content = applyEdits(pageBytes, edits.get(''));
+  pg.node.set(PDFName.of('Contents'), ctx.register(ctx.flateStream(content)));
+  if (added.has('')) pg.node.set(PDFName.of('Resources'), withAdded(pg.node.Resources(), added.get(''), content));
 }
 
 /* ---------- text recognition: editing scanned pages ---------- */

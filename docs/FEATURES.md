@@ -79,7 +79,8 @@ Acrobat Reader cannot change a PDF's own text; that is an Acrobat Pro tool. Inkw
 | Change text in scanned pages | ◐ | Desktop app. Clicking a scanned page with Edit text on offers to recognise its text (on this computer; English, French, German, Spanish, Italian, Chinese and Russian, chosen in Preferences). A recognised line is painted over in the colour of the paper and the new words are drawn in Helvetica, at the size and in the colour of the old ones |
 | Reflow a paragraph | ✗ | Each line stays on its own line; longer text is not wrapped onto the next |
 | Keep the document's own embedded font | ✗ | Embedded fonts usually hold only the letters the document already used |
-| Text inside graphics, or rotated | ✗ | Whiteout and Text can cover and replace it |
+| Text inside a page pulled in from another PDF (a form XObject: LaTeX cover pages, headers drawn on every page) | ✓ | Only the copy you clicked changes; the same header on other pages keeps its text |
+| Rotated or slanted text | ✗ | Whiteout and Text can cover and replace it |
 
 ## Measuring
 
