@@ -16,9 +16,9 @@ export async function run(b, t) {
   await waitFor(`document.querySelectorAll('#pages .page .textLayer span').length > 3`); await ev(`T.settle(0)`);
 
   // a second press of a tool button turns it off
-  await ev(`T.tool('draw')`);
+  await ev(`document.querySelector('[data-tool="draw"]').click()`);
   t.ok('round2: a tool button turns its tool on', (await tool()) === 'draw');
-  await ev(`T.tool('draw')`);
+  await ev(`document.querySelector('[data-tool="draw"]').click()`);
   t.ok('round2: pressing it again goes back to Select', (await tool()) === 'select' && await ev(`document.querySelector('[data-tool="select"]').getAttribute('aria-pressed') === 'true'`));
   await ev(`document.querySelector('#btnDate').click()`); await sleep(50);
   t.ok('round2: Date waits to be placed', (await tool()) === 'place');

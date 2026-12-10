@@ -2672,6 +2672,7 @@ function showAbout() {
   dialog({ title: 'Inkwell PDF', body: h('div', { class: 'stack' },
     h('p', { text: `Version ${native?.version || 'web'}${native ? ' for ' + ({ linux: 'Linux', win32: 'Windows', darwin: 'macOS' }[native.platform] || native.platform) : ''}. Read PDFs, fill in forms, comment, mark up and sign them. Your files stay on this computer.` }),
     h('p', { text: 'Free software under the MIT License. Built with pdf.js (Apache 2.0) and pdf-lib (MIT); typefaces under the SIL Open Font License and Apache 2.0.' }),
+    h('p', { text: 'The desktop app also includes the Kokoro voice (Apache 2.0) with eSpeak NG (GNU GPL 3.0 or later) for read aloud, and Tesseract (Apache 2.0) for recognising text on scanned pages. Their licences are listed in THIRD_PARTY_NOTICES.md.' }),
     link), buttons: [{ label: 'Close', value: true, primary: true }] });
 }
 EXTRA_MENU.push(() => [

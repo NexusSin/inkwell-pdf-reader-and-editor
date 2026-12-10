@@ -45,7 +45,7 @@ readers show them and can reply to them.
 | Sticky note | ✓ | N |
 | Highlight, underline, strikethrough text | ✓ | Select text, then pick from the menu that appears |
 | Squiggly underline | ✓ | |
-| Highlight an area | ✓ | U |
+| Highlight text by dragging across it; an area on blank paper | ✓ | U, then drag |
 | Text box, callout | ✓ | X; the arrow of a callout points where you pressed |
 | Pencil (freehand drawing) | ✓ | D |
 | Rectangle, oval, line, arrow, polygon, connected lines, cloud | ✓ | R, then pick the shape |
@@ -92,7 +92,7 @@ Acrobat Reader cannot change a PDF's own text; that is an Acrobat Pro tool. Inkw
 
 | Reader | Inkwell | Notes |
 |---|---|---|
-| Print all pages, the current page, or a range | ✓ | Then the system print dialog for printer, copies and paper |
+| Print all pages, the current page, or a range | ✓ | The desktop app lists the printers and copies itself and prints straight to the one picked; elsewhere, the browser's print dialog follows |
 | Print with or without comments | ✓ | |
 | Fit to paper or actual size | ✓ | Landscape pages turn to fit portrait paper in mixed documents |
 | Booklet, poster, several pages per sheet | ✗ | |
@@ -110,3 +110,4 @@ Acrobat Reader cannot change a PDF's own text; that is an Acrobat Pro tool. Inkw
 - **Whiteout.**
 - **Save a flattened copy:** comments and form fields become part of the pages.
 - **Export the text:** writes the document's text, page by page, to a text file.
+- **Export pages as images:** PNG or JPEG at 96, 150 or 300 dpi; several pages come as one ZIP.

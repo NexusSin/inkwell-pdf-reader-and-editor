@@ -3,7 +3,7 @@
 Inkwell PDF is a free desktop app for Linux and Windows that reads, fills in, marks up and signs PDF files. It is
 modelled on the free tools of Adobe Acrobat Reader. Everything runs on your computer.
 
-![Inkwell PDF with comments on a page](docs/images/comments.png)
+![Inkwell PDF: a loan agreement filled in, signed, stamped and commented, with the comments list open](docs/images/overview.png)
 
 ## What it does
 
@@ -12,6 +12,9 @@ modelled on the free tools of Adobe Acrobat Reader. Everything runs on your comp
 - **Edit text.** Change a line of the document's own text: the old words are removed from the page and the new
   ones are drawn in the same place, size and colour, in the closest standard font. Text does not reflow. Scanned
   pages can be edited too, after their text is recognised on your computer.
+
+  ![Edit text: every editable line is outlined, and the invoice total is being changed in place](docs/images/edit-text.png)
+
 - **Fill & Sign.** Fill in form fields, add text anywhere, tick and cross marks, initials and dates. Draw, type or
   import a signature and keep it on this device.
 - **Page tools.** Rotate, delete, reorder and insert pages, or insert pages from another PDF. Whiteout covers
@@ -21,8 +24,9 @@ modelled on the free tools of Adobe Acrobat Reader. Everything runs on your comp
 - **Read aloud.** Reads the current page or the rest of the document. English is read in a natural voice that
   comes with the app; other languages use the voices your system provides.
 - **Measuring.** Distance, perimeter and area, in mm, cm, in or pt, with a scale ratio you set.
-- **Printing.** Print all pages, the current page or a range, with or without comments, through your system's
-  print dialog.
+- **Printing.** Print all pages, the current page or a range, with or without comments. The desktop app lists your
+  printers and sends the job straight to the one you pick.
+- **Pages as images.** Export pages as PNG or JPEG at 96, 150 or 300 dpi; several pages come as one ZIP.
 
 The full comparison with Acrobat Reader, including what is not included, is in [docs/FEATURES.md](docs/FEATURES.md).
 

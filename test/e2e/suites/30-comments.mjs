@@ -12,7 +12,7 @@ window.T = {
   fire(i, type, [x, y], extra = {}) { T.page(i).querySelector('.ovl').dispatchEvent(new PointerEvent(type, { clientX: x, clientY: y, pointerId: 1, pointerType: 'mouse', button: 0, buttons: type === 'pointerup' ? 0 : 1, bubbles: true, cancelable: true, ...extra })); },
   drag(i, from, to) { const a = T.pt(i, ...from), b = T.pt(i, ...to); T.fire(i, 'pointerdown', a); T.fire(i, 'pointermove', [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2]); T.fire(i, 'pointermove', b); T.fire(i, 'pointerup', b); },
   click(i, at, detail = 1) { const a = T.pt(i, ...at); T.fire(i, 'pointerdown', a, { detail }); T.fire(i, 'pointerup', a, { detail }); },
-  tool(name) { document.querySelector('[data-tool="' + name + '"]').click(); },
+  tool(name) { if (document.querySelector('#viewer').dataset.tool !== name) document.querySelector('[data-tool="' + name + '"]').click(); },   // selects, never toggles off
   shape(name) { document.querySelector('[data-shape="' + name + '"]').click(); },
   selectText(i, n = 1) {   // selects the first n text spans on page i, then lets the app see the selection
     const spans = [...T.page(i).querySelectorAll('.textLayer span')].filter(s => s.textContent.trim());
