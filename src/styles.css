@@ -343,7 +343,7 @@ html.reading .toolbar,html.reading .sidebar,html.reading .cpanel,html.reading cl
 .sidebar.wide{width:260px}
 .pane-body{flex:1 1 auto;overflow:auto;padding:2px 8px 20px max(10px,env(safe-area-inset-left,0px))}
 .pane-note{color:var(--muted);padding:8px 6px;font-size:13px}
-.outline,.outline ul{list-style:none;margin:0;padding:0}
+ul.outline,ul.outline ul{list-style:none;margin:0;padding:0}   /* the bookmarks list only: .btn.outline buttons keep their padding */
 .outline ul{padding-left:14px}
 .ol-row{display:flex;align-items:flex-start;gap:2px}
 .ol-tog{width:22px;height:24px;min-width:22px;padding:0;border:0;background:none;color:var(--muted);cursor:pointer;display:grid;place-items:center;flex:none}

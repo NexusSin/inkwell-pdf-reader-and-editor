@@ -111,6 +111,9 @@ Packaged builds have no Reload or Developer Tools items.
 `rotate-view-ccw`, `layout-single`, `layout-continuous`, `layout-two`, `layout-two-continuous`, `cover-page`,
 `full-screen`, `read-mode`, `toggle-sidebar`, `comments-panel`, `first-page`, `prev-page`, `next-page`, `last-page`,
 `go-to-page`, `prev-view`, `next-view`, `read-aloud`, `shortcuts`, `about`, `check-updates`.
+The Tools menu (the page's All tools panel runs the same ones): `combine`, `split`, `crop`, `header-footer`, `bates`,
+`watermark`, `link`, `protect`, `redact`, `prepare-form`, `autofill`, `make-searchable`, `export-word`, `compress`,
+`compare`, `accessibility`, `reflow`.
 
 `recent:<fileId>` reopens a recent file (the File > Open Recent submenu); `clear-recent` empties the list.
 

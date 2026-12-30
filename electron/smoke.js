@@ -130,7 +130,7 @@ async function run({ win, fixtures, internals, timeoutMs = 180000 }) {
       let colours = false; try { colours = await window.inkwellNative.titleBar({ color: '#FAFBFD', symbolColor: '#161A24' }); } catch (e) { colours = String(e.message || e); }
       return { tops: m.map(x => x.label), file: (m[0]?.items || []).filter(x => x.id).map(x => x.label).slice(0, 3), bad, colours,
         own: document.documentElement.classList.contains('native-chrome'), bar: document.querySelectorAll('#menubar button').length };`);
-    ok('title bar: the native menu reaches the page', process.platform === 'darwin' || (menu.tops.join('|') === 'File|Edit|View|Document|Window|Help' && menu.file.length === 3), JSON.stringify(menu));
+    ok('title bar: the native menu reaches the page', process.platform === 'darwin' || (menu.tops.join('|') === 'File|Edit|View|Document|Tools|Window|Help' && menu.file.length === 3), JSON.stringify(menu));
     ok('title bar: a made-up menu item is refused', /not available|Bad menu/.test(menu.bad), menu.bad);
     ok('title bar: drawn by the page, the window buttons in its colours', process.platform === 'darwin' || (menu.own && menu.colours === true && menu.bar === menu.tops.length), JSON.stringify(menu));
 
