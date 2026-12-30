@@ -5487,7 +5487,9 @@ async function showHome() {
   const list = h('ul', { class: 'recent', 'aria-label': 'Recent files' }, ...recent.map(r => h('li', {},
     h('button', { class: 'recent-item', type: 'button', title: r.folder, onclick: () => openRecent(r.fileId) },
       icon('file'), h('span', { class: 'recent-name', text: r.name }), h('span', { class: 'recent-folder', text: r.folder })))));
+  const logo = h('div', { class: 'home-logo', 'aria-hidden': 'true' }); const mark = $('.brand .logo'); if (mark) logo.append(mark.cloneNode(true));
   pagesEl.replaceChildren(h('div', { class: 'empty home', id: 'emptyState' },
+    logo,
     h('h2', { text: 'Inkwell PDF' }),
     h('p', { text: 'Read PDFs, fill in forms, comment, mark up and sign. Everything stays on this computer.' }),
     h('div', { class: 'row' },

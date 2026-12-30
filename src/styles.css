@@ -1,7 +1,9 @@
-/* Layout: a desk with paper on it. Two slim chrome rows on top, a page rail on the left, pages floating on a cool desk. */
+/* Layout: a desk with paper on it. Slim chrome rows on top, a page rail on the left, pages on a stone-grey desk. The
+   colours come from the logo: ink blue for what is chosen and done, the nib's gold for the tool in hand. */
 :root{
-  --desk:#E2E5EC; --chrome:#FAFBFD; --chrome-2:#EEF0F5; --line:#D2D7E1; --text:#161A24; --muted:#596173;
-  --ink:#2340B0; --ink-hover:#1A318C; --ink-soft:#E1E6F9; --on-ink:#FFFFFF; --danger:#B3261E; --shadow:rgb(22 30 55 / .16);
+  --desk:#E4E5E1; --chrome:#FFFFFF; --chrome-2:#F1F1EE; --line:#DADAD5; --text:#16171B; --muted:#5E6068;
+  --ink:#2B4BD2; --ink-hover:#2140B8; --ink-soft:#E8ECFC; --on-ink:#FFFFFF; --danger:#B3261E; --shadow:rgb(18 18 24 / .14);
+  --gold:#D9961A; --gold-soft:#FCEFD2;
   /* paper-side tokens: the page is always white paper, in both themes */
   --paper:#FFFFFF; --paper-ink:#14171F; --paper-ink-line:#C9CED9; --field:rgb(36 64 176 / .075); --field-solid:#EDF0F9; --field-solid-on:#F8F9FD;
   --ink-paper:#2340B0; --note-bg:#FFD54A; --note-edge:#B48700; --found:rgb(255 190 0 / .45); --found-cur:rgb(255 120 0 / .55); --mark-preview:rgb(255 225 77 / .45);
@@ -10,14 +12,16 @@
 }
 @media (prefers-color-scheme: dark){
   :root:not([data-theme="light"]){
-    --desk:#101217; --chrome:#191C23; --chrome-2:#232731; --line:#2F3441; --text:#E8EBF2; --muted:#9CA4B6;
-    --ink:#93A6FF; --ink-hover:#B4C1FF; --ink-soft:#252E56; --on-ink:#0D1230; --danger:#FF8F86; --shadow:rgb(0 0 0 / .5);
+    --desk:#0E0F11; --chrome:#17181B; --chrome-2:#202125; --line:#2C2E33; --text:#ECECEE; --muted:#9B9DA4;
+    --ink:#8FA3FF; --ink-hover:#B2C0FF; --ink-soft:#222944; --on-ink:#0D1230; --danger:#FF8F86; --shadow:rgb(0 0 0 / .55);
+    --gold:#F0B940; --gold-soft:#3A2E12;
     color-scheme:dark;
   }
 }
 :root[data-theme="dark"]{
-  --desk:#101217; --chrome:#191C23; --chrome-2:#232731; --line:#2F3441; --text:#E8EBF2; --muted:#9CA4B6;
-  --ink:#93A6FF; --ink-hover:#B4C1FF; --ink-soft:#252E56; --on-ink:#0D1230; --danger:#FF8F86; --shadow:rgb(0 0 0 / .5);
+  --desk:#0E0F11; --chrome:#17181B; --chrome-2:#202125; --line:#2C2E33; --text:#ECECEE; --muted:#9B9DA4;
+  --ink:#8FA3FF; --ink-hover:#B2C0FF; --ink-soft:#222944; --on-ink:#0D1230; --danger:#FF8F86; --shadow:rgb(0 0 0 / .55);
+  --gold:#F0B940; --gold-soft:#3A2E12;
   color-scheme:dark;
 }
 *{box-sizing:border-box}
@@ -39,7 +43,7 @@ claude-header.topbar{display:flex;align-items:center;gap:10px;flex:none;min-heig
 .brand .drop{width:7px;height:7px;border-radius:50% 50% 50% 0;transform:rotate(-45deg);background:var(--ink);display:inline-block}
 .file{display:flex;align-items:center;gap:8px;min-width:0;flex:0 1 auto;padding-left:12px;border-left:1px solid var(--line)}
 .file-name{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:34vw;font-weight:500}
-.chip{flex:none;font-size:10.5px;font-weight:600;letter-spacing:.07em;text-transform:uppercase;color:var(--ink);background:var(--ink-soft);padding:2px 7px;border-radius:999px}
+.chip{flex:none;font-size:11.5px;font-weight:600;color:var(--ink);background:var(--ink-soft);padding:2px 7px;border-radius:999px}
 .dirty{flex:none;width:8px;height:8px;border-radius:50%;background:var(--ink)}
 .status{color:var(--muted);font-size:12.5px;white-space:nowrap;min-width:0;overflow:hidden;text-overflow:ellipsis}
 .spacer{flex:1 1 auto}
@@ -92,7 +96,7 @@ claude-header.topbar{display:flex;align-items:center;gap:10px;flex:none;min-heig
 .workspace{flex:1 1 auto;display:flex;min-height:0;position:relative}
 .sidebar{width:178px;flex:none;display:flex;flex-direction:column;background:var(--chrome);border-right:1px solid var(--line);min-height:0}
 .side-head{display:flex;align-items:center;justify-content:space-between;gap:4px;padding:10px 8px 8px max(16px,env(safe-area-inset-left,0px))}
-.side-head h2{font-size:11.5px;letter-spacing:.09em;text-transform:uppercase;color:var(--muted);margin:0;font-weight:600}
+.side-head h2{font-size:13px;color:var(--text);margin:0;font-weight:600}
 .thumbs{list-style:none;margin:0;padding:4px 16px 28px max(16px,env(safe-area-inset-left,0px));overflow-y:auto;display:flex;flex-direction:column;align-items:center;gap:16px;flex:1 1 auto;min-height:0}
 .thumb{display:flex;flex-direction:column;align-items:center;gap:5px}
 .thumb-wrap{position:relative;width:118px}
@@ -117,7 +121,7 @@ claude-header.topbar{display:flex;align-items:center;gap:10px;flex:none;min-heig
 
 /* ---------- a page and its layers ---------- */
 .page{position:relative;flex:none;background:var(--paper);color-scheme:light;--scale-factor:1;
-  box-shadow:0 1px 2px var(--shadow),0 10px 28px var(--shadow)}
+  box-shadow:0 0 0 1px rgb(0 0 0 / .05),0 1px 2px rgb(0 0 0 / .06),0 12px 30px -6px var(--shadow)}
 .page > .cv{position:absolute;inset:0;overflow:hidden}
 .page > .cv canvas{width:100%;height:100%;display:block}
 .layer{position:absolute;inset:0;pointer-events:none}
@@ -241,7 +245,7 @@ select.fw{padding:0 .15em;cursor:pointer}
 .saved-item .rm{position:absolute;top:-8px;right:-8px;width:22px;height:22px;min-width:22px;padding:0;border-radius:50%;background:var(--chrome);border:1px solid var(--line)}
 .saved-item .rm .i{width:12px;height:12px}
 .fine{font-size:12.5px;color:var(--muted);margin:0}
-.label{font-size:11.5px;letter-spacing:.08em;text-transform:uppercase;color:var(--muted);font-weight:600}
+.label{font-size:12.5px;color:var(--muted);font-weight:600}
 
 /* ---------- narrow screens ---------- */
 @media (max-width: 1499px){.tool-label{display:none}}
@@ -277,7 +281,7 @@ select.fw{padding:0 .15em;cursor:pointer}
 .cp-who{font-size:12px;color:var(--muted)}
 .linkbtn{border:0;background:none;padding:0;color:var(--ink);cursor:pointer;font:inherit;text-decoration:underline}
 .cp-list{flex:1 1 auto;overflow:auto;padding:6px 10px 16px}
-.cp-page{font-size:11.5px;letter-spacing:.08em;text-transform:uppercase;color:var(--muted);font-weight:600;margin:12px 4px 4px}
+.cp-page{font-size:12.5px;color:var(--muted);font-weight:600;margin:12px 4px 4px}
 .cp-empty{color:var(--muted);padding:18px 6px;text-align:center}
 .cp-item{border:1px solid var(--line);border-radius:10px;background:var(--chrome);margin:6px 0;overflow:hidden}
 .cp-item.current{border-color:var(--ink);box-shadow:0 0 0 1px var(--ink)}
@@ -330,7 +334,7 @@ html.reading .toolbar,html.reading .sidebar,html.reading .cpanel,html.reading cl
 .menu-item .ml{flex:1}
 .menu-item .ms{color:var(--muted);font-size:12px}
 .menu-sep{height:1px;background:var(--line);margin:5px 4px}
-.menu-head{font-size:11px;letter-spacing:.08em;text-transform:uppercase;color:var(--muted);font-weight:600;padding:6px 10px 2px}
+.menu-head{font-size:12px;color:var(--muted);font-weight:600;padding:8px 10px 2px}
 
 /* navigation panes: pages, bookmarks, attachments, layers */
 .side-tabs{display:flex;gap:2px;padding:6px 8px 4px max(12px,env(safe-area-inset-left,0px));border-bottom:1px solid var(--line)}
@@ -518,3 +522,18 @@ rect.cmp-add{fill:rgb(29 122 70 / .28);stroke:rgb(29 122 70 / .7);stroke-width:1
 .cmp-chip{position:fixed;left:50%;transform:translateX(-50%);bottom:calc(84px + env(safe-area-inset-bottom,0px));z-index:40;display:flex;align-items:center;gap:8px;padding:6px 8px 6px 14px;
   background:var(--chrome);color:var(--text);border:1px solid var(--line);border-radius:999px;box-shadow:0 8px 24px var(--shadow);font-size:13px;max-width:calc(100vw - 32px)}
 .cmp-chip .dot{width:10px;height:10px;border-radius:3px;background:rgb(29 122 70 / .6);flex:none}
+
+/* ---------- the refresh: a flat tool row; the tool in hand underlined in the nib's gold ---------- */
+#tools.seg{background:transparent;padding:0;gap:1px}
+#tools .btn{border-radius:7px}
+#tools .btn[aria-pressed="true"]{background:var(--ink-soft);color:var(--ink);box-shadow:inset 0 -2px 0 var(--gold)}
+.toolbar{min-height:48px;padding-block:6px}
+.toolbar > #btnSidebar{margin-right:4px}
+.opts{background:var(--chrome-2);border-bottom-color:var(--line)}
+.opts .seg.mini{background:var(--chrome);box-shadow:0 0 0 1px var(--line)}
+.opts .seg.mini .btn[aria-pressed="true"]{background:var(--ink-soft);color:var(--ink);box-shadow:none}
+.menu,.cpick,.tools-panel{border-radius:12px}
+.chip{border-radius:6px;padding:1px 7px}
+.home-logo{width:76px;height:76px;margin-bottom:4px}
+.home-logo svg{width:100%;height:100%}
+.empty.home h2{font-size:34px}

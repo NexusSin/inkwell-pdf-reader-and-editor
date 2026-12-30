@@ -18,7 +18,7 @@ const DESK = '#E2E5EC';                       // the page's desk colour, painted
 // buttons stay, drawn over its right end in the page's colours, which the page sends when its theme is set.
 const OWN_TITLE_BAR = process.platform !== 'darwin';
 const TITLE_BAR_HEIGHT = 44;
-const TITLE_COLORS = { light: { color: '#FAFBFD', symbolColor: '#161A24' }, dark: { color: '#191C23', symbolColor: '#E8EBF2' } };
+const TITLE_COLORS = { light: { color: '#FFFFFF', symbolColor: '#16171B' }, dark: { color: '#17181B', symbolColor: '#ECECEE' } };
 const MAX_RECENT = 20;
 const MAX_FILE_BYTES = 1024 * 1024 * 1024;    // 1 GiB: the bytes travel through IPC in one piece
 const ICON = path.join(__dirname, '..', 'build', 'icon.png');
