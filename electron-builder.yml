@@ -90,6 +90,9 @@ nsis:
   license: LICENSE
   installerIcon: build/icon.ico
   uninstallerIcon: build/icon.ico
+  installerSidebar: build/installerSidebar.bmp     # welcome and finish pages; made by build/make-icons.mjs
+  uninstallerSidebar: build/installerSidebar.bmp
+  installerHeader: build/installerHeader.bmp       # the other pages
   uninstallDisplayName: Inkwell PDF
   deleteAppDataOnUninstall: false   # saved signatures and recent files stay unless the person removes them
   include: build/installer.nsh

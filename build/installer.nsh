@@ -7,6 +7,14 @@
 
 !define INKWELL_CAPABILITIES "Software\NexusSin\Inkwell PDF\Capabilities"
 
+; The welcome page, with the tall picture (installerSidebar.bmp). An update skips it, as it skips the license.
+!macro customWelcomePage
+  !insertmacro skipPageIfUpdated
+  !define MUI_WELCOMEPAGE_TITLE "Welcome to ${PRODUCT_NAME} Setup"
+  !define MUI_WELCOMEPAGE_TEXT "This will install ${PRODUCT_NAME} ${VERSION} on your computer.$\r$\n$\r$\nClick Next to continue, or Cancel to exit Setup."
+  !insertmacro MUI_PAGE_WELCOME
+!macroend
+
 !macro customInstall
   WriteRegStr SHELL_CONTEXT "${INKWELL_CAPABILITIES}" "ApplicationName" "Inkwell PDF"
   WriteRegStr SHELL_CONTEXT "${INKWELL_CAPABILITIES}" "ApplicationDescription" "Read, fill in, mark up and sign PDFs."
