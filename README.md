@@ -101,7 +101,7 @@ You need Node.js 22 and npm.
 npm ci                  # installs the tools and fills src/vendor: pdf.js, pdf-lib, fonts, text recognition, and the
                         # read-aloud voice model (107 MB from Hugging Face; INKWELL_MODEL_CACHE=dir keeps it across runs)
 npm start               # runs the app from the source folder
-npm test                # end-to-end tests in headless Chrome
+npm test                # end-to-end tests in headless Chrome (they also need qpdf: sudo apt install qpdf)
 npm run smoke           # starts the app hidden and checks the app:// protocol, CSP, bridge and save path
 npm run dist:linux      # writes the AppImage, the .deb and the .run file to dist/
 npm run dist:win        # writes dist/Inkwell-PDF-Setup.exe (on Windows; Linux needs Wine for this)

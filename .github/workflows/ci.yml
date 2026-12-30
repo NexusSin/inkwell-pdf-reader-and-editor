@@ -23,6 +23,8 @@ jobs:
           node-version: 22
           cache: npm
       - run: npm ci
+      - name: Install qpdf (the tests check password-protected copies with it)
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends qpdf
       - name: End-to-end tests (headless Chrome)
         run: npm test
       - name: Check the installer scripts

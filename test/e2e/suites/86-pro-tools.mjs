@@ -82,11 +82,15 @@ export async function run(b, t) {
   await press('Save a protected copy'); await idle(90000);
   const enc = await bytesOf(`window.__native.exported`), encPath = join(ROOT, 'test/e2e/out/protected.pdf');
   writeFileSync(encPath, enc);
-  const qp = args => spawnSync('qpdf', [...args, encPath], { encoding: 'utf8' });
-  const ok = qp(['--check', '--password=secret1']), wrong = qp(['--check', '--password=nope']), show = qp(['--show-encryption', '--password=secret1']);
-  t.ok('pro: the protected copy opens with its password (qpdf)', ok.status === 0 || ok.status === 3, (ok.stdout + ok.stderr).slice(0, 300));
-  t.ok('pro: and not without it', wrong.status === 2 && /password/i.test(wrong.stderr), wrong.stderr.slice(0, 200));
-  t.ok('pro: it is AES-256, with copying turned off', /R = 6/.test(show.stdout) && /AESv3/.test(show.stdout) && /extract for any purpose: not allowed/.test(show.stdout) && /print high resolution: allowed/.test(show.stdout), show.stdout.slice(0, 600));
+  // qpdf reads the file independently of pdf.js; without it these checks can't run, so say so instead of crashing
+  if (spawnSync('qpdf', ['--version']).status !== 0) t.ok('pro: qpdf is installed, to check the protected copy (apt install qpdf)', false);
+  else {
+    const qp = args => spawnSync('qpdf', [...args, encPath], { encoding: 'utf8' });
+    const ok = qp(['--check', '--password=secret1']), wrong = qp(['--check', '--password=nope']), show = qp(['--show-encryption', '--password=secret1']);
+    t.ok('pro: the protected copy opens with its password (qpdf)', ok.status === 0 || ok.status === 3, (ok.stdout + ok.stderr).slice(0, 300));
+    t.ok('pro: and not without it', wrong.status === 2 && /password/i.test(wrong.stderr), wrong.stderr.slice(0, 200));
+    t.ok('pro: it is AES-256, with copying turned off', /R = 6/.test(show.stdout) && /AESv3/.test(show.stdout) && /extract for any purpose: not allowed/.test(show.stdout) && /print high resolution: allowed/.test(show.stdout), show.stdout.slice(0, 600));
+  }
   t.ok('pro: pdf.js reads it with the password', await ev(`(async () => { const { getDocument } = await import('./vendor/pdfjs/pdf.min.mjs'); const u = window.__native.exported; try { await getDocument({ data: u.slice() }).promise; return false; } catch (e) { if (e.name !== 'PasswordException') return false; } const d = await getDocument({ data: u.slice(), password: 'secret1' }).promise; const s = (await (await d.getPage(1)).getTextContent()).items.map(i => i.str).join(' '); d.destroy(); return /quick brown fox/.test(s); })()`));
 
   // ---- accessibility check, with the language fix; the reflow view
