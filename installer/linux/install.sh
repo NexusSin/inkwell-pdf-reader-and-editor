@@ -193,15 +193,16 @@ ui_choose() {  # title text default tag label [tag label ...] -> prints the chos
       done
       whiptail --title "$title" --radiolist "$text" 20 78 6 "${args[@]}" 3>&1 1>&2 2>&3 ;;
     plain)
-      printf '\n== %s ==\n%s\n' "$title" "$text"
+      # The menu goes to the terminal: standard output is the answer, which the caller captures.
+      printf '\n== %s ==\n%s\n' "$title" "$text" >/dev/tty
       i=0
       while (( $# )); do
         i=$((i + 1)); tags+=("$1")
-        printf '  %d) %s%s\n' "$i" "$2" "$([[ $1 == "$def" ]] && printf ' (default)')"
+        printf '  %d) %s%s\n' "$i" "$2" "$([[ $1 == "$def" ]] && printf ' (default)')" >/dev/tty
         shift 2
       done
       while true; do
-        printf 'Choose 1-%d, or q to cancel: ' "$i"
+        printf 'Choose 1-%d, or q to cancel: ' "$i" >/dev/tty
         read -r ans </dev/tty || return 1
         if [[ -z $ans ]]; then printf '%s\n' "$def"; return 0; fi
         if [[ $ans == q ]]; then return 1; fi
@@ -377,6 +378,7 @@ run_steps() {
       pkexec) pkexec /bin/bash -c "$root_script" >>"$LOG" 2>&1 || status=$? ;;
       # The log is the user's own file, so it is written as the user (the braces make that explicit); only the script runs as root.
       sudo) { sudo /bin/bash -c "$root_script"; } >>"$LOG" 2>&1 || status=$? ;;
+      *) die "There are steps that need administrator rights, but no way to run them was chosen (an installer bug). Nothing that needs them was done." ;;
     esac
     if (( status == 126 || status == 127 )) && [[ $ROOT_TOOL == pkexec ]]; then
       die "The password prompt was closed, so nothing that needs administrator rights was done."
@@ -510,7 +512,12 @@ plan_install_deb() {
   name=$(basename -- "$APP_FILE")
   op_root_stage "$APP_FILE" "$name" "$APP_SHA"
   op_raw root "export DEBIAN_FRONTEND=noninteractive"
-  op_raw root "apt-get install -y \"\$R/$name\""
+  # Without --reinstall, apt takes a package of the installed version (with the same size and dependencies) for the
+  # one already there, says it is "already the newest version" and installs nothing, successfully. A rebuild that
+  # keeps its version number would never be installed.
+  op_raw root "apt-get install -y --reinstall \"\$R/$name\""
+  # Then dpkg must list this package's own files and checksums, so a run that installed nothing can't pass.
+  op_raw root "if dpkg-deb -I \"\$R/$name\" md5sums >\"\$R/md5sums\" 2>/dev/null; then cmp -s -- \"\$R/md5sums\" \"\$(dpkg-query --control-path $PKG md5sums)\" || { echo 'apt-get finished, but the installed $PKG package is not the one from this setup.' >&2; exit 4; }; fi"
 }
 
 # ---------- install: the AppImage ----------
@@ -762,6 +769,27 @@ plan_remove_all() {  # except-kind (deb | user | system | "")
   fi
 }
 
+# The install there is now: deb | system | user (the AppImage in /opt or in your home folder), or nothing. When there
+# are several, the one the state file records.
+installed_kind() {
+  local -a kinds=()
+  local k last
+  if have dpkg-query && deb_installed; then kinds+=(deb); fi
+  if [[ -e /opt/inkwell-pdf ]]; then kinds+=(system); fi
+  if [[ -e "$HOME/.local/opt/inkwell-pdf" ]]; then kinds+=(user); fi
+  (( ${#kinds[@]} )) || return 0
+  case "$(state_get mode)/$(state_get scope)" in
+    deb/*) last=deb ;;
+    appimage/system) last=system ;;
+    appimage/user) last=user ;;
+    *) last="" ;;
+  esac
+  for k in "${kinds[@]}"; do
+    if [[ $k == "$last" ]]; then printf '%s\n' "$k"; return 0; fi
+  done
+  printf '%s\n' "${kinds[0]}"
+}
+
 state_get() {  # key -> value from the state file (a plain key=value file; never sourced)
   [[ -f $STATE_FILE ]] || return 0
   awk -F= -v k="$1" '$1 == k { sub(/^[^=]*=/, ""); print; exit }' "$STATE_FILE"
@@ -773,11 +801,24 @@ write_state() {  # key=value...
   printf '%s\n' "$@" >"$STATE_FILE"
 }
 
+# The app that opens PDF files now, as a desktop file name. GIO's answer comes first: it is the one the desktop goes
+# by. xdg-mime 1.2 is only the fallback: it skips an entry whose Exec line starts with a quoted path that has a space
+# in it, as the .deb's "/opt/Inkwell PDF/inkwell-pdf" does, and names the next app instead.
+default_pdf_app() {
+  local out
+  if have gio && out=$(LC_ALL=C gio mime application/pdf 2>/dev/null); then
+    out=${out%%$'\n'*}
+    if [[ $out == 'Default application for '*': '* ]]; then printf '%s\n' "${out##*: }"; fi
+    return 0
+  fi
+  if have xdg-mime; then xdg-mime query default application/pdf 2>/dev/null || true; fi
+}
+
 # Puts back the PDF app that was the default before, or drops Inkwell from mimeapps.list.
 restore_default_viewer() {
   local prev current conf
   have xdg-mime || return 0
-  current=$(xdg-mime query default application/pdf 2>/dev/null || true)
+  current=$(default_pdf_app)
   [[ $current == "$DESKTOP_ID" ]] || return 0
   prev=$(state_get previous_default)
   if (( OPT_DRY_RUN )); then printf '[dry run] would set the default PDF app back to %s\n' "${prev:-the system default}"; return; fi
@@ -823,6 +864,8 @@ our_shortcut() {
   fi
 }
 
+has_shortcut() { our_shortcut >/dev/null; }
+
 uninstall() {
   local sc
   ui_init
@@ -859,7 +902,7 @@ launch() {
 }
 
 install_app() {
-  local arch scope="" choice summary prev except needs_root=0 make_default=0 origin
+  local arch scope="" choice summary prev except needs_root=0 make_default=0 origin current def
   ui_init
   arch=$(uname -m)
   [[ $arch == x86_64 ]] || die "${APP_NAME} is built for 64-bit Intel and AMD processors (x86_64); this computer is $arch."
@@ -886,13 +929,17 @@ The app comes ${origin}."
   elif (( OPT_YES )); then
     MODE=appimage scope=user
   else
+    # Offered first: the kind of install there is now, if any.
+    current=$(installed_kind)
     if is_apt_system; then
-      choice=$(ui_choose "Install ${APP_NAME}" "How do you want to install it?" deb \
+      case $current in user|system) def=$current ;; *) def=deb ;; esac
+      choice=$(ui_choose "Install ${APP_NAME}" "How do you want to install it?" "$def" \
         deb "For everyone, as a system package (.deb). Recommended; needs your password" \
         user "Just for me: the AppImage in my home folder, no password" \
         system "For everyone: the AppImage in /opt; needs your password") || exit 0
     else
-      choice=$(ui_choose "Install ${APP_NAME}" "How do you want to install it?" user \
+      if [[ $current == system ]]; then def=system; else def=user; fi
+      choice=$(ui_choose "Install ${APP_NAME}" "How do you want to install it?" "$def" \
         user "Just for me: in my home folder, no password needed" \
         system "For everyone on this computer: in /opt; needs your password") || exit 0
     fi
@@ -941,15 +988,16 @@ The app comes ${origin}."
   progress 95 "Finishing…"
   progress_end
 
-  # The default PDF app, asked once.
-  prev=$(xdg-mime query default application/pdf 2>/dev/null || true)
+  # The default PDF app, asked once (the answer offered first is the one given last time).
+  prev=$(default_pdf_app)
   if [[ $prev == "$DESKTOP_ID" ]]; then
     make_default=1 prev=$(state_get previous_default)
   elif (( EUID != 0 )) && have xdg-mime; then
+    if [[ $(state_get default_viewer) == 1 ]]; then def=yes; else def=no; fi
     case $OPT_DEFAULT in
       yes) make_default=1 ;;
       ask)
-        if [[ $UI != none ]] && ui_yesno "Default PDF app" "Open PDF files with ${APP_NAME} from now on?${prev:+ (Now they open with ${prev%.desktop}.)}" "Make it the default" "Not now" no; then
+        if [[ $UI != none ]] && ui_yesno "Default PDF app" "Open PDF files with ${APP_NAME} from now on?${prev:+ (Now they open with ${prev%.desktop}.)}" "Make it the default" "Not now" "$def"; then
           make_default=1
         fi ;;
     esac
@@ -998,9 +1046,12 @@ probe() {
     restricted) if (( ! OPT_SKIP_APPARMOR )); then user_ok=0; fi ;;
     disabled) user_ok=0 ;;
   esac
+  # installed, state_default_viewer and shortcut describe the install there is now, so the wizard can offer the same
+  # choices again.
   printf '%s\n' "version=$version" "system_kind=$kind" "userns=$userns" "user_scope=$user_ok" \
     "pkexec=$(one_if have pkexec)" "root=$(( EUID == 0 ))" "pdftoppm=$(one_if have pdftoppm)" \
-    "default_pdf_app=$(xdg-mime query default application/pdf 2>/dev/null || true)" "dry_run=$OPT_DRY_RUN"
+    "default_pdf_app=$(default_pdf_app)" "dry_run=$OPT_DRY_RUN" "installed=$(installed_kind)" \
+    "state_default_viewer=$(state_get default_viewer)" "shortcut=$(one_if has_shortcut)"
 }
 
 # On a desktop with Python's GTK bindings, wizard.py asks the questions in a setup window and then runs this script

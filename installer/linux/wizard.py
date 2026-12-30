@@ -454,10 +454,17 @@ class Wizard:
         for button, note, ok in ((self.just_me, me_note, me_ok), (self.everyone, all_note, all_ok)):
             button.set_sensitive(ok)
             self.choice(body, button, note)
-        if '--system' in self.decided or (deb and all_ok) or not me_ok:
-            self.everyone.set_active(True)
+        # Over an install that is there now (the .deb, /opt or the home folder), the same scope is offered again.
+        installed = f.get('installed', '')
+        if '--system' in self.decided or not me_ok:
+            everyone = True
+        elif installed == 'user':
+            everyone = False
+        elif installed in ('deb', 'system'):
+            everyone = all_ok
         else:
-            self.just_me.set_active(True)
+            everyone = deb and all_ok
+        (self.everyone if everyone else self.just_me).set_active(True)
         self.everyone.connect('toggled', lambda *_: self.update_options())
 
         self.add(body, self.margins(self.Gtk.Separator(orientation=self.Gtk.Orientation.HORIZONTAL), 4, 0, 2, 0))
@@ -468,12 +475,16 @@ class Wizard:
             self.make_default.set_sensitive(False)
             note = 'It already is.'
         else:
-            self.make_default.set_active('--default-viewer' in self.decided)
+            # On when it was chosen the last time (the state file says so), unless the options say otherwise.
+            self.make_default.set_active('--default-viewer' in self.decided or (
+                '--no-default-viewer' not in self.decided and f.get('state_default_viewer') == '1'))
             name = self.app_name(current)
             note = f'PDF files open with {name} now.' if name else ''
         self.choice(body, self.make_default, note)
         self.shortcut = self.check('Put a _shortcut on my desktop')
-        self.shortcut.set_active(True)
+        # A first install puts one there; over an existing install, only if that install has one.
+        self.shortcut.set_active('--desktop-shortcut' in self.decided or f.get('shortcut') == '1'
+                                 or not f.get('installed'))
         self.add(body, self.shortcut)
         if is_root:
             for w in (self.make_default, self.shortcut):
@@ -630,10 +641,19 @@ class Wizard:
         return False
 
     def after_install(self):
+        status = self.exit_status
         message = '\n'.join(self.errors).strip()
         if message.startswith('Error: '):
             message = message[len('Error: '):]
-        self.finish(self.exit_status, message or f'Setup stopped (exit status {self.exit_status}).')
+        # install.sh prints INSTALLED only once everything is in place; without it the install is not done, even
+        # with exit status 0.
+        if status == 0 and not self.dry_run and not self.exec_path:
+            status = 1
+            buf = self.log_view.get_buffer()
+            steps = buf.get_text(buf.get_start_iter(), buf.get_end_iter(), False).strip().splitlines()[-15:]
+            message = f'Setup ended without saying that {APP} was installed.' + (
+                '\n\nLast lines of the log:\n' + '\n'.join(steps) if steps else '')
+        self.finish(status, message or f'Setup stopped (exit status {status}).')
 
     def ease_bar(self):
         if not self.busy:
