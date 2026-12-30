@@ -16,12 +16,22 @@ concurrency:
 jobs:
   test:
     runs-on: ubuntu-latest
+    env:
+      # The voice model, the translation engine and the French to English translation model the tests use come from
+      # Hugging Face and Mozilla. They are kept here between runs (npm ci empties node_modules, the default cache), so
+      # a run downloads them only when their pinned versions change. Every file is checked against its SHA-256 anyway.
+      INKWELL_MODEL_CACHE: ${{ github.workspace }}/.model-cache
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: 22
           cache: npm
+      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: .model-cache
+          key: models-${{ hashFiles('scripts/kokoro-model.mjs', 'scripts/translation.mjs', 'electron/translation-models.json') }}
+          restore-keys: models-
       - run: npm ci
       - name: Install qpdf (the tests check password-protected copies with it)
         run: sudo apt-get update && sudo apt-get install -y --no-install-recommends qpdf
