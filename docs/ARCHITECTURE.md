@@ -12,7 +12,8 @@ Inkwell is one web app (`src/`) that runs in three hosts:
 src/            the app: index.html, styles.css, app.js (one ES module), voice-worker.js (the read-aloud voice),
                 translate-worker.js (translation), vendor/ (generated, not committed)
 electron/       main.js (main process), preload.js (the bridge below), updater.js (updates from GitHub Releases),
-                translation.js and translation-models.json (the translation models, downloaded when first needed)
+                translation.js and translation-models.json (the translation models, downloaded when first needed),
+                typeset.js (sets a translated copy's pages in a hidden window)
 build/          icons and installer resources used by electron-builder
 installer/      install wizards: linux/install.sh (with wizard.py, its setup window, and inkwell-pdf.thumbnailer),
                 windows/install.ps1
@@ -45,6 +46,12 @@ type UpdateResult = { ok: true; version?: string; how?: 'windows' | 'deb' | 'app
 type LanguagePair = { from: string; to: string };   // language codes from translation-models.json: 'fr', 'en', 'zh-Hans'
 type TranslationModel = { from: string; to: string; size: number; downloaded: boolean; onDisk: number };   // size: the download,
                                                     // in bytes; onDisk: what this pair's folder holds now
+type TypesetStyle = { face: number; family: string; generic: 'serif' | 'sans-serif' | 'monospace'; weight: number; italic: boolean; color: string };
+                                                    // face: an index into fonts, or -1; family: an installed family,
+                                                    // letters, digits and spaces only, or ''; weight 100-900; color #rrggbb
+type TypesetBlock = { x: number; y: number; w: number; size: number; line: number;   // points, from the page's top left
+  align: 'left' | 'right' | 'center' | 'justify'; dir: 'ltr' | 'rtl'; rot: number; indent: number;   // rot: degrees
+  style: TypesetStyle; spans: { text: string; style?: TypesetStyle }[] };            // text is text, never markup
 
 interface InkwellNative {
   platform: 'linux' | 'win32' | 'darwin';
@@ -114,6 +121,9 @@ interface InkwellNative {
                                                       // a downloaded model's files, checked again; vocab: one, or the
                                                       // source and target vocabularies; rejects if it is not downloaded
     remove(lang: string): Promise<void>;              // every pair to or from this language (not 'en')
+    typeset(req: { lang: string; pages: { w: number; h: number; blocks: TypesetBlock[] }[]; fonts: { bytes: Uint8Array }[] }): Promise<Uint8Array>;
+                                                      // a translated copy's pages printed to PDF, one for each page, at
+                                                      // its size (at most 25 pages and 64 fonts a call)
   };
 }
 ```
@@ -276,6 +286,59 @@ comments list and All tools, one at a time. The PDF is never changed.
   with it, then checks a damaged file, a redirect and Cancel. The e2e tests (`87-translate`) use the mock bridge, with
   the real model from the same cache, so their translations come from the real engine. `scripts/translation.mjs`
   fetches that model into the cache (`node_modules/.cache/inkwell`, or `INKWELL_MODEL_CACHE`) the first time.
+
+## Translated copies
+
+Save translated copy, in the Translate panel, writes a new PDF in the panel's To language (from its From language, or
+the one detected in the document) and leaves the open document as it was. It uses the same models, and asks the same
+question before a download. "translated copy" in `src/app.js` does the reading and the layout; the desktop app sets
+the text. The web edition cannot set pages, so it shows no button (it has no Translate at all).
+
+- **The pages.** The document as it stands (`buildPdf()`) is read twice: by pdf.js for its text, and by pdf-lib for
+  its content. The text-showing operations (the content-stream reader of Edit text, `textRuns`, which also reports
+  the rules, boxes and pictures a page paints) are matched with pdf.js's text by place. Pages whose only text is
+  invisible (rendering mode 3, the layer recognition lays over a scan) and pages with no text are kept as they are;
+  so is text that clips a picture (modes 4 to 7), which would otherwise change what is drawn. The summary lists them.
+- **Blocks.** Lines split into chunks at wide gaps and at rules or cell edges; chunks stack into blocks when they
+  continue one another (`trBlocks`): never across a column gap, a table cell or a rule, not after a line that ended
+  early or before a new list item, and not between table rows. Each block has its box, size, line spacing, alignment,
+  first-line indent, colour, font and turn. A block is translated whole; words in another font or colour go to
+  Bergamot as `<span class="sN">` in its HTML mode, which puts each tag around the words they became (`trTidy` joins
+  a phrase split around a small word and drops stray tags). A block of numbers only is not translated.
+- **Fonts** (`trFontFor`), for each block and each styled run in it: the PDF's own embedded font when it is TrueType
+  or OpenType with a Unicode character map and has a glyph, with an outline, for every character of the
+  translation (subset fonts rarely do); missing name, OS/2 or post tables are added, and the browser's font sanitiser
+  must accept it. Otherwise the family the PDF font names ("ABCDEF+Calibri-Bold" is Calibri, bold), or a font that
+  stands in for it (Carlito, Liberation, Arimo, Tinos), if one installed draws every character: measured against a
+  generated font that has every code point as an empty glyph, so a missing character measures nothing. Otherwise a
+  generic serif, sans-serif or monospace in the same weight and slant, where Chromium picks a font for each script.
+- **Layout** (`trFit`, `trRoom`). Each block is measured in the page, in a box whose inherited styles are reset, with
+  the same CSS the hidden window prints. It keeps its size if it fits its box; else it is made smaller, down to 65%;
+  then it may take free room directly below it (down to the next text, rule, box or picture, or the foot of the
+  frame it is in); else smaller again. A one-line block (a heading, a label, a cell) may first use the room to its
+  side, within its cell or column. Pages where text ended up under 80% of its size are listed. A paragraph set from
+  the start of its lines is set from the start in a right-to-left translation, with the headings and list items
+  beside it; other single lines keep their side of the page.
+- **The old words** leave the page's content as in Edit text (`rewriteStreams`: forms drawn by the page are copied
+  for that use), then the file is purged of what nothing uses any more. Pictures, drawings, backgrounds,
+  annotations, links and form fields are not touched. The structure tree is removed, since it describes text that is
+  no longer drawn. The title (document information and XMP), the bookmarks and `/Lang` are translated or set.
+- **Setting the text** (`electron/typeset.js`). The page sends each page's blocks as data, eight pages at a time,
+  through `translation.typeset`. Main checks every field (ranges, lists, a family-name pattern, sizes, counts),
+  writes the HTML itself, with every piece of text escaped, and prints it in a hidden window: no preload, JavaScript
+  off, sandboxed, no permissions, devtools off, its own in-memory session (`inkwell-typeset`) that answers one
+  `app://typeset/<random>` address with the HTML and refuses every other request but `data:` (the fonts). The HTML
+  carries `default-src 'none'; style-src 'unsafe-inline'; font-src data:; img-src 'none'`, in a header and a meta tag.
+  Each page is a `<section>` of the page's size with a named `@page` rule; `printToPDF` (no margins, no background)
+  gives a PDF with real, selectable text and its fonts embedded. Chromium shapes the text (joined Arabic, Devanagari),
+  lays out right-to-left lines and breaks lines by each language's rules. The page draws each printed page over its
+  original page, in its crop box, so the page's turn and crop box apply to it as to the rest of the page.
+- **Tests.** `88-translate-copy` (mock bridge: its typeset draws with pdf-lib) checks the button, the download
+  question, progress and Stop, the save name, the summary, the open document left as it was, and scanned pages. The
+  smoke test checks typeset's refusals and escaping, then makes copies of the report in `test/e2e/fixtures.mjs` in
+  French and Arabic with the real models and reads them back with poppler-utils (gone and present words, every word
+  in its column, cell or caption, embedded fonts, the picture, bookmarks, `/Lang`, right to left). It renders page 1
+  of each to `test/e2e/out/translated-fr.png` and `translated-ar.png`.
 
 ## Saved annotations
 

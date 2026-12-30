@@ -1,9 +1,10 @@
 // Builds the PDFs the tests open (into test/e2e/fixtures, not committed): plain text pages, an outline,
 // an attachment, layers and existing comments, so each reader feature has something real to read.
-import { mkdirSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { PDFDocument, StandardFonts, rgb, PDFName, PDFString, PDFHexString, PDFArray, PDFNumber } from 'pdf-lib';
+import { PDFDocument, StandardFonts, rgb, PDFName, PDFString, PDFHexString, PDFArray, PDFNumber, TextRenderingMode,
+  pushGraphicsState, popGraphicsState, beginText, endText, setFontAndSize, setTextRenderingMode, setTextMatrix, showText } from 'pdf-lib';
 
 const dir = join(dirname(fileURLToPath(import.meta.url)), 'fixtures');
 
@@ -79,6 +80,22 @@ export async function buildBrowserFixtures(b) {
   const pg = doc.addPage([SCAN.width / SCAN.dpi * 72, SCAN.height / SCAN.dpi * 72]);
   pg.drawImage(img, { x: 0, y: 0, width: pg.getWidth(), height: pg.getHeight() });
   writeFileSync(join(dir, 'scan.pdf'), await doc.save());
+  // a French page, then the scan with the hidden text a scanner's recognition lays over it (rendering mode 3), then the
+  // scan alone: a translated copy keeps the last two as they are
+  const mixed = await PDFDocument.create(), [fr] = await mixed.copyPages(await PDFDocument.load(readFileSync(join(dir, 'french.pdf'))), [0]);
+  mixed.addPage(fr);
+  const font = await mixed.embedFont(StandardFonts.Helvetica), scan = await mixed.embedPng(Buffer.from(png, 'base64'));
+  for (const layer of [true, false]) {
+    const p = mixed.addPage([SCAN.width / SCAN.dpi * 72, SCAN.height / SCAN.dpi * 72]);
+    p.drawImage(scan, { x: 0, y: 0, width: p.getWidth(), height: p.getHeight() });
+    if (!layer) continue;
+    const key = p.node.newFontDictionary(font.name, font.ref);
+    for (const [, y, size] of SCAN.lines) {
+      p.pushOperators(pushGraphicsState(), beginText(), setFontAndSize(key, (size || SCAN.px) / SCAN.dpi * 72), setTextRenderingMode(TextRenderingMode.Invisible),
+        setTextMatrix(1, 0, 0, 1, SCAN.left / SCAN.dpi * 72, p.getHeight() - y / SCAN.dpi * 72), showText(font.encodeText('Rapport de maintenance du trimestre')), endText(), popGraphicsState());
+    }
+  }
+  writeFileSync(join(dir, 'scanned-mix.pdf'), await mixed.save());
 }
 
 // Text inside form XObjects, the way LaTeX's \includepdf and many report tools draw it: page 1 is one form, like a
@@ -130,6 +147,14 @@ export async function buildFixtures() {
   ['Le rapport annuel est prêt.', 'Nous vous remercions de votre confiance et de votre patience.', 'La réunion aura lieu dans la salle des fêtes.']
     .forEach((l, j) => frPage.drawText(l, { x: 72, y: 700 - j * 22, size: 13, font }));
   writeFileSync(join(dir, 'french.pdf'), await fr.save());
+  // three pages in French, for a translated copy's progress
+  const fr3 = await PDFDocument.create(), font3 = await fr3.embedFont(StandardFonts.Helvetica);
+  [['Le rapport annuel est prêt.', 'Nous vous remercions de votre confiance.'], ['La réunion aura lieu mardi.', 'Le budget sera présenté par la directrice.'],
+    ['Les ventes ont augmenté cette année.', 'Merci de votre patience.']].forEach(lines => {
+    const p = fr3.addPage([612, 792]);
+    lines.forEach((l, j) => p.drawText(l, { x: 72, y: 700 - j * 40, size: 13, font: font3 }));
+  });
+  writeFileSync(join(dir, 'french3.pdf'), await fr3.save());
   // one short English page, then the French one; and a title page with a few words and no picture
   const mixed = await PDFDocument.create(), mFont = await mixed.embedFont(StandardFonts.Helvetica);
   mixed.addPage([612, 792]).drawText('This first page is in English.', { x: 72, y: 700, size: 13, font: mFont });
@@ -140,6 +165,7 @@ export async function buildFixtures() {
   writeFileSync(join(dir, 'sparse.pdf'), await sparse.save());
   writeFileSync(join(dir, 'forms.pdf'), await (await formsDoc()).save());
   writeFileSync(join(dir, 'photo.pdf'), await photoDoc());
+  writeFileSync(join(dir, 'report.pdf'), await reportDoc());
 }
 
 // A page with one large photo-like picture (soft gradients with grain, stored losslessly), for Reduce file size.
@@ -155,3 +181,139 @@ async function photoDoc() {
   pg.node.set(PDFName.of('Resources'), ctx.obj({ XObject: { Photo: img } }));
   pg.node.set(PDFName.of('Contents'), ctx.register(ctx.flateStream('q 612 0 0 450 0 0 cm /Photo Do Q')));
   return await doc.save();}
+
+// ---------- a report in English, for translated copies (electron/smoke.js; test/e2e/suites/88-translate-copy.mjs) ----------
+// One Letter page: a header and a footer, a coloured heading, a paragraph with bold and italic words, two columns
+// (paragraphs under subheadings, a table with ruled cells and a shaded header row, a picture with a caption, a short
+// list), a title and two bookmarks. The body text is in an embedded TrueType font, whole (Liberation Serif, so it has
+// the letters a translation needs); the heading is in a subset of one (Liberation Sans Bold, cut down to the heading's
+// own letters, as PDF makers do); the rest uses the standard fonts, which are not embedded. Without the Liberation
+// fonts on this computer, the standard fonts draw everything. REPORT describes where things are, for the checks.
+export const REPORT = {
+  size: [612, 792], heading: 'Quarterly results at a glance', columns: [[72, 294], [318, 540]], gutter: [294, 318],
+  image: { x0: 318, y0: 520, x1: 540, y1: 640, px: [300, 160] },
+  table: { x0: 72, x1: 294, top: 470, row: 18, cols: [72, 164, 234, 294], rows: [['Region', 'Revenue', 'Growth'], ['North America', '4.2 million', '12%'], ['Europe', '3.1 million', '8%'], ['Asia Pacific', '2.7 million', '15%']] },
+  english: ['quarter', 'warehouse', 'customers', 'Confidential', 'Growth', 'Revenue', 'Next steps', 'Sales by region', 'internal use'],
+};
+const FONT_DIRS = ['/usr/share/fonts/truetype/liberation', '/usr/share/fonts/liberation', '/usr/share/fonts/truetype/liberation2', '/usr/share/fonts/liberation-serif', '/usr/share/fonts/liberation-sans'];
+const fontFile = name => FONT_DIRS.map(d => join(d, name)).find(f => existsSync(f)) || null;
+
+// A TrueType font's tables, its character map (format 4) and advance widths, and a copy with a smaller character map.
+function sfnt(bytes) {
+  const v = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength), tables = new Map();
+  for (let i = 0, n = v.getUint16(4); i < n; i++) {
+    const o = 12 + i * 16, tag = String.fromCharCode(...bytes.subarray(o, o + 4));
+    tables.set(tag, bytes.subarray(v.getUint32(o + 8), v.getUint32(o + 8) + v.getUint32(o + 12)));
+  }
+  const dv = b => new DataView(b.buffer, b.byteOffset, b.byteLength), cm = dv(tables.get('cmap'));
+  let at = -1; for (let i = 0, n = cm.getUint16(2); i < n; i++) if (cm.getUint16(4 + i * 8) === 3 && cm.getUint16(6 + i * 8) === 1) at = cm.getUint32(8 + i * 8);
+  const seg = cm.getUint16(at + 6) / 2, ends = at + 14, starts = ends + seg * 2 + 2, deltas = starts + seg * 2, ranges = deltas + seg * 2;
+  const gid = cp => {
+    for (let i = 0; i < seg; i++) {
+      if (cm.getUint16(ends + i * 2) < cp) continue;
+      const start = cm.getUint16(starts + i * 2), delta = cm.getInt16(deltas + i * 2), ro = cm.getUint16(ranges + i * 2);
+      if (start > cp) return 0;
+      const g = ro ? cm.getUint16(ranges + i * 2 + ro + (cp - start) * 2) : cp;
+      return g ? (g + delta) & 0xffff : 0;
+    }
+    return 0;
+  };
+  const upem = dv(tables.get('head')).getUint16(18), nh = dv(tables.get('hhea')).getUint16(34), hm = dv(tables.get('hmtx'));
+  const width = cp => { const g = gid(cp); return Math.round(hm.getUint16(4 * Math.min(g, nh - 1)) * 1000 / upem); };
+  const write = map => {
+    const tags = [...map.keys()].sort(), out = [];
+    let off = 12 + tags.length * 16;
+    const head = new Uint8Array(off), hv = new DataView(head.buffer);
+    hv.setUint32(0, 0x00010000); hv.setUint16(4, tags.length);
+    tags.forEach((t, i) => { const b = map.get(t); for (let k = 0; k < 4; k++) head[12 + i * 16 + k] = t.charCodeAt(k); hv.setUint32(12 + i * 16 + 8, off); hv.setUint32(12 + i * 16 + 12, b.length); const pad = new Uint8Array((b.length + 3) & ~3); pad.set(b); out.push(pad); off += pad.length; });
+    return Buffer.concat([head, ...out]);
+  };
+  // the same font, its character map cut to `chars` (one segment per character), as a subsetting PDF maker leaves it
+  const subset = chars => {
+    const cps = [...new Set([...chars].map(c => c.codePointAt(0)))].sort((a, b) => a - b), n = cps.length + 1;
+    const len = 16 + n * 8, b = new Uint8Array(12 + len), w = new DataView(b.buffer);
+    w.setUint16(2, 1); w.setUint16(4, 3); w.setUint16(6, 1); w.setUint32(8, 12);
+    w.setUint16(12, 4); w.setUint16(14, len); w.setUint16(18, n * 2);
+    const e = 26, st = e + n * 2 + 2, de = st + n * 2;
+    [...cps, 0xffff].forEach((cp, i) => { w.setUint16(e + i * 2, cp); w.setUint16(st + i * 2, cp); w.setInt16(de + i * 2, cp === 0xffff ? 1 : (gid(cp) - cp) & 0xffff); });
+    return write(new Map([...tables, ['cmap', b]]));
+  };
+  return { width, subset, tables };
+}
+
+export async function reportDoc() {
+  const doc = await PDFDocument.create(), ctx = doc.context;
+  doc.setTitle('Quarterly report'); doc.setAuthor('Inkwell tests'); doc.setCreator('test/e2e/fixtures.mjs');
+  const std = async (name, key) => { const f = await doc.embedFont(name); return { key, ref: f.ref, width: t => f.widthOfTextAtSize(t, 1000) / 1000, code: t => f.encodeText(t).toString().slice(1, -1) }; };
+  const hex = t => [...t].map(c => c.charCodeAt(0).toString(16).padStart(2, '0')).join('');
+  // an embedded TrueType font (a simple font with WinAnsi codes for ASCII), whole or with a cut-down character map
+  const ttf = (file, base, key, only) => {
+    const raw = readFileSync(file), f = sfnt(new Uint8Array(raw)), program = only ? f.subset(only + ' ') : raw;
+    const widths = Array.from({ length: 95 }, (_, i) => f.width(32 + i));
+    const fd = ctx.register(ctx.obj({ Type: 'FontDescriptor', FontName: PDFName.of(base), Flags: 32, FontBBox: [-600, -300, 2000, 1000], ItalicAngle: 0, Ascent: 891, Descent: -216, CapHeight: 662, StemV: 80, FontFile2: ctx.register(ctx.flateStream(program, { Length1: program.length })) }));
+    const ref = ctx.register(ctx.obj({ Type: 'Font', Subtype: 'TrueType', BaseFont: PDFName.of(base), FirstChar: 32, LastChar: 126, Widths: widths, Encoding: 'WinAnsiEncoding', FontDescriptor: fd }));
+    return { key, ref, width: t => [...t].reduce((s, c) => s + widths[c.charCodeAt(0) - 32] / 1000, 0), code: hex };
+  };
+  const serifFile = fontFile('LiberationSerif-Regular.ttf'), boldFile = fontFile('LiberationSans-Bold.ttf');
+  const body = serifFile ? ttf(serifFile, 'LiberationSerif', 'F1') : await std(StandardFonts.TimesRoman, 'F1');
+  const head = boldFile ? ttf(boldFile, 'ABCDEF+LiberationSans-Bold', 'F2', REPORT.heading) : await std(StandardFonts.HelveticaBold, 'F2');
+  const bold = await std(StandardFonts.TimesRomanBold, 'F3'), italic = await std(StandardFonts.TimesRomanItalic, 'F4');
+  const sans = await std(StandardFonts.Helvetica, 'F5'), sansBold = await std(StandardFonts.HelveticaBold, 'F6');
+  const fonts = [body, head, bold, italic, sans, sansBold];
+  let cs = '';
+  const rgbOf = c => `${(parseInt(c.slice(1, 3), 16) / 255).toFixed(3)} ${(parseInt(c.slice(3, 5), 16) / 255).toFixed(3)} ${(parseInt(c.slice(5, 7), 16) / 255).toFixed(3)}`;
+  const show = (f, size, x, y, t, color = '#1b1f2a') => { cs += `BT /${f.key} ${size} Tf ${rgbOf(color)} rg 1 0 0 1 ${x.toFixed(2)} ${y.toFixed(2)} Tm <${f.code(t)}> Tj ET
+`; return f.width(t) * size; };
+  // a paragraph of runs [[font, text]], wrapped at `width` (a run may change mid-line), one Tj per run piece
+  const para = (runs, size, x, y, width, pitch) => {
+    const words = runs.flatMap(([f, t]) => t.split(/(?<= )/).map(w => [f, w]));
+    let line = [], w = 0;
+    const flush = () => { let cx = x; for (const [f, t] of line) cx += show(f, size, cx, y, t); y -= pitch; line = []; w = 0; };
+    for (const [f, t] of words) { const tw = f.width(t.trimEnd()) * size; if (w + tw > width && line.length) flush(); line.push([f, t]); w += f.width(t) * size; }
+    if (line.length) flush();
+    return y;
+  };
+  // header and footer
+  show(sans, 9, 72, 760, 'Northwind Trading', '#666666');
+  show(sans, 9, 540 - sans.width('Quarterly report') * 9, 760, 'Quarterly report', '#666666');
+  const foot = 'Confidential. For internal use only.';
+  show(sans, 8, 306 - sans.width(foot) * 4, 40, foot, '#666666');
+  // the heading, in colour, and the opening paragraph with a bold and an italic phrase
+  show(head, 22, 72, 712, REPORT.heading, '#1f3a93');
+  para([[body, 'Our sales grew in every region this quarter, and the '], [bold, 'new online store '], [body, 'brought in more customers than we expected. Costs stayed '],
+    [italic, 'close to the plan, '], [body, 'so the company ends the period with a healthy margin and enough cash for the next investments.']], 11, 72, 684, 468, 14);
+  // left column: a subheading, a paragraph, the table
+  show(sansBold, 12, 72, 622, 'Regional results');
+  para([[body, 'North America remained our largest market. Europe recovered after a slow start, while Asia Pacific grew the fastest thanks to two new partners in Japan and Australia. We expect this trend to continue next year.']], 10.5, 72, 604, 222, 13.5);
+  const T = REPORT.table;
+  cs += `0.902 0.914 0.941 rg ${T.x0} ${T.top - T.row} ${T.x1 - T.x0} ${T.row} re f
+0.35 0.38 0.45 RG 0.6 w
+`;
+  T.rows.forEach((row, r) => {
+    const top = T.top - r * T.row;
+    row.forEach((cell, c) => { cs += `${T.cols[c]} ${top - T.row} ${T.cols[c + 1] - T.cols[c]} ${T.row} re S
+`; show(r ? sans : sansBold, 9.5, T.cols[c] + 4, top - T.row + 5.5, cell); });
+  });
+  // right column: the picture, its caption, a subheading, a paragraph and a list
+  const I = REPORT.image, [W, H] = I.px, px = new Uint8Array(W * H * 3);
+  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) { const i = (y * W + x) * 3, bar = x % 75 < 50 && H - y < [120, 90, 140, 70][Math.floor(x / 75)]; px[i] = bar ? 31 : 236; px[i + 1] = bar ? 58 : 240; px[i + 2] = bar ? 147 : 247; }
+  const img = ctx.register(ctx.flateStream(px, { Type: 'XObject', Subtype: 'Image', Width: W, Height: H, ColorSpace: 'DeviceRGB', BitsPerComponent: 8 }));
+  cs += `q ${I.x1 - I.x0} 0 0 ${I.y1 - I.y0} ${I.x0} ${I.y0} cm /Im1 Do Q
+`;
+  show(italic, 9, 318, 506, 'Figure 1. Sales by region, in millions of dollars.', '#555555');
+  show(sansBold, 12, 318, 476, 'Next steps');
+  const after = para([[body, 'We will open a second warehouse in the spring and hire twelve people for customer service. The board will review the budget in March.']], 10.5, 318, 458, 222, 13.5);
+  show(body, 10.5, 318, after - 8, '- Open the new warehouse');
+  show(body, 10.5, 318, after - 21.5, '- Train the support team');
+  const pg = doc.addPage(REPORT.size);
+  pg.node.set(PDFName.of('Resources'), ctx.obj({ Font: Object.fromEntries(fonts.map(f => [f.key, f.ref])), XObject: { Im1: img } }));
+  pg.node.set(PDFName.of('Contents'), ctx.register(ctx.flateStream(cs)));
+  // two bookmarks
+  const root = ctx.nextRef(), b1 = ctx.nextRef(), b2 = ctx.nextRef(), dest = ctx.obj([pg.ref, PDFName.of('XYZ'), null, null, null]);
+  ctx.assign(b1, ctx.obj({ Title: PDFHexString.fromText('Overview'), Parent: root, Next: b2, Dest: dest }));
+  ctx.assign(b2, ctx.obj({ Title: PDFHexString.fromText('Regional results'), Parent: root, Prev: b1, Dest: dest }));
+  ctx.assign(root, ctx.obj({ Type: 'Outlines', First: b1, Last: b2, Count: 2 }));
+  doc.catalog.set(PDFName.of('Outlines'), root);
+  return await doc.save({ useObjectStreams: false });
+}
+

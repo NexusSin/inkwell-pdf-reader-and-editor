@@ -1,9 +1,10 @@
 'use strict';
 // Smoke test for the desktop shell (INKWELL_SMOKE_TEST=1 or --smoke-test; `npm run smoke`). It never shows a
 // window: it loads the page hidden, waits for the sample document to render, then checks the app:// protocol,
-// the CSP, the read-aloud voice, text recognition and translation, the bridge, the save path and updates. main.js points
-// userData at a temp folder first. Exit code 0 or 1.
+// the CSP, the read-aloud voice, text recognition and translation (with translated copies), the bridge, the save path and
+// updates. main.js points userData at a temp folder first. Exit code 0 or 1.
 const { app, net } = require('electron');
+const { spawnSync } = require('node:child_process');
 const crypto = require('node:crypto');
 const fs = require('node:fs');
 const http = require('node:http');
@@ -61,14 +62,14 @@ const INJECT = `(() => {
 const BRIDGE_FUNCTIONS = ['ready', 'onOpenFiles', 'openDialog', 'openInNewWindow', 'setHasDocument', 'fileIdForDrop', 'save', 'exportFile',
   'setDirty', 'onCloseRequested', 'close', 'print', 'onMenu', 'printers', 'printTo', 'menuModel', 'menuPick', 'titleBar',
   'checkUpdate', 'downloadUpdate', 'cancelUpdate', 'installUpdate', 'onUpdateProgress', 'onCloseForUpdate', 'keepOpenForUpdate'];
-const TRANSLATION_FUNCTIONS = ['list', 'download', 'cancel', 'onProgress', 'model', 'remove'];
+const TRANSLATION_FUNCTIONS = ['list', 'download', 'cancel', 'onProgress', 'model', 'remove', 'typeset'];
 
 // Paths that must not get out of src/. Chromium folds plain "..", so these use encoded separators.
 const ESCAPES = ['/..%2fpackage.json', '/vendor/..%2f..%2fpackage.json', '/%2e%2e%2fpackage.json', '/vendor%2f..%2f..%2fpackage.json',
   '/..%5cpackage.json', '/vendor%5c..%5c..%5cpackage.json', '/..%2felectron%2fmain.js', '/../electron/main.js', '/%2e%2e/package.json',
   '/C:%5cWindows%5cwin.ini', '/vendor/', '/.git/config', '/index.html%00.png'];
 
-async function run({ win, fixtures, internals, timeoutMs = 180000 }) {
+async function run({ win, fixtures, internals, timeoutMs = 360000 }) {
   const results = [];
   const notes = [];
   const ok = (name, cond, detail = '') => { results.push({ name, pass: !!cond, detail }); };
@@ -207,6 +208,8 @@ async function run({ win, fixtures, internals, timeoutMs = 180000 }) {
     // 4c. Translation: the engine ships with the app and starts under the CSP; the models it needs are downloaded by the
     // main process, checked, and handed over through the bridge (translation.js).
     await translationChecks({ ok, page, iso });
+    // 4d. Translated copies: the typeset bridge method, then (in a development copy) whole copies in French and Arabic.
+    await translatedCopyChecks({ ok, page, waitFor, fixtures, internals });
 
     // 5. window.open never opens a window; http: and file: links aren't even offered to the browser.
     const before = internals.wins.size;
@@ -367,7 +370,8 @@ async function translationChecks({ ok, page, iso }) {
     const cached = path.join(MODEL_CACHE, f.sha256);
     if (req.url.includes(M.pairs.es_en.files[0].path)) { res.writeHead(302, { location: `${base.replace('127.0.0.1', 'localhost')}${req.url}` }); res.end(); return; }
     if (req.url.includes(M.pairs.de_en.files[0].path)) { res.writeHead(200, { 'content-length': String(f.size) }); res.write(crypto.randomBytes(256 * 1024)); held = res; return; }   // stalls
-    const body = fs.existsSync(cached) ? fs.readFileSync(cached) : crypto.randomBytes(f.size);   // not in the cache: the right size, the wrong bytes
+    // English to Italian: the right size, the wrong bytes (as is anything the cache does not hold)
+    const body = fs.existsSync(cached) && !req.url.includes(M.pairs.en_it.files[0].path) ? fs.readFileSync(cached) : crypto.randomBytes(f.size);
     res.writeHead(200, { 'content-length': String(body.length) });
     res.end(body);
   });
@@ -397,8 +401,8 @@ async function translationChecks({ ok, page, iso }) {
       } catch (e) { return { error: e.message }; } finally { w.terminate(); }`);
     ok('translation: the downloaded model translates a sentence, offline, in the app', Array.isArray(translated) && translated[0] === 'The annual report is ready.' && translated[1] === '', JSON.stringify(translated));
 
-    const bad = await page(`return window.inkwellNative.translation.download([{ from: 'en', to: 'fr' }])`);
-    ok('translation: a file whose checksum differs is refused and deleted', bad?.ok === false && /checksum/.test(bad.reason) && !fs.existsSync(path.join(root, 'en_fr')) && !leftovers().length, JSON.stringify(bad));
+    const bad = await page(`return window.inkwellNative.translation.download([{ from: 'en', to: 'it' }])`);
+    ok('translation: a file whose checksum differs is refused and deleted', bad?.ok === false && /checksum/.test(bad.reason) && !fs.existsSync(path.join(root, 'en_it')) && !leftovers().length, JSON.stringify(bad));
     const away = await page(`return window.inkwellNative.translation.download([{ from: 'es', to: 'en' }])`);
     ok('translation: a redirect is refused', away?.ok === false && /somewhere else/.test(away.reason) && !fs.existsSync(path.join(root, 'es_en')) && !leftovers().length, JSON.stringify(away));
     const stopped = await page(`const n = window.inkwellNative.translation;
@@ -417,6 +421,182 @@ async function translationChecks({ ok, page, iso }) {
     delete process.env.INKWELL_TRANSLATION_URL;
     held?.destroy();
     server.close();
+  }
+}
+
+// Translated copies (the Translate panel's Save translated copy; electron/typeset.js). First the bridge method on its
+// own, which a packaged app runs too: requests that are not the layout data it expects are refused, and a small one
+// prints, two pages at their own sizes, with its text as text. Then, in a development copy, the report in
+// test/e2e/fixtures.mjs (two columns, a ruled table, a picture with a caption, a coloured heading, bold and italic
+// words) is opened in a window of its own and saved translated into French and into Arabic, with the models from the
+// model cache served on 127.0.0.1 (fetched once from Mozilla, like the French to English one). The saved files are read
+// back with poppler's tools: the English is gone and the translation is there, each word stays in its column, table
+// cell or caption, every font is embedded, the picture is still there, and the Arabic is set right to left. Page 1 of
+// each is rendered to PNG in test/e2e/out, to look at.
+// poppler-utils, looked for only when the checks run, and not on Windows, where a program is looked for in the current
+// folder before the PATH
+let POPPLER = false;
+const poppler = (tool, args) => { const r = spawnSync(tool, args, { encoding: 'utf8' }); if (r.status !== 0) throw new Error(`${tool}: ${r.stderr}`); return r.stdout; };
+// A pdffonts line ends with: emb sub uni object generation.
+const embedded = line => line.trim().split(/\s+/).at(-5) === 'yes';
+// Every word pdftotext finds, with its box in PDF points (y up), and the lines they make, in its reading order.
+function wordsOf(file) {
+  const html = poppler('pdftotext', ['-bbox-layout', '-f', '1', '-l', '1', file, '-']), lines = [], words = [];
+  const H = +/<page width="[\d.]+" height="([\d.]+)"/.exec(html)[1];
+  for (const ln of html.split('<line ').slice(1)) {
+    const ws = [...ln.matchAll(/<word xMin="([\d.]+)" yMin="([\d.]+)" xMax="([\d.]+)" yMax="([\d.]+)">([^<]*)<\/word>/g)]
+      .map(m => ({ x0: +m[1], y0: H - +m[4], x1: +m[3], y1: H - +m[2], t: m[5].replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&apos;/g, "'") }));
+    if (ws.length) { lines.push(ws); words.push(...ws); }
+  }
+  return { words, lines };
+}
+
+async function translatedCopyChecks({ ok, page, waitFor, fixtures, internals }) {
+  POPPLER = process.platform !== 'win32' && spawnSync('pdftotext', ['-v']).status === 0;
+  const style = "{ face: -1, family: '', generic: 'serif', weight: 400, italic: false, color: '#1b1f2a' }";
+  const refused = await page(`const n = window.inkwellNative.translation, style = ${style};
+    const block = { x: 10, y: 10, w: 100, size: 12, line: 14, align: 'left', dir: 'ltr', rot: 0, indent: 0, style, spans: [{ text: 'x' }] };
+    const req = (b, extra = {}) => ({ lang: 'fr', pages: [{ w: 200, h: 100, blocks: [b] }], fonts: [], ...extra });
+    const no = async r => { try { await n.typeset(r); return 'resolved'; } catch (e) { return e.message; } };
+    return [await no(req({ ...block, onclick: 'x' })), await no(req({ ...block, size: 1e9 })), await no(req({ ...block, style: { ...style, family: 'x"; } body { background: url(https://example.com/x) } "' } })),
+      await no(req({ ...block, style: { ...style, color: 'red;background:url(x)' } })), await no(req({ ...block, style: { ...style, face: 0 } })), await no(req(block, { lang: '../x' })),
+      await no(req({ ...block, spans: [{ text: 'x'.repeat(30000) }] })), await no(req({ ...block, align: 'left;color:red' })), await no(req(block, { fonts: [{ bytes: 'AAAA' }] })),
+      await no({ lang: 'fr', pages: Array(30).fill({ w: 10, h: 10, blocks: [] }), fonts: [] }), await no(req({ ...block, spans: [{ text: 'x', html: '<b>x</b>' }] })),
+      await no(req({ ...block, spans: [{ text: '' }] })), await no(req(block, { pages: [{ w: 200, h: 100, blocks: Array(51).fill({ ...block, spans: Array(400).fill({ text: 'x' }) }) }] }))];`);
+  ok('translated copy: typeset() refuses anything but the layout data it expects', refused.length === 13 && refused.every(m => m === 'Bad typeset request.'), JSON.stringify(refused));
+  // one job at a time for each window: a second while the first runs is turned away
+  const twice = await page(`const n = window.inkwellNative.translation, r = { lang: 'fr', fonts: [], pages: [{ w: 100, h: 100, blocks: [] }] };
+    return (await Promise.allSettled([n.typeset(r), n.typeset(r)])).map(x => x.status === 'fulfilled' ? 'printed' : x.reason.message);`);
+  ok('translated copy: a window sets one batch of pages at a time', twice[0] === 'printed' && /already being set/.test(twice[1]), JSON.stringify(twice));
+  // what the page sends is text, never markup: these words are printed as they are
+  const hostile = '<img src="https://example.com/x.png"><script>document.title = 1</script> & </div><b>done</b>';
+  const tiny = await page(`const r = await window.inkwellNative.translation.typeset({ lang: 'fr', fonts: [], pages: [
+      { w: 300, h: 200, blocks: [{ x: 20, y: 20, w: 260, size: 12, line: 15, align: 'left', dir: 'ltr', rot: 0, indent: 0, style: ${style}, spans: [{ text: ${JSON.stringify(hostile)} }] }] },
+      { w: 200, h: 300, blocks: [{ x: 30, y: 250, w: 200, size: 14, line: 17, align: 'left', dir: 'ltr', rot: -90, indent: 0, style: ${style}, spans: [{ text: 'Turned' }] }] }] });
+    return Array.from(r);`).catch(err => ({ error: err.message }));
+  const tinyFile = path.join(fixtures.docs, 'typeset.pdf');
+  if (Array.isArray(tiny)) fs.writeFileSync(tinyFile, Buffer.from(tiny));
+  const tinyPdf = Array.isArray(tiny) ? Buffer.from(tiny).toString('latin1') : '';
+  ok('translated copy: typeset() prints the pages it is given, as a PDF', tinyPdf.startsWith('%PDF-') && /%%EOF\s*$/.test(tinyPdf), Array.isArray(tiny) ? `${tiny.length} bytes` : JSON.stringify(tiny));
+  if (POPPLER && tinyPdf) {
+    // Chromium rounds a page's size to its own units, a tenth of a point or so; the page draws each one at the
+    // original's exact size anyway
+    const info = poppler('pdfinfo', ['-f', '1', '-l', '2', tinyFile]), text = poppler('pdftotext', [tinyFile, '-']).replace(/\s+/g, ' ');
+    const sizes = [...info.matchAll(/Page\s+\d+ size:\s+([\d.]+) x ([\d.]+)/g)].map(m => [+m[1], +m[2]]), near = (a, b) => Math.abs(a - b) < 0.5;
+    ok('translated copy: ...at their own sizes, with markup in the words shown as text', /Pages:\s+2\b/.test(info) && sizes.length === 2 && near(sizes[0][0], 300) && near(sizes[0][1], 200)
+      && near(sizes[1][0], 200) && near(sizes[1][1], 300) && text.replace(/\s/g, '').includes(hostile.replace(/\s/g, '')) && /Turned/.test(text), `${JSON.stringify(sizes)} | ${text}`);
+    const tinyFonts = poppler('pdffonts', [tinyFile]).split('\n').slice(2).filter(Boolean);
+    ok('translated copy: ...and its font embedded', tinyFonts.length > 0 && tinyFonts.every(embedded), tinyFonts.join(' | '));
+  }
+  if (app.isPackaged) return;
+
+  // the models, served from the model cache on 127.0.0.1, and downloaded through the bridge as the page does
+  const { fetchModelPair, MODEL_CACHE } = await import(require('node:url').pathToFileURL(path.join(__dirname, '..', 'scripts', 'translation.mjs')).href);
+  const { reportDoc, REPORT } = await import(require('node:url').pathToFileURL(path.join(__dirname, '..', 'test', 'e2e', 'fixtures.mjs')).href);
+  for (const to of ['fr', 'ar']) await fetchModelPair({ from: 'en', to }, MODEL_CACHE, () => {});
+  const files = new Map(Object.values(translation.MANIFEST.pairs).flatMap(p => p.files).map(f => [`/${f.path}`, f]));
+  const server = http.createServer((req, res) => {
+    const f = files.get(req.url), cached = f && path.join(MODEL_CACHE, f.sha256);
+    if (!f || !fs.existsSync(cached)) { res.writeHead(404); res.end(); return; }
+    const body = fs.readFileSync(cached);
+    res.writeHead(200, { 'content-length': String(body.length) }); res.end(body);
+  });
+  await new Promise(r => server.listen(0, '127.0.0.1', r));
+  process.env.INKWELL_TRANSLATION_URL = `http://127.0.0.1:${server.address().port}/`;
+  let second = null, secondWin = null;
+  try {
+    const got = await page(`return window.inkwellNative.translation.download([{ from: 'en', to: 'fr' }]).then(async a => [a, await window.inkwellNative.translation.download([{ from: 'en', to: 'ar' }])])`);
+    ok('translated copy: the English to French and English to Arabic models download', got.every(r => r?.ok === true), JSON.stringify(got));
+    const report = path.join(fixtures.docs, 'report.pdf');
+    fs.writeFileSync(report, await reportDoc());
+    const ownFonts = POPPLER ? new Set(poppler('pdffonts', [report]).split('\n').slice(2).filter(Boolean).map(l => l.trim().split(/\s+/)[0])) : new Set();
+    const before = fs.readFileSync(report);
+    secondWin = internals.createWindow({ files: [internals.fileIdFor(report)] });
+    second = secondWin.webContents;
+    const js = code => second.executeJavaScript(`(async () => { ${code} })()`, true);
+    ok('translated copy: the report opens in a window of its own', await waitFor(() => second.executeJavaScript(CANVAS_JS), 30000, 200) >= 0);
+    const out = test => path.join(__dirname, '..', 'test', 'e2e', 'out', test);
+    fs.mkdirSync(out(''), { recursive: true });
+    const copies = {};
+    for (const [to, name] of [['fr', 'French'], ['ar', 'Arabic']]) {
+      const target = path.join(fixtures.docs, `report (${name}).pdf`);
+      internals.setSavePath(async (_w, o) => { copies[to] = { asked: o.name }; return target; });
+      second.send('inkwell:menu', 'translate');
+      await waitFor(() => js(`return !document.querySelector('#translatePanel').hidden && document.querySelector('#trTo').options.length > 10 && !document.querySelector('#trCopyPdf').hidden`), 20000);
+      await js(`const s = document.querySelector('#trTo'); s.value = ${JSON.stringify(to)}; s.dispatchEvent(new Event('change', { bubbles: true })); document.querySelector('#trCopyPdf').click(); return true;`);
+      const t0 = Date.now();
+      const done = await waitFor(() => js(`return !!document.querySelector('.tr-summary') || [...document.querySelectorAll('#toasts .toast.error')].length > 0`), 180000, 250);
+      const summary = await js(`return { text: document.querySelector('.tr-summary')?.innerText || '', errors: [...document.querySelectorAll('#toasts .toast.error')].map(x => x.textContent) }`);
+      await js(`[...document.querySelectorAll('.modal .btn.primary')].find(b => b.textContent === 'Done')?.click(); return true;`);
+      Object.assign(copies[to] || (copies[to] = {}), { target, summary, ms: Date.now() - t0, spec: internals.lastTypeset() });
+      ok(`translated copy (${name}): saved through the save dialog, named after the language`, done >= 0 && copies[to].asked === `report (${name}).pdf` && fs.existsSync(target)
+        && summary.text.includes(`Saved report (${name}).pdf, in ${name}.`), JSON.stringify({ ...copies[to], spec: undefined }));
+    }
+    ok('translated copy: the open document is not changed', fs.readFileSync(report).equals(before) && await js(`return document.title`) === 'report.pdf \u2013 Inkwell PDF', await js(`return document.title`));
+    if (!POPPLER) { ok('translated copy: poppler-utils (pdftotext) is installed, to check the copies', false); return; }
+    for (const [to, c] of Object.entries(copies)) {
+      if (!c.target || !fs.existsSync(c.target)) continue;
+      const name = to === 'fr' ? 'French' : 'Arabic', T = REPORT.table;
+      fs.copyFileSync(c.target, out(`translated-${to}.pdf`));
+      poppler('pdftoppm', ['-r', '110', '-png', '-f', '1', '-l', '1', '-singlefile', c.target, out(`translated-${to}`)]);
+      // (pdftotext -bbox-layout gives the letters of right-to-left words in the order they are drawn; plain pdftotext
+      // gives them in reading order)
+      const { words, lines } = wordsOf(c.target), text = poppler('pdftotext', [c.target, '-']).replace(/\s+/g, ' ');
+      const blocks = c.spec?.pages[0]?.blocks || [];
+      const said = blocks.map(b => b.spans.map(sp => sp.text).join('')).filter(t => /\p{L}/u.test(t));
+      const norm = t => t.normalize('NFKC').replace(/[\u200e\u200f\u202a-\u202e\u2066-\u2069]/g, '');
+      const found = norm(text);
+      const said1 = said.flatMap(t => norm(t).split(/\s+/)).map(w => w.replace(/^[\p{P}]+|[\p{P}]+$/gu, '')).filter(w => w.length > 1);
+      const hits = said1.filter(w => found.includes(w)).length;
+      ok(`translated copy (${name}): the English words are gone`, !REPORT.english.filter(w => text.includes(w)).length, REPORT.english.filter(w => text.includes(w)).join(', '));
+      ok(`translated copy (${name}): the translation is there, as text`, said.length >= 12 && hits >= said1.length * (to === 'ar' ? 0.75 : 0.95), `${hits} of ${said1.length} words found; ${said.length} blocks`);
+      // every word in its place: a column's words in that column, a table cell's in that cell, none on the picture
+      const out1 = [];
+      // (a word's box is as tall as its font's ascent and descent, which in an Arabic font is far more than its letters;
+      // the middle half of it is checked upright)
+      const inside = (w, x0, x1, y0 = -1e9, y1 = 1e9) => { const q = (w.y1 - w.y0) / 4; return w.x0 >= x0 - 1 && w.x1 <= x1 + 1 && w.y0 + q >= y0 - 1 && w.y1 - q <= y1 + 1; };
+      for (const w of words) {
+        const cx = (w.x0 + w.x1) / 2, cy = (w.y0 + w.y1) / 2, I = REPORT.image;
+        if (w.x1 > I.x0 + 1 && w.x0 < I.x1 - 1 && w.y1 > I.y0 + 1 && w.y0 < I.y1 - 1) out1.push(['on the picture', w]);
+        if (cy > 380 && cy < 640) {
+          if (cx < 306 && !inside(w, ...REPORT.columns[0])) out1.push(['out of the left column', w]);
+          if (cx > 306 && !inside(w, ...REPORT.columns[1])) out1.push(['out of the right column', w]);
+        }
+        const row = Math.floor((T.top - cy) / T.row), col = T.cols.findIndex((x, k) => cx >= x && cx < T.cols[k + 1]);
+        if (cx < T.x1 && row >= 0 && row < T.rows.length && col >= 0 && !inside(w, T.cols[col], T.cols[col + 1], T.top - (row + 1) * T.row, T.top - row * T.row)) out1.push([`out of table cell ${row},${col}`, w]);
+        if (w.x0 < 12 || w.x1 > 600 || w.y0 < 12 || w.y1 > 780) out1.push(['off the page', w]);
+      }
+      ok(`translated copy (${name}): every word stays in its column, table cell or caption, off the picture`, words.length > 60 && !out1.length, JSON.stringify(out1.slice(0, 6)));
+      // the fonts the translation is drawn with (the original's own stay listed: a cell of numbers keeps its text)
+      const fonts = poppler('pdffonts', [c.target]).split('\n').slice(2).filter(Boolean).filter(l => !ownFonts.has(l.trim().split(/\s+/)[0]));
+      ok(`translated copy (${name}): every font the translation uses is embedded`, fonts.length > 0 && fonts.every(embedded), fonts.join(' | '));
+      const imgs = poppler('pdfimages', ['-list', c.target]).split('\n').slice(2).filter(Boolean).map(l => l.trim().split(/\s+/));
+      ok(`translated copy (${name}): the picture is still there, unchanged`, imgs.length === 1 && +imgs[0][3] === REPORT.image.px[0] && +imgs[0][4] === REPORT.image.px[1], JSON.stringify(imgs));
+      const meta = poppler('pdfinfo', [c.target]), outline = poppler('pdftotext', ['-f', '1', '-l', '1', c.target, '-']);
+      ok(`translated copy (${name}): the title is translated`, !/Title:\s+Quarterly report/.test(meta) && /Title:\s+\S/.test(meta), meta.split('\n').find(l => l.startsWith('Title')));
+      const { PDFDocument, PDFName, PDFDict } = require('pdf-lib'), lib = await PDFDocument.load(fs.readFileSync(c.target), { updateMetadata: false });
+      const marks = [], root = lib.catalog.lookupMaybe(PDFName.of('Outlines'), PDFDict);
+      for (let d = root?.lookupMaybe(PDFName.of('First'), PDFDict); d && marks.length < 10; d = d.lookupMaybe(PDFName.of('Next'), PDFDict)) marks.push(d.lookup(PDFName.of('Title')).decodeText());
+      const lang = lib.catalog.lookup(PDFName.of('Lang'))?.decodeText?.();
+      ok(`translated copy (${name}): its bookmarks are translated and its language is ${to}`, marks.length === 2 && !marks.some(m => /Overview|Regional/.test(m)) && marks.every(m => m.trim()) && lang === to, JSON.stringify({ marks, lang }));
+      if (to === 'ar') {
+        // The opening paragraph (left-aligned in English) is set from the right: its lines end together at the right
+        // of its box and start wherever they do, and its first word is the rightmost on its first line.
+        const intro = blocks.find(b => b.size === 11), first = norm(intro?.spans.map(sp => sp.text).join('') || '').split(/\s+/)[0] || '-';
+        const para = lines.filter(l => l.some(w => /\p{Script=Arabic}/u.test(w.t)) && l[0].y0 > 640 && l[0].y1 < 705).sort((a, b) => b[0].y0 - a[0].y0);
+        const rights = para.map(l => Math.max(...l.map(w => w.x1))), lefts = para.map(l => Math.min(...l.map(w => w.x0)));
+        const rightmost = para[0] ? norm([...para[0]].sort((a, b) => b.x1 - a.x1)[0].t) : '';
+        ok('translated copy (Arabic): set right to left, from the right of its box', para.length >= 2 && Math.max(...rights) - Math.min(...rights) < 1.5 && Math.min(...rights) > 525
+          && Math.max(...lefts) - Math.min(...lefts) > 5 && [...rightmost].reverse().join('') === first, JSON.stringify({ lines: para.length, rights, lefts, rightmost, first }));
+      }
+      c.fontsLine = c.summary.text.split('\n').find(l => l.startsWith('Fonts:'));
+      console.log(`note   translated copy (${name}): ${c.ms} ms; ${c.fontsLine}; PNG test/e2e/out/translated-${to}.png`);
+    }
+  } finally {
+    delete process.env.INKWELL_TRANSLATION_URL;
+    server.close();
+    // gone before the next checks count the windows
+    if (secondWin && !secondWin.isDestroyed()) { const id = secondWin.id; secondWin.destroy(); await waitFor(() => !internals.wins.has(id), 5000); }
   }
 }
 
@@ -588,4 +768,4 @@ async function updateChecks({ ok, page, waitFor, fixtures, internals }) {
   }
 }
 
-module.exports = { prepare, run, tinyPdf };
+module.exports = { prepare, run, tinyPdf, translatedCopyChecks };

@@ -117,4 +117,10 @@ Acrobat Reader cannot change a PDF's own text; that is an Acrobat Pro tool. Inkw
   Translate all pages, a selection, Copy and Save as text. Offline, with Mozilla's Firefox Translations models: 57
   languages to and from English, and between them through English. Each language is downloaded once, when first
   needed and only after you agree; Preferences lists them, with Remove. The PDF is not changed.
+- **Save translated copy (desktop app):** a new PDF in the chosen language, laid out as the original: each paragraph,
+  heading, table cell, list item, caption, header and footer in its place, size, colour and alignment, with its bold
+  and italic words; made smaller when the translation does not fit, then given the free room below it. The document's
+  own font is used where it has every letter needed, otherwise the same family from this computer or a similar style.
+  Pictures, drawings, links and form fields stay; scanned pages are kept and listed. Right to left, joined scripts
+  and Asian line breaking are handled, and the text stays selectable. The title and bookmarks are translated too.
 - **Export pages as images:** PNG or JPEG at 96, 150 or 300 dpi; several pages come as one ZIP.

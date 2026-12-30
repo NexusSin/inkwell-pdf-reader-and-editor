@@ -12,6 +12,7 @@ const appProtocol = require('./protocol');
 const appMenu = require('./menu');
 const updater = require('./updater');
 const translation = require('./translation');
+const typeset = require('./typeset');
 
 const SMOKE = process.env.INKWELL_SMOKE_TEST === '1' || process.argv.includes('--smoke-test');
 const APP_ID = 'io.github.nexussin.inkwell';
@@ -371,7 +372,7 @@ function createWindow({ files = [], parent = null } = {}) {
     win.show();
   });
   win.on('close', e => onClose(win, e));
-  win.on('closed', () => { wins.delete(id); translation.cancel(id); scheduleMenu(); });   // a model download it started stops
+  win.on('closed', () => { wins.delete(id); translation.cancel(id); typeset.cancel(id); scheduleMenu(); });   // a model download or a translated copy it started stops
 
   win.loadURL(`${appProtocol.ORIGIN}/index.html`);
   scheduleMenu();
@@ -593,6 +594,10 @@ let confirmOverwrite = SMOKE ? async () => false : async (win, target) => {
   return response === 0;
 };
 
+// Where Export saves. The smoke test swaps in its own answer (setSavePath); in smoke mode no dialog is ever shown, so
+// the default answer there is Cancel.
+let pickSavePath = SMOKE ? async () => null : askSavePath;
+
 async function exportFile(win, st, req) {
   let filters;
   try {
@@ -605,7 +610,7 @@ async function exportFile(win, st, req) {
   const nameExt = path.extname(name).slice(1);
   filters ??= nameExt ? [{ name: `${nameExt.toUpperCase()} files`, extensions: [nameExt] }] : [];
   const firstExt = filters[0]?.extensions.find(e => e !== '*');
-  let target = await askSavePath(win, {
+  let target = await pickSavePath(win, {
     title: 'Export',
     folder: defaultFolder(st),
     name,
@@ -884,7 +889,16 @@ function registerIpc() {
   on('inkwell:translation-cancel', win => translation.cancel(win.id));
   handle('inkwell:translation-model', (_win, _st, pair, ...extra) => { noExtra(extra); return translation.model(translation.checkPair(pair)); });
   handle('inkwell:translation-remove', (_win, _st, lang, ...extra) => { noExtra(extra); return translation.remove(translation.checkLang(lang)); });
+  // A translated copy's pages: the page sends where each block of translated text goes, as data; typeset.js checks it,
+  // writes it as HTML and prints it in a hidden window with no scripts and no network.
+  handle('inkwell:translation-typeset', (win, _st, req, ...extra) => {
+    noExtra(extra);
+    const spec = typeset.check(req);
+    if (SMOKE) lastTypeset = spec;
+    return typeset.render(spec, win.id);
+  });
 }
+let lastTypeset = null;   // the smoke test compares the printed pages with what was asked for
 
 // ---------- menu ----------
 
@@ -1009,7 +1023,8 @@ if (!primary) {
 
     if (smoke) {
       const internals = { wins, fileIdFor, pathOf, menuOptions, createWindow, setConfirmOverwrite: fn => { confirmOverwrite = fn; },
-        setUpdateInstall: fn => { detectUpdateInstall = fn; }, setFinishUpdate: fn => { finishUpdate = fn; } };
+        setUpdateInstall: fn => { detectUpdateInstall = fn; }, setFinishUpdate: fn => { finishUpdate = fn; }, setSavePath: fn => { pickSavePath = fn; },
+        lastTypeset: () => lastTypeset };
       const code = await smoke.run({ win, fixtures, internals }).catch(err => { console.error(err); return 1; });
       for (const s of wins.values()) if (!s.win.isDestroyed()) s.win.destroy();
       // Quit normally, empty the profile and set the exit code. Whatever Chromium writes after this is removed

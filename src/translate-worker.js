@@ -60,7 +60,9 @@ function keepOnly(keys) {
   for (const [key, m] of models) if (!keys.includes(key)) { try { m.delete(); } catch { /* already gone */ } models.delete(key); }
 }
 
-async function translate({ keys, texts }) {
+// html: the texts are HTML fragments (inline tags around styled words), and Bergamot puts each tag around the words
+// its own words became, as Firefox does for web pages.
+async function translate({ keys, texts, html = false }) {
   const mod = await start();
   const chain = keys.map(k => models.get(k));
   if (!chain.length || chain.length > 2 || chain.some(m => !m)) throw new Error('The model for these languages is not loaded.');
@@ -72,7 +74,7 @@ async function translate({ keys, texts }) {
     texts.forEach((t, i) => {
       if (typeof t !== 'string' || !t.trim()) return;
       at.push(i); messages.push_back(t);
-      options.push_back({ qualityScores: false, alignment: false, html: false });
+      options.push_back({ qualityScores: false, alignment: !!html, html: !!html });
     });
     if (!at.length) return out;
     responses = chain.length === 1 ? service.translate(chain[0], messages, options) : service.translateViaPivoting(chain[0], chain[1], messages, options);

@@ -81,6 +81,8 @@ const api = {
     onProgress: cb => listen('inkwell:translation-progress', p => cb(p)),
     model: pair => call('inkwell:translation-model', pairOf(pair)),
     remove: lang => call('inkwell:translation-remove', String(lang ?? '')),
+    // a translated copy's pages, as data (where each block goes, its size, font and words); main prints them to PDF
+    typeset: req => call('inkwell:translation-typeset', req && typeof req === 'object' ? { lang: req.lang, pages: req.pages, fonts: req.fonts } : null),
   },
 };
 

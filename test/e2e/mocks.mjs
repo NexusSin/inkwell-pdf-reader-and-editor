@@ -34,6 +34,9 @@ window.claude = { use: async (n) => {
 // models: the translation models already downloaded ("fr_en"); null leaves translation out. The models' bytes come
 // from the test server's /models/<pair>/<type>, which serves the real ones from the model cache (harness.mjs). A test
 // changes window.__native.tr: hold (a download stops at 40% until tr.release()), fail (a download fails with it).
+// translation.typeset stands in for the desktop app's hidden window (electron/typeset.js): it draws each block's words
+// in Helvetica with pdf-lib, on pages of the sizes asked for, and keeps each request in window.__native.typeset.
+// typesetHold makes it wait until tr.releaseTypeset().
 export function desktopBridge({ ready = [], recent = ['basic', 'second'], pick = ['second'], update = 'current', models = [] } = {}) {
   return `
 (() => {
@@ -85,7 +88,8 @@ export function desktopBridge({ ready = [], recent = ['basic', 'second'], pick =
     onCloseForUpdate: on('closeForUpdate'),
     keepOpenForUpdate: () => { N.calls.push(['keepOpenForUpdate']); },
   };
-  N.tr = { have: new Set(${JSON.stringify(models || [])}), hold: false, release: null, cancel: null, fail: null };
+  N.tr = { have: new Set(${JSON.stringify(models || [])}), hold: false, release: null, cancel: null, fail: null, typesetHold: false, releaseTypeset: null };
+  N.typeset = [];
   const LIST = ${JSON.stringify(models ? MODEL_LIST : [])};
   const key = p => p.from + '_' + p.to;
   const translation = Object.freeze({
@@ -118,6 +122,21 @@ export function desktopBridge({ ready = [], recent = ['basic', 'second'], pick =
       return { model, lex, vocab, precision: 'int8shiftAlphaAll' };
     },
     remove: async lang => { N.calls.push(['translation.remove', lang]); for (const k of [...N.tr.have]) if (k.split('_').includes(lang)) N.tr.have.delete(k); },
+    typeset: async req => {
+      N.calls.push(['translation.typeset', { lang: req.lang, pages: req.pages.length, fonts: req.fonts.length }]);
+      N.typeset.push(req);
+      if (N.tr.typesetHold) await new Promise(r => { N.tr.releaseTypeset = r; });
+      const { PDFDocument, StandardFonts, rgb } = window.PDFLib, doc = await PDFDocument.create(), font = await doc.embedFont(StandardFonts.Helvetica);
+      for (const p of req.pages) {
+        const pg = doc.addPage([p.w, p.h]);
+        for (const b of p.blocks) {
+          const text = b.spans.map(s => s.text).join('').replace(/[^\x20-\x7e\u00a0-\u00ff]/g, '?');
+          const c = parseInt(b.style.color.slice(1), 16);
+          if (text.trim()) pg.drawText(text, { x: b.x, y: p.h - b.y - b.size, size: b.size, font, maxWidth: b.w, lineHeight: b.line, color: rgb((c >> 16) / 255, (c >> 8 & 255) / 255, (c & 255) / 255) });
+        }
+      }
+      return await doc.save();
+    },
   });
   window.inkwellNative = Object.freeze({
     ...(N.upd.mode ? updates : {}),
