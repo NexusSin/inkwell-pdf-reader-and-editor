@@ -11,7 +11,7 @@ export async function run(b, t) {
   // with no document open there are no tools to show; they come with the document
   await open('app/index.html', { before: desktopBridge({ ready: [], recent: [] }) + PAGE_HELPERS });
   await waitFor(`!!document.querySelector('.empty.home')`);
-  t.ok('round3: the home screen shows no tools, options or tools panel', await ev(`['.toolbar', '#opts', '#toolsPanel'].every(q => getComputedStyle(document.querySelector(q)).display === 'none')`));
+  t.ok('round3: the home screen shows no tools, options or tools panel', await ev(`['.toolbar', '#opts', '#toolsPanel', '#btnSave', '#btnUndo', '#btnSearch', '#btnComments'].every(q => getComputedStyle(document.querySelector(q)).display === 'none')`));
   await ev(`[...document.querySelectorAll('.empty.home .btn')].find(x => x.textContent === 'Try the sample').click()`);
   await waitFor(`document.querySelectorAll('#pages .page').length > 0`);
   t.ok('round3: they appear when a document opens', await ev(`getComputedStyle(document.querySelector('.toolbar')).display !== 'none'`));
