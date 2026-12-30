@@ -1,0 +1,4 @@
+; The two entry points COM looks for in an in-process server. Registration is done by build/installer.nsh.
+EXPORTS
+  DllGetClassObject PRIVATE
+  DllCanUnloadNow PRIVATE

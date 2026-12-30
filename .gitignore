@@ -7,3 +7,4 @@ test/e2e/out/
 .DS_Store
 Thumbs.db
 test/e2e/fixtures/
+native/windows-thumbnails/out/
