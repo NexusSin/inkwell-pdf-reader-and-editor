@@ -15,7 +15,7 @@ export async function run(b, t) {
   const { ev, waitFor, open } = b;
   await b.send('Page.setInterceptFileChooserDialog', { enabled: true });   // file pickers: the test hands the files over
   const lastModal = `[...document.querySelectorAll('.modal:not([hidden])')].at(-1)`;
-  const tool = cmd => ev(`(async () => { if (!document.querySelector('.tools-panel')) document.querySelector('#btnMoreTools').click(); await new Promise(r => setTimeout(r, 60)); document.querySelector('.tool-tile[data-cmd="${cmd}"]').click(); return true; })()`);
+  const tool = cmd => ev(`(async () => { if (document.querySelector('#toolsPanel').hidden) document.querySelector('#btnMoreTools').click(); await new Promise(r => setTimeout(r, 60)); document.querySelector('.tool-tile[data-cmd="${cmd}"]').click(); return true; })()`);
   const dialogUp = title => waitFor(`(${lastModal})?.querySelector('.sheet-head h2')?.textContent.includes(${JSON.stringify(title)})`, 20000);
   const press = label => ev(`[...(${lastModal}).querySelectorAll('.sheet-foot .btn')].find(x => x.textContent === ${JSON.stringify(label)}).click()`);
   const setField = (label, value) => ev(`(() => { const f = [...(${lastModal}).querySelectorAll('.tool-field')].find(x => x.firstChild.textContent === ${JSON.stringify(label)}); const i = f.querySelector('input, select, textarea'); i.value = ${JSON.stringify(value)}; i.dispatchEvent(new Event('input', { bubbles: true })); i.dispatchEvent(new Event('change', { bubbles: true })); return true; })()`);
@@ -46,10 +46,9 @@ export async function run(b, t) {
   await open('app/index.html', { before: desktopBridge({ ready: ['basic'] }) + PAGE_HELPERS });
   await waitFor(`document.querySelectorAll('#pages .page .textLayer span').length > 3`);
   await ev(`T.settle(0)`);
-  await ev(`document.querySelector('#btnMoreTools').click()`);
-  await waitFor(`!!document.querySelector('.tools-panel')`);
+  await ev(`document.querySelector('#toolsPanel').hidden && document.querySelector('#btnMoreTools').click()`);   // it may be open already: it remembers
+  await waitFor(`!document.querySelector('#toolsPanel').hidden`);
   t.ok('pro: All tools lists every tool, grouped', await ev(`document.querySelectorAll('.tools-panel .tool-tile').length === 19 && document.querySelectorAll('.tools-panel .tools-sec').length === 7`));
-  await ev(`document.querySelector('.tools-panel').dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))`);
 
   // ---- header, footer and page numbers; Bates numbers; a watermark
   await tool('header-footer'); await dialogUp('Header, footer');

@@ -344,6 +344,7 @@ function syncPagesDom() {
   updateSpread();
 }
 function refreshAll() {
+  syncToolTiles();   // the tools panel's tiles work once there are pages
   if (S.selected && !selAnnot()) S.selected = null;
   syncPagesDom();
   for (const p of S.pages) renderOverlays(p);
@@ -977,6 +978,7 @@ function refreshComments() {
   commentsTimer = setTimeout(renderComments, 120);
 }
 function setCommentsOpen(on) {
+  if (on && toolsOpen) setToolsOpen(false, false);   // one panel on the right at a time
   commentsOpen = on; $('#commentsPanel').hidden = !on; $('#btnComments').setAttribute('aria-pressed', String(on));
   if (on) { $('#commentAuthor').textContent = authorName(); renderComments(); }
 }
@@ -1080,6 +1082,7 @@ function setTool(t) {
   $('#btnMarquee').setAttribute('aria-pressed', String(t === 'marquee'));
   $('#btnInitials').setAttribute('aria-pressed', String(t === 'place' && S.pending?.label === 'initials'));
   $('#btnMoreTools').setAttribute('aria-pressed', String(['measure', 'crop', 'link', 'redact', 'field'].includes(t) || (t === 'place' && S.pending?.label === 'date')));
+  if (typeof syncToolTiles === 'function') syncToolTiles();
   if (t !== 'select') { deselect(); hideSelMenu(); }
   updateOptions();
 }
@@ -5367,31 +5370,36 @@ const TOOL_COMMANDS = {
   compare: () => compareFiles(), accessibility: () => accessibilityCheck(), reflow: () => showReflow(), measure: () => toggleTool('measure'), date: () => $('#btnDate').click(),
 };
 const NEEDS_DOC = new Set(Object.keys(TOOL_COMMANDS).filter(k => k !== 'combine' && k !== 'autofill'));
-let closeToolsPanel = null;
-function openAllTools(anchor) {
-  if (closeToolsPanel) { closeToolsPanel(); return; }
-  const close = () => { panel.remove(); document.removeEventListener('pointerdown', outside, true); anchor.setAttribute('aria-expanded', 'false'); closeToolsPanel = null; };
-  const outside = e => { if (!panel.contains(e.target) && !anchor.contains(e.target)) close(); };
-  const panel = h('div', { class: 'tools-panel', role: 'dialog', 'aria-label': 'All tools' },
-    ...ALL_TOOLS.map(([title, list]) => h('section', { class: 'tools-sec' }, h('h3', { text: title }),
-      h('div', { class: 'tools-grid' }, ...list.map(([cmd, label, ic]) => h('button', {
-        class: 'tool-tile', type: 'button', 'data-cmd': cmd, disabled: NEEDS_DOC.has(cmd) && !S.pages.length,
-        'aria-pressed': MODE_TOOLS[cmd] ? String(S.tool === MODE_TOOLS[cmd]) : null,
-        onclick: () => { close(); TOOL_COMMANDS[cmd](); },
-      }, icon(ic), h('span', { text: label })))))));
-  panel.addEventListener('keydown', e => {
-    if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); close(); anchor.focus(); return; }
-    const tiles = $$('.tool-tile:not(:disabled)', panel), i = tiles.indexOf(document.activeElement);
-    if (i >= 0 && ['ArrowDown', 'ArrowRight', 'ArrowUp', 'ArrowLeft'].includes(e.key)) { e.preventDefault(); tiles[(i + (e.key === 'ArrowDown' || e.key === 'ArrowRight' ? 1 : tiles.length - 1)) % tiles.length].focus(); }
-  });
-  document.body.append(panel);
-  const r = anchor.getBoundingClientRect(), pw = panel.offsetWidth;
-  Object.assign(panel.style, { left: clamp(r.right - pw, 8, innerWidth - pw - 8) + 'px', top: r.bottom + 6 + 'px' });
-  anchor.setAttribute('aria-expanded', 'true');
-  document.addEventListener('pointerdown', outside, true);
-  closeToolsPanel = close;
-  panel.querySelector('.tool-tile:not(:disabled)')?.focus();
+// All tools: a panel docked on the right, as in the big PDF editors. It shares that side with the comments list (one
+// at a time), stays open while a tool is in use, and remembers whether it was left open; on a first start it opens by
+// itself when the window is wide enough for it.
+var toolsOpen = false;   // var: setTool may ask about it before this line has run
+function renderToolsPanel() {
+  $('#toolsBody').replaceChildren(...ALL_TOOLS.map(([title, list]) => h('section', { class: 'tools-sec' }, h('h3', { text: title }),
+    h('div', { class: 'tools-grid' }, ...list.map(([cmd, label, ic]) => h('button', { class: 'tool-tile', type: 'button', 'data-cmd': cmd, onclick: () => TOOL_COMMANDS[cmd]() }, icon(ic), h('span', { text: label })))))));
+  syncToolTiles();
 }
+// which tiles work (most need a document) and which tool is on, without rebuilding them (that would lose focus)
+function syncToolTiles() {
+  if (!toolsOpen) return;
+  for (const b of document.querySelectorAll('#toolsBody .tool-tile')) {
+    b.disabled = NEEDS_DOC.has(b.dataset.cmd) && !S.pages.length;
+    if (MODE_TOOLS[b.dataset.cmd]) b.setAttribute('aria-pressed', String(S.tool === MODE_TOOLS[b.dataset.cmd]));
+  }
+}
+function setToolsOpen(on, remember = true) {
+  toolsOpen = on; $('#toolsPanel').hidden = !on; $('#btnMoreTools').setAttribute('aria-expanded', String(on));
+  if (on) { if (commentsOpen) setCommentsOpen(false); renderToolsPanel(); }
+  if (remember) lsSet('inkwell.toolsPanel', on);
+}
+function openAllTools() { setToolsOpen(!toolsOpen); if (toolsOpen) $('#toolsBody .tool-tile:not(:disabled)')?.focus(); }
+$('#toolsClose').addEventListener('click', () => { setToolsOpen(false); $('#btnMoreTools').focus(); });
+$('#toolsPanel').addEventListener('keydown', e => {
+  if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); setToolsOpen(false); $('#btnMoreTools').focus(); return; }
+  const tiles = [...document.querySelectorAll('#toolsBody .tool-tile:not(:disabled)')], i = tiles.indexOf(document.activeElement);
+  if (i >= 0 && (e.key === 'ArrowDown' || e.key === 'ArrowUp')) { e.preventDefault(); tiles[(i + (e.key === 'ArrowDown' ? 1 : tiles.length - 1)) % tiles.length].focus(); }
+});
+{ const saved = lsGet('inkwell.toolsPanel'); if (saved === true || (saved == null && innerWidth >= 1400)) setToolsOpen(true, false); }
 
 /* ================= global events ================= */
 viewer.addEventListener('pointerdown', e => {
@@ -5436,7 +5444,7 @@ for (const b of $$('#optMark [data-markkind]')) b.addEventListener('click', () =
 $('#btnStamp').addEventListener('click', () => placing('stamp') ? setTool('select') : openStamps());
 $('#btnInitials').addEventListener('click', () => placing('initials') ? setTool('select') : signMenu($('#btnInitials'), 'initials'));
 // More tools: Measure and today's date, which few people need every day
-$('#btnMoreTools').addEventListener('click', e => openAllTools(e.currentTarget));
+$('#btnMoreTools').addEventListener('click', () => openAllTools());
 $('#optAutofill').addEventListener('click', e => autofillMenu(e.currentTarget));
 $('#optDate').addEventListener('click', () => $('#btnDate').click());
 for (const b of $$('#optShape [data-shape]')) b.addEventListener('click', () => { if (S.poly) finishPoly(); S.shape = b.dataset.shape; if (S.tool !== 'shape') setTool('shape'); else updateOptions(); });

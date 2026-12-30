@@ -141,7 +141,7 @@
       <button class="btn signbtn" type="button" id="btnSign" aria-pressed="false" title="Sign (S)"><svg class="i"><use href="#i-sign"/></svg><span>Sign</span></button>
       <button class="btn" type="button" id="btnInitials" aria-pressed="false" title="Initials (I)" aria-label="Initials"><span class="initials-ico" aria-hidden="true">AB</span><span class="tool-label">Initials</span></button>
       <span class="tsep" role="separator" aria-hidden="true"></span>
-      <button class="btn" type="button" id="btnMoreTools" aria-haspopup="dialog" aria-pressed="false" title="All tools: combine, protect, redact, compare and more" aria-label="All tools"><svg class="i"><use href="#i-more"/></svg><span class="tool-label">All tools</span></button>
+      <button class="btn" type="button" id="btnMoreTools" aria-controls="toolsPanel" aria-expanded="false" aria-pressed="false" title="All tools: combine, protect, redact, compare and more" aria-label="All tools"><svg class="i"><use href="#i-more"/></svg><span class="tool-label">All tools</span></button>
     </div>
   </div>
   <div class="opts" id="opts" role="toolbar" aria-label="Tool options" hidden>
@@ -233,6 +233,13 @@
     </div>
     <div class="drop-hint" id="dropHint" hidden>Drop a PDF to open it, or an image to place it</div>
     </div>
+    <aside class="tools-panel" id="toolsPanel" aria-label="All tools" hidden>
+      <div class="side-head">
+        <h2>All tools</h2>
+        <button class="btn icon sm" id="toolsClose" type="button" aria-label="Close the tools panel" title="Close"><svg class="i"><use href="#i-close"/></svg></button>
+      </div>
+      <div class="tp-body" id="toolsBody"></div>
+    </aside>
     <aside class="cpanel" id="commentsPanel" aria-label="Comments" hidden>
       <div class="side-head">
         <h2>Comments <span class="count" id="commentCount"></span></h2>
