@@ -1,0 +1,10 @@
+# Inkwell PDF: shows the first page of a PDF as its icon in file managers that use freedesktop thumbnailers
+# (GNOME Files and its desktop, Nemo, Caja, Thunar). pdftoppm comes from poppler-utils; without it this is skipped.
+#
+# GNOME runs thumbnailers in a sandbox that sees only /usr, so the few lines of shell live here rather than in a
+# script under /opt or a home folder. pdftoppm adds ".png" to the name it is given, so the page is written next to
+# the output and renamed. timeout stops a damaged or huge file from holding up the file manager.
+[Thumbnailer Entry]
+TryExec=pdftoppm
+Exec=sh -c 'timeout 20 pdftoppm -png -f 1 -l 1 -singlefile -scale-to "$1" "$2" "$3.page" && mv -f "$3.page.png" "$3"' inkwell-pdf-thumbnailer %s %i %o
+MimeType=application/pdf;

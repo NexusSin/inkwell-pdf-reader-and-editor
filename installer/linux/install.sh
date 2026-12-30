@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Inkwell PDF installer for Linux (x86_64).
 #
-#   bash installer/linux/install.sh            install, with a wizard (zenity, whiptail, or plain prompts)
+#   bash installer/linux/install.sh            install, with a wizard (a GTK window from wizard.py; otherwise
+#                                              zenity, whiptail, or plain prompts)
 #   bash installer/linux/install.sh --help     all options
 #
 # Where the app comes from, in this order: the files packed into Inkwell-PDF-Setup-x86_64.run; a build in
@@ -27,10 +28,14 @@ STATE_FILE="$STATE_DIR/state"
 
 OPT_YES=0 OPT_UNINSTALL=0 OPT_FROM_SOURCE=0 OPT_SYSTEM=0 OPT_APPIMAGE=0 OPT_DRY_RUN=0 OPT_SKIP_APPARMOR=0
 OPT_DEFAULT=ask          # ask | yes | no: make Inkwell the default PDF viewer
+OPT_SHORTCUT=0 OPT_NO_GUI=0
+OPT_MACHINE=0 OPT_PROBE=0 # for wizard.py: --machine-progress (no questions, progress as lines) and --probe
+ORIG_ARGS=("$@")         # handed to wizard.py, which runs this script again with them
+THUMBNAILER_SRC="$SCRIPT_DIR/inkwell-pdf.thumbnailer"
 PAYLOAD_DIR=""            # set by the .run stub with --payload-dir, after checks (never from the environment)
 UI=plain                 # zenity | whiptail | plain | none (--yes)
 ROOT_TOOL=""             # none (already root) | pkexec | sudo
-WORK="" LOG="" PROGRESS_PID="" PROGRESS_OPEN=0
+WORK="" LOG="" PROGRESS_PID="" PROGRESS_OPEN=0 SHORTCUT=""
 USER_OPS=() ROOT_OPS=()
 
 usage() {
@@ -46,6 +51,9 @@ Usage: bash install.sh [options]
       --default-viewer  make ${APP_NAME} the default app for PDF files (without asking)
       --no-default-viewer
                         leave the default PDF app alone (without asking)
+      --desktop-shortcut
+                        also put a shortcut to ${APP_NAME} on your desktop
+      --no-gui          use the zenity, whiptail or plain wizard rather than the graphical one
       --skip-apparmor   on Ubuntu 24.04+, install the AppImage without the AppArmor profile its sandbox needs
                         (${APP_NAME} won't start until you allow it yourself)
       --uninstall       remove everything this installer added
@@ -225,7 +233,7 @@ progress() {  # percent message
   case $UI in
     zenity) printf '%s\n# %s\n' "$1" "$2" >&3 ;;
     whiptail) printf 'XXX\n%s\n%s\nXXX\n' "$1" "$2" >&3 ;;
-    *) printf '==> %s\n' "$2" >&3 ;;
+    *) if (( OPT_MACHINE )); then printf 'PROGRESS %s %s\n' "$1" "$2" >&3; else printf '==> %s\n' "$2" >&3; fi ;;
   esac
 }
 
@@ -276,6 +284,7 @@ set_scope_paths() {  # user | system
     APPS_DIR=/usr/local/share/applications
     ICONS_DIR=/usr/local/share/icons/hicolor
     BIN_LINK=/usr/local/bin/inkwell-pdf
+    THUMBNAILERS_DIR=/usr/local/share/thumbnailers
     PROFILE_NAME=inkwell-pdf-appimage
     WHO=root
   else
@@ -283,6 +292,7 @@ set_scope_paths() {  # user | system
     APPS_DIR="$DATA_HOME/applications"
     ICONS_DIR="$DATA_HOME/icons/hicolor"
     BIN_LINK="$HOME/.local/bin/inkwell-pdf"
+    THUMBNAILERS_DIR="$DATA_HOME/thumbnailers"
     PROFILE_NAME="inkwell-pdf-appimage-$(user_tag)"
     WHO=user
   fi
@@ -319,6 +329,10 @@ INKWELL_TEXT_END"
 # terminal prompt never lands on top of it (sudo -v caches the password for the steps that follow).
 pick_root_tool() {
   if (( EUID == 0 )); then ROOT_TOOL=none
+  elif (( OPT_MACHINE )); then
+    # The graphical wizard has no terminal for sudo to ask in; the system's own password dialog it is.
+    have pkexec || die "Installing for everyone needs pkexec (PolicyKit), which this system doesn't have. Choose \"Just for me\", or run the installer in a terminal."
+    ROOT_TOOL=pkexec
   elif { [[ $UI == zenity ]] || [[ ! -t 0 ]]; } && have pkexec; then ROOT_TOOL=pkexec
   elif have sudo; then ROOT_TOOL=sudo
   elif have pkexec; then ROOT_TOOL=pkexec
@@ -678,6 +692,18 @@ plan_install_appimage() {  # scope; after appimage_decide and prepare_files
     else src=$(printf '%q' "$icons/${size}x${size}/apps/inkwell-pdf.png"); fi
     op_raw "$WHO" "if [ -f $src ]; then mkdir -p -- $(printf '%q' "$ICONS_DIR/${size}x${size}/apps") && install -m 644 -- $src $(printf '%q' "$ICONS_DIR/${size}x${size}/apps/inkwell-pdf.png"); fi"
   done
+  # Previews of PDFs in file managers (inkwell-pdf.thumbnailer; the .deb has its own copy in /usr/share/thumbnailers).
+  if [[ -f $THUMBNAILER_SRC ]]; then
+    op "$WHO" mkdir -p -- "$THUMBNAILERS_DIR"
+    if [[ $WHO == root ]]; then
+      op_root_text inkwell-pdf.thumbnailer "$(cat -- "$THUMBNAILER_SRC")"
+      op_raw root "install -m 644 -- \"\$R/inkwell-pdf.thumbnailer\" $(printf '%q' "$THUMBNAILERS_DIR/inkwell-pdf.thumbnailer")"
+    else
+      op user install -m 644 -- "$THUMBNAILER_SRC" "$THUMBNAILERS_DIR/inkwell-pdf.thumbnailer"
+    fi
+  else
+    log "no inkwell-pdf.thumbnailer next to the installer, so no PDF previews in file managers"
+  fi
   if [[ ! -e $BIN_LINK && ! -L $BIN_LINK ]] || [[ $(readlink -- "$BIN_LINK" 2>/dev/null || true) == "$PREFIX/inkwell-pdf" ]]; then
     op "$WHO" mkdir -p -- "$(dirname -- "$BIN_LINK")"
     op "$WHO" ln -sfn -- "$PREFIX/inkwell-pdf" "$BIN_LINK"
@@ -709,6 +735,8 @@ plan_remove_appimage() {  # scope
     # The size folders go too, if nothing else is in them.
     op_raw "$WHO" "rmdir -- $(printf '%q %q' "$ICONS_DIR/${size}x${size}/apps" "$ICONS_DIR/${size}x${size}") 2>/dev/null || true"
   done
+  op "$WHO" rm -f -- "$THUMBNAILERS_DIR/inkwell-pdf.thumbnailer"
+  op_raw "$WHO" "rmdir -- $(printf '%q' "$THUMBNAILERS_DIR") 2>/dev/null || true"
   if [[ $1 == user ]]; then op_raw user "rmdir -- $(printf '%q' "$HOME/.local/opt") 2>/dev/null || true"; fi
   if [[ -L $BIN_LINK && $(readlink -- "$BIN_LINK") == "$PREFIX/inkwell-pdf" ]]; then op "$WHO" rm -f -- "$BIN_LINK"; fi
   op_raw "$WHO" "update-desktop-database -q $(printf '%q' "$APPS_DIR") 2>/dev/null || true"
@@ -763,11 +791,45 @@ restore_default_viewer() {
   fi
 }
 
+# The desktop folder, if there is one (xdg-user-dir answers with the home folder when none is set).
+desktop_dir() {
+  local d=""
+  if have xdg-user-dir; then d=$(xdg-user-dir DESKTOP 2>/dev/null || true); fi
+  if [[ -z $d || $d == "$HOME" || ! -d $d ]]; then d="$HOME/Desktop"; fi
+  if [[ -d $d ]]; then printf '%s\n' "$d"; else return 1; fi
+}
+
+# A copy of the menu entry on the desktop. It is made executable and marked trusted, which GNOME's desktop icons
+# need before they start an app from a launcher. Sets SHORTCUT.
+add_desktop_shortcut() {  # menu-entry-file
+  local dir dest
+  if ! dir=$(desktop_dir); then log "no desktop folder, so no shortcut"; return 0; fi
+  dest="$dir/$DESKTOP_ID"
+  if (( OPT_DRY_RUN )); then printf '[dry run] would copy %s to %s\n' "$1" "$dest"; return 0; fi
+  if [[ ! -f $1 ]]; then log "no menu entry at $1, so no shortcut"; return 0; fi
+  if ! install -m 755 -- "$1" "$dest" 2>>"$LOG"; then log "could not write $dest"; return 0; fi
+  if have gio; then gio set -t string "$dest" metadata::trusted true >>"$LOG" 2>&1 || true; fi
+  SHORTCUT=$dest
+}
+
+# The shortcut add_desktop_shortcut made, from the state file, if it is still there and still ours.
+our_shortcut() {
+  local sc
+  sc=$(state_get desktop_shortcut)
+  if [[ -n $sc && $(basename -- "$sc") == "$DESKTOP_ID" && -f $sc && ! -L $sc ]] && grep -qx "Name=${APP_NAME}" -- "$sc"; then
+    printf '%s\n' "$sc"
+  else
+    return 1
+  fi
+}
+
 uninstall() {
+  local sc
   ui_init
   WORK=$(mktemp -d "$(tmp_base)/inkwell-uninstall.XXXXXX")
   LOG="$WORK/uninstall.log"
   plan_remove_all ""
+  if sc=$(our_shortcut); then FOUND+=("the shortcut on your desktop"); op user rm -f -- "$sc"; fi
   if (( ! ${#FOUND[@]} )) && [[ ! -d $STATE_DIR ]]; then
     ui_info "$APP_NAME" "${APP_NAME} isn't installed by this installer, so there is nothing to remove."
     exit 0
@@ -896,10 +958,18 @@ The app comes ${origin}."
       else xdg-mime default "$DESKTOP_ID" application/pdf || true; fi
     fi
   fi
-  write_state "mode=$MODE" "scope=$scope" "default_viewer=$make_default" "previous_default=$prev" "apparmor_profile=${PROFILE:-0}"
+  # A desktop shortcut, when asked for; one made by an earlier install is kept and remembered.
+  SHORTCUT=$(our_shortcut || true)
+  if (( OPT_SHORTCUT && EUID != 0 )); then
+    if [[ $MODE == deb ]]; then add_desktop_shortcut "/usr/share/applications/$DESKTOP_ID"
+    else add_desktop_shortcut "$APPS_DIR/$DESKTOP_ID"; fi
+  fi
+  write_state "mode=$MODE" "scope=$scope" "default_viewer=$make_default" "previous_default=$prev" \
+    "apparmor_profile=${PROFILE:-0}" "desktop_shortcut=$SHORTCUT"
   if (( OPT_DRY_RUN )); then printf '\n[dry run] nothing was changed.\n'; exit 0; fi
 
   # 5. Done.
+  if (( OPT_MACHINE )); then printf 'INSTALLED %s\n' "$EXEC_PATH"; exit 0; fi
   if [[ $UI == none ]]; then
     printf '%s is installed. Start it from your apps menu, or run: %s\n' "$APP_NAME" "$EXEC_PATH"
   elif ui_yesno "${APP_NAME} is installed" "${APP_NAME} is installed. You'll find it in your apps menu.
@@ -907,6 +977,42 @@ The app comes ${origin}."
 To remove it later, run this installer with --uninstall." "Open ${APP_NAME}" "Close" yes; then
     launch
   fi
+}
+
+# ---------- the graphical wizard (wizard.py) ----------
+
+one_if() { if "$@"; then echo 1; else echo 0; fi; }
+
+# What wizard.py needs to know to offer only what works here, as key=value lines.
+probe() {
+  local version="" deb kind=deb userns user_ok=1
+  if [[ -n $PAYLOAD_DIR ]] && deb=$(newest_deb_in "$PAYLOAD_DIR"); then
+    version=${deb#inkwell-pdf_}; version=${version%_amd64.deb}
+  elif is_repo; then
+    version=$(sed -n 's/^  "version": "\([^"]*\)".*/\1/p' "$REPO_ROOT/package.json" | head -n 1)
+  fi
+  if (( OPT_APPIMAGE )) || ! is_apt_system; then kind=appimage; fi
+  userns=$(userns_state)
+  # The same limits appimage_decide applies to an install in your home folder.
+  case $userns in
+    restricted) if (( ! OPT_SKIP_APPARMOR )); then user_ok=0; fi ;;
+    disabled) user_ok=0 ;;
+  esac
+  printf '%s\n' "version=$version" "system_kind=$kind" "userns=$userns" "user_scope=$user_ok" \
+    "pkexec=$(one_if have pkexec)" "root=$(( EUID == 0 ))" "pdftoppm=$(one_if have pdftoppm)" \
+    "default_pdf_app=$(xdg-mime query default application/pdf 2>/dev/null || true)" "dry_run=$OPT_DRY_RUN"
+}
+
+# On a desktop with Python's GTK bindings, wizard.py asks the questions in a setup window and then runs this script
+# again with --machine-progress and the answers. It exits with 3 when it can't open a window; then the zenity,
+# whiptail or plain wizard takes over. The system's python3 is preferred: that is where the GTK bindings live.
+gui_wizard() {
+  local py status=0
+  if (( OPT_YES || OPT_NO_GUI )) || [[ -z "${DISPLAY:-}${WAYLAND_DISPLAY:-}" || ! -f "$SCRIPT_DIR/wizard.py" ]]; then return 0; fi
+  if [[ -x /usr/bin/python3 ]]; then py=/usr/bin/python3; elif have python3; then py=$(command -v python3); else return 0; fi
+  "$py" -I "$SCRIPT_DIR/wizard.py" "${ORIG_ARGS[@]}" || status=$?
+  if (( status == 3 )); then return 0; fi
+  exit "$status"
 }
 
 # ---------- main ----------
@@ -922,6 +1028,10 @@ while (( $# )); do
     --default-viewer) OPT_DEFAULT=yes ;;
     --no-default-viewer) OPT_DEFAULT=no ;;
     --skip-apparmor) OPT_SKIP_APPARMOR=1 ;;
+    --desktop-shortcut) OPT_SHORTCUT=1 ;;
+    --no-gui) OPT_NO_GUI=1 ;;
+    --machine-progress) OPT_MACHINE=1 OPT_YES=1 ;;   # internal: wizard.py's install run
+    --probe) OPT_PROBE=1 ;;                          # internal: wizard.py's questions
     --payload-dir)   # internal: the folder the .run unpacked itself into
       [[ $# -ge 2 ]] || { printf -- '--payload-dir needs a folder\n' >&2; exit 2; }
       if ! private_dir "$2" || [[ ! -f "$2/.inkwell-payload" ]]; then
@@ -935,4 +1045,6 @@ while (( $# )); do
   shift
 done
 
-if (( OPT_UNINSTALL )); then uninstall; else install_app; fi
+if (( OPT_PROBE )); then probe
+elif (( OPT_UNINSTALL )); then uninstall
+else gui_wizard; install_app; fi

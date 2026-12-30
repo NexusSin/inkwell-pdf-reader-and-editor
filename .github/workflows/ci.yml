@@ -1,4 +1,5 @@
-# Tests every push and pull request: the e2e tests in headless Chrome, the installer scripts, and a Linux build.
+# Tests every push and pull request: the e2e tests in headless Chrome, the installer scripts, a Linux build, and
+# the Windows thumbnail handler.
 name: CI
 
 on:
@@ -29,6 +30,7 @@ jobs:
           bash -n installer/linux/install.sh
           bash -n scripts/make-linux-setup.sh
           shellcheck installer/linux/install.sh scripts/make-linux-setup.sh
+          python3 -m py_compile installer/linux/wizard.py
       - name: Build the Linux packages
         run: npm run dist:linux
       - name: Keep the test output when something fails
@@ -38,3 +40,16 @@ jobs:
           name: e2e-output
           path: test/e2e/out
           if-no-files-found: ignore
+
+  # The File Explorer thumbnail handler only builds on Windows, and is otherwise first compiled by a release.
+  windows-thumbnails:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - name: Build the thumbnail handler
+        shell: bash
+        run: |
+          cmake -S native/windows-thumbnails -B native/windows-thumbnails/out -A x64
+          cmake --build native/windows-thumbnails/out --config Release
+          dll=native/windows-thumbnails/out/bin/inkwell-thumbnails.dll
+          if [ ! -s "$dll" ]; then echo "::error::$dll was not built"; exit 1; fi

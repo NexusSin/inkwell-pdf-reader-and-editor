@@ -13,7 +13,9 @@ src/            the app: index.html, styles.css, app.js (one ES module), voice-w
                 vendor/ (generated, not committed)
 electron/       main.js (main process), preload.js (the bridge below), updater.js (updates from GitHub Releases)
 build/          icons and installer resources used by electron-builder
-installer/      install wizards: linux/install.sh, windows/install.ps1
+installer/      install wizards: linux/install.sh (with wizard.py, its setup window, and inkwell-pdf.thumbnailer),
+                windows/install.ps1
+native/         windows-thumbnails: the File Explorer thumbnail handler (a COM DLL, built with MSVC)
 scripts/        vendor.mjs (copies pdf.js, pdf-lib, fonts, the voice and text recognition into src/vendor; the voice
                 model comes from kokoro-model.mjs), build-web.mjs (single-file web edition)
 test/e2e/       headless-Chrome tests for the app
@@ -227,3 +229,46 @@ content stream (each leaves an empty `TJ` with its advance, so the rest of the l
 drawn in their place. The content-stream reader is the "editing the document's own text" section of `src/app.js`.
 On a scanned page, whose text is part of a picture, a recognised line is painted over in the colour of the paper
 around it and the new text is drawn on top (`{ type: 'textedit', source: 'ocr' }`, with no content-stream runs).
+
+## Installers and previews of PDFs
+
+### Windows
+
+The NSIS installer comes from electron-builder (`nsis` in `electron-builder.yml`, assisted rather than one-click) plus
+`build/installer.nsh`: a welcome page (`customWelcomePage`), the license, just-for-me or everyone, the folder, and a
+finish page with **Run** and the Default apps box. The pictures (`installerSidebar.bmp` on the welcome and finish
+pages, `installerHeader.bmp` on the others) are drawn by `build/make-icons.mjs`.
+
+File Explorer previews come from `native/windows-thumbnails`, an in-process COM server implementing
+`IThumbnailProvider` and `IInitializeWithStream`. Explorer loads it in its isolated COM Surrogate, passes the file as
+a stream and asks for a bitmap; the DLL copies at most 256 MB of it, then a worker thread of its own (a
+multithreaded apartment) draws page 1 with `Windows.Data.Pdf` and decodes the PNG it gets with
+`Windows.Graphics.Imaging`. Explorer's thread waits 15 seconds at most; a worker that runs late finishes alone and
+holds a reference to the DLL until it exits. The release workflow builds it with CMake and MSVC (static C runtime)
+and stops when it does not build. `installer.nsh` registers it (`CLSID\{47477C1F-…}\InprocServer32`) under the
+"PDF Document" ProgID's `ShellEx\{e357fccd-…}` key, so it is used only while Inkwell is the PDF app, and removes it
+on uninstall.
+
+### Linux
+
+`installer/linux/install.sh` does the work; `scripts/make-linux-setup.sh` packs it into the `.run` with the AppImage,
+the `.deb`, their SHA256SUMS, `wizard.py` and its pictures, the license and the thumbnailer. On a desktop it hands
+over to `wizard.py` (PyGObject, GTK 4 or GTK 3), which talks to install.sh in two ways:
+
+- `install.sh --probe` prints `key=value` lines: the version, whether "everyone" means the `.deb` or `/opt`, whether
+  a home-folder install can work (AppArmor, user namespaces), whether `pkexec` and `pdftoppm` are there, and the
+  current default PDF app. The Options page offers only what works.
+- `install.sh --machine-progress` installs with no questions (like `--yes`), with the choices as the usual options
+  (`--system` or `--appimage`, `--default-viewer` or `--no-default-viewer`, `--desktop-shortcut`). It prints
+  `PROGRESS <percent> <text>` lines for the progress bar, other lines for the log, errors on standard error, and
+  `INSTALLED <program>` at the end. Root steps go through `pkexec` only.
+
+If `wizard.py` cannot open a window (no GTK bindings, no display) it exits with 3 and install.sh asks its questions
+with zenity, whiptail or plain prompts, as before.
+
+`installer/linux/inkwell-pdf.thumbnailer` is a freedesktop thumbnailer for `application/pdf`: `pdftoppm` renders page
+1 at the requested size. GNOME runs thumbnailers under bubblewrap with only `/usr` visible, so the few lines of shell
+are inline in the `Exec` line (a script under `/opt` or the home folder would not be found); `TryExec=pdftoppm`
+skips it where poppler-utils is missing. The `.deb` ships it in `/usr/share/thumbnailers` (an `fpm` mapping in
+`electron-builder.yml`) and recommends `poppler-utils`; install.sh copies it to `~/.local/share/thumbnailers` or
+`/usr/local/share/thumbnailers` for AppImage installs and removes it on uninstall.

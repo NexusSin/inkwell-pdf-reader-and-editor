@@ -70,12 +70,22 @@ deb:
   artifactName: inkwell-pdf_${version}_amd64.deb
   packageName: inkwell-pdf
   priority: optional
+  # Previews of PDFs in file managers: the thumbnailer runs pdftoppm (poppler-utils), and is skipped where that is
+  # missing, so it is recommended rather than required. libappindicator3-1 is electron-builder's default.
+  recommends: [libappindicator3-1, poppler-utils]
+  fpm:
+    - installer/linux/inkwell-pdf.thumbnailer=/usr/share/thumbnailers/inkwell-pdf.thumbnailer
 
 win:
   target:
     - target: nsis
       arch: [x64]
   icon: build/icon.ico
+  # File Explorer previews of PDFs (registered by build/installer.nsh). The release workflow builds the DLL with MSVC
+  # first and stops if it is missing; a local build without it just has no previews.
+  extraResources:
+    - from: native/windows-thumbnails/out/bin/inkwell-thumbnails.dll
+      to: inkwell-thumbnails.dll
 
 nsis:
   artifactName: Inkwell-PDF-Setup.exe
@@ -90,6 +100,9 @@ nsis:
   license: LICENSE
   installerIcon: build/icon.ico
   uninstallerIcon: build/icon.ico
+  installerSidebar: build/installerSidebar.bmp     # welcome and finish pages; made by build/make-icons.mjs
+  uninstallerSidebar: build/installerSidebar.bmp
+  installerHeader: build/installerHeader.bmp       # the other pages
   uninstallDisplayName: Inkwell PDF
   deleteAppDataOnUninstall: false   # saved signatures and recent files stay unless the person removes them
   include: build/installer.nsh

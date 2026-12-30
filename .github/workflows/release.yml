@@ -49,7 +49,22 @@ jobs:
         with:
           node-version: 22   # no dependency cache in release builds: every install comes from the lockfile
       - run: npm ci
+      # The File Explorer thumbnail handler, which the installer registers. A release must not ship without it, so
+      # a failed build, or a build that leaves no DLL, stops the job here.
+      - name: Build the thumbnail handler
+        shell: bash
+        run: |
+          cmake -S native/windows-thumbnails -B native/windows-thumbnails/out -A x64
+          cmake --build native/windows-thumbnails/out --config Release
+          dll=native/windows-thumbnails/out/bin/inkwell-thumbnails.dll
+          if [ ! -s "$dll" ]; then echo "::error::$dll was not built"; exit 1; fi
       - run: npm run dist:win     # electron-builder --win nsis --publish never
+      - name: Check the installer carries the thumbnail handler
+        shell: bash
+        run: |
+          if [ ! -s "dist/win-unpacked/resources/inkwell-thumbnails.dll" ]; then
+            echo "::error::inkwell-thumbnails.dll is missing from the packaged app"; exit 1
+          fi
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: windows
