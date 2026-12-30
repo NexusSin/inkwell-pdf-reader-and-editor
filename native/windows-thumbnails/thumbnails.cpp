@@ -41,10 +41,11 @@ constexpr GUID kClsid = { 0x47477c1f, 0x91e6, 0x4aa7, { 0x88, 0xa2, 0xec, 0x6f, 
 constexpr uint64_t kMaxFileBytes = 256ull * 1024 * 1024;   // larger files get the plain icon
 constexpr UINT kMaxEdge = 2048;                           // Explorer asks for 256 at most today
 constexpr DWORD kTimeoutMs = 15000;
-constexpr int kMaxWorkers = 4;                             // late workers still running; beyond this, give up early
+constexpr int kMaxLate = 4;   // workers Explorer stopped waiting for that still run; beyond this, give up at once
 
 HMODULE g_module = nullptr;
-std::atomic<int> g_workers{ 0 };
+std::atomic<int> g_workers{ 0 };   // every running worker
+std::atomic<int> g_late{ 0 };      // those whose caller gave up
 
 // What a worker needs and leaves behind. Shared by Explorer's thread and the worker, so whichever finishes last
 // frees it.
@@ -53,6 +54,7 @@ struct RenderJob {
   UINT edge = 0;
   HANDLE done = nullptr;
   bool ok = false;
+  std::atomic<bool> abandoned{ false };   // set by Explorer's thread when it stops waiting
   uint32_t width = 0, height = 0;
   std::vector<uint8_t> bgra;   // top-down rows; the page is opaque (drawn on white)
 
@@ -70,6 +72,7 @@ void RenderFirstPage(RenderJob& job) {
     writer.StoreAsync().get();
     writer.DetachStream();
   }
+  std::vector<uint8_t>().swap(job.pdf);   // the stream has its own copy; a large file is not held twice
   input.Seek(0);
   // A password-protected or damaged file throws here, and gets the plain icon.
   PdfDocument doc = PdfDocument::LoadFromStreamAsync(input).get();
@@ -92,6 +95,8 @@ void RenderFirstPage(RenderJob& job) {
   winrt::com_array<uint8_t> data = pixels.DetachPixelData();
   if (w == 0 || h == 0 || w > kMaxEdge || h > kMaxEdge || data.size() != static_cast<size_t>(w) * h * 4) return;
   job.bgra.assign(data.begin(), data.end());
+  // Opaque whatever the decoder says: a transparent pixel would show as a hole in Explorer's tile.
+  for (size_t i = 3; i < job.bgra.size(); i += 4) job.bgra[i] = 0xFF;
   job.width = w;
   job.height = h;
   job.ok = true;
@@ -109,6 +114,8 @@ DWORD WINAPI RenderThread(void* param) {
       job.ok = false;
     }
     SetEvent(job.done);
+    // Exactly one side clears the flag, so a late worker is counted down once.
+    if (job.abandoned.exchange(false)) g_late.fetch_sub(1);
   }   // the job is freed here if Explorer's thread stopped waiting
   g_workers.fetch_sub(1);
   FreeLibraryAndExitThread(g_module, 0);   // drops the reference taken in GetThumbnail, after the last of our code
@@ -168,13 +175,13 @@ struct ThumbnailProvider : winrt::implements<ThumbnailProvider, IThumbnailProvid
       job->edge = std::min(cx, kMaxEdge);
       if (FAILED(ReadAll(stream.get(), job->pdf)) || !LooksLikePdf(job->pdf)) return E_FAIL;
 
-      if (g_workers.fetch_add(1) >= kMaxWorkers) { g_workers.fetch_sub(1); return E_FAIL; }
+      if (g_late.load() >= kMaxLate) return E_FAIL;
+      auto param = std::make_unique<std::shared_ptr<RenderJob>>(job);   // before anything that must be undone
       HMODULE self = nullptr;   // a reference to this DLL for the worker; it gives it back as it exits
       if (!GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS, reinterpret_cast<LPCWSTR>(&RenderThread), &self)) {
-        g_workers.fetch_sub(1);
         return E_FAIL;
       }
-      auto param = std::make_unique<std::shared_ptr<RenderJob>>(job);
+      g_workers.fetch_add(1);
       HANDLE thread = CreateThread(nullptr, 0, RenderThread, param.get(), 0, nullptr);
       if (!thread) {
         FreeLibrary(self);
@@ -184,7 +191,14 @@ struct ThumbnailProvider : winrt::implements<ThumbnailProvider, IThumbnailProvid
       param.release();   // the worker owns it now
       CloseHandle(thread);
 
-      if (WaitForSingleObject(job->done, kTimeoutMs) != WAIT_OBJECT_0 || !job->ok) return E_FAIL;
+      if (WaitForSingleObject(job->done, kTimeoutMs) != WAIT_OBJECT_0) {
+        g_late.fetch_add(1);
+        job->abandoned.store(true);
+        // The worker may have finished in between; then it saw no flag, and this side counts it down.
+        if (WaitForSingleObject(job->done, 0) == WAIT_OBJECT_0 && job->abandoned.exchange(false)) g_late.fetch_sub(1);
+        return E_FAIL;
+      }
+      if (!job->ok) return E_FAIL;
 
       BITMAPINFO info{};
       info.bmiHeader.biSize = sizeof info.bmiHeader;
@@ -227,10 +241,7 @@ struct Factory : winrt::implements<Factory, IClassFactory, winrt::non_agile> {
 }  // namespace
 
 BOOL WINAPI DllMain(HINSTANCE instance, DWORD reason, void*) {
-  if (reason == DLL_PROCESS_ATTACH) {
-    g_module = instance;
-    DisableThreadLibraryCalls(instance);
-  }
+  if (reason == DLL_PROCESS_ATTACH) g_module = instance;   // no DisableThreadLibraryCalls: the static CRT wants them
   return TRUE;
 }
 
