@@ -5,7 +5,9 @@ import { createServer } from 'node:http';
 import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, extname, join, normalize, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { createRequire } from 'node:module';
 import { MODEL_CACHE, readManifest, unzstd } from '../../scripts/translation.mjs';
+const installedFonts = createRequire(import.meta.url)('../../electron/fonts.js');   // the desktop app's font lookup
 
 const here = dirname(fileURLToPath(import.meta.url));
 export const ROOT = join(here, '..', '..');
@@ -30,13 +32,19 @@ function modelFile(pair, type) {
   return unpacked.get(file);
 }
 
-// /app/* is src/, /fixtures/* is test/e2e/fixtures/, /models/<pair>/<type> a translation model's file (modelFile).
-// Requests cannot leave those folders.
+// /app/* is src/, /fixtures/* is test/e2e/fixtures/, /models/<pair>/<type> a translation model's file (modelFile),
+// /sysfonts/<PostScript name> an installed font, as the desktop app finds it (electron/fonts.js). Requests cannot leave
+// those folders.
 function serve(port) {
   const roots = { app: join(ROOT, 'src'), fixtures: join(here, 'fixtures') };
   const server = createServer((req, res) => {
     const url = new URL(req.url, 'http://x');
     const [, top, ...rest] = url.pathname.split('/');
+    if (top === 'sysfonts') {
+      let name = ''; try { name = decodeURIComponent(rest.join('/')); } catch { /* a malformed escape: no such font */ }
+      installedFonts.find(name).then(f => { res.writeHead(f ? 200 : 404, f ? { 'content-type': 'font/otf', 'x-font-name': f.name, 'cache-control': 'no-store' } : {}); res.end(f ? Buffer.from(f.bytes) : undefined); }, () => { res.writeHead(404); res.end(); });
+      return;
+    }
     if (top === 'models') {
       const body = rest.length === 2 ? modelFile(decodeURIComponent(rest[0]), rest[1]) : null;
       res.writeHead(body ? 200 : 404, body ? { 'content-type': 'application/octet-stream', 'cache-control': 'no-store' } : {});

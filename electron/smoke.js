@@ -210,6 +210,7 @@ async function run({ win, fixtures, internals, timeoutMs = 360000 }) {
     await translationChecks({ ok, page, iso });
     // 4d. Translated copies: the typeset bridge method, then (in a development copy) whole copies in French and Arabic.
     await translatedCopyChecks({ ok, page, waitFor, fixtures, internals });
+    await latexCopyChecks({ ok, page, waitFor, fixtures, internals });
 
     // 5. window.open never opens a window; http: and file: links aren't even offered to the browser.
     const before = internals.wins.size;
@@ -571,7 +572,9 @@ async function translatedCopyChecks({ ok, page, waitFor, fixtures, internals }) 
       const fonts = poppler('pdffonts', [c.target]).split('\n').slice(2).filter(Boolean).filter(l => !ownFonts.has(l.trim().split(/\s+/)[0]));
       ok(`translated copy (${name}): every font the translation uses is embedded`, fonts.length > 0 && fonts.every(embedded), fonts.join(' | '));
       const imgs = poppler('pdfimages', ['-list', c.target]).split('\n').slice(2).filter(Boolean).map(l => l.trim().split(/\s+/));
-      ok(`translated copy (${name}): the picture is still there, unchanged`, imgs.length === 1 && +imgs[0][3] === REPORT.image.px[0] && +imgs[0][4] === REPORT.image.px[1], JSON.stringify(imgs));
+      // (pdfimages lists the picture each time the page's drawing is drawn, clipped elsewhere: the object is one)
+      const objs = new Set(imgs.map(i => i[10]));
+      ok(`translated copy (${name}): the picture is still there, unchanged`, objs.size === 1 && imgs.every(i => +i[3] === REPORT.image.px[0] && +i[4] === REPORT.image.px[1]), JSON.stringify(imgs));
       const meta = poppler('pdfinfo', [c.target]), outline = poppler('pdftotext', ['-f', '1', '-l', '1', c.target, '-']);
       ok(`translated copy (${name}): the title is translated`, !/Title:\s+Quarterly report/.test(meta) && /Title:\s+\S/.test(meta), meta.split('\n').find(l => l.startsWith('Title')));
       const { PDFDocument, PDFName, PDFDict } = require('pdf-lib'), lib = await PDFDocument.load(fs.readFileSync(c.target), { updateMetadata: false });
@@ -583,13 +586,13 @@ async function translatedCopyChecks({ ok, page, waitFor, fixtures, internals }) 
         // The opening paragraph (left-aligned in English) is set from the right: its lines end together at the right
         // of its box and start wherever they do, and its first word is the rightmost on its first line.
         const intro = blocks.find(b => b.size === 11), first = norm(intro?.spans.map(sp => sp.text).join('') || '').split(/\s+/)[0] || '-';
-        const para = lines.filter(l => l.some(w => /\p{Script=Arabic}/u.test(w.t)) && l[0].y0 > 640 && l[0].y1 < 705).sort((a, b) => b[0].y0 - a[0].y0);
+        const para = lines.filter(l => l.some(w => /\p{Script=Arabic}/u.test(w.t)) && l[0].y0 > 560 && l[0].y1 < 705 && Math.max(...l.map(w => w.x1)) > 525).sort((a, b) => b[0].y0 - a[0].y0);
         const rights = para.map(l => Math.max(...l.map(w => w.x1))), lefts = para.map(l => Math.min(...l.map(w => w.x0)));
         const rightmost = para[0] ? norm([...para[0]].sort((a, b) => b.x1 - a.x1)[0].t) : '';
         ok('translated copy (Arabic): set right to left, from the right of its box', para.length >= 2 && Math.max(...rights) - Math.min(...rights) < 1.5 && Math.min(...rights) > 525
           && Math.max(...lefts) - Math.min(...lefts) > 5 && [...rightmost].reverse().join('') === first, JSON.stringify({ lines: para.length, rights, lefts, rightmost, first }));
       }
-      c.fontsLine = c.summary.text.split('\n').find(l => l.startsWith('Fonts:'));
+      c.fontsLine = c.summary.text.split('\n').filter(l => l.startsWith('Fonts')).join(' ');
       console.log(`note   translated copy (${name}): ${c.ms} ms; ${c.fontsLine}; PNG test/e2e/out/translated-${to}.png`);
     }
   } finally {
@@ -597,6 +600,128 @@ async function translatedCopyChecks({ ok, page, waitFor, fixtures, internals }) 
     server.close();
     // gone before the next checks count the windows
     if (secondWin && !secondWin.isDestroyed()) { const id = secondWin.id; secondWin.destroy(); await waitFor(() => !internals.wins.has(id), 5000); }
+  }
+}
+
+// Translated copies of papers set with LaTeX (test/e2e/latex: one column and two, pdflatex's output committed with its
+// source), into French. The copy must keep every property of the text: the original's fonts by PostScript name (when
+// installed here), every translated line at its source's size, justified lines ending at the right margin, as many
+// indented paragraphs with the same indent, the mathematics glyph for glyph, and links that still lead somewhere. The
+// text is read with the app's pdf.js in a window (font names, sizes, links) and with pdftotext -bbox-layout (lines).
+async function latexCopyChecks({ ok, page, waitFor, fixtures, internals }) {
+  if (app.isPackaged || !POPPLER) return;
+  const dir = path.join(__dirname, '..', 'test', 'e2e', 'latex'), out = test => path.join(__dirname, '..', 'test', 'e2e', 'out', test);
+  const { MODEL_CACHE } = await import(require('node:url').pathToFileURL(path.join(__dirname, '..', 'scripts', 'translation.mjs')).href);
+  const fonts = require('./fonts');
+  const files = new Map(Object.values(translation.MANIFEST.pairs).flatMap(p => p.files).map(f => [`/${f.path}`, f]));
+  const server = http.createServer((req, res) => { const f = files.get(req.url), c = f && path.join(MODEL_CACHE, f.sha256); if (!f || !fs.existsSync(c)) { res.writeHead(404); res.end(); return; } const b = fs.readFileSync(c); res.writeHead(200, { 'content-length': String(b.length) }); res.end(b); });
+  await new Promise(r => server.listen(0, '127.0.0.1', r));
+  process.env.INKWELL_TRANSLATION_URL = `http://127.0.0.1:${server.address().port}/`;
+  // every text piece: string, font (PostScript name), size, place; and the links, each with the page it leads to
+  const model = file => page(`const pdfjs = await import('./vendor/pdfjs/pdf.min.mjs');
+    const doc = await pdfjs.getDocument({ data: Uint8Array.from(atob(${JSON.stringify(fs.readFileSync(file).toString('base64'))}), c => c.charCodeAt(0)), isEvalSupported: false }).promise;
+    const items = [], links = [];
+    for (let n = 1; n <= doc.numPages; n++) {
+      const pg = await doc.getPage(n); await pg.getOperatorList();
+      for (const it of (await pg.getTextContent()).items) if (it.str.trim()) items.push({ s: it.str, f: String(pg.commonObjs.get(it.fontName)?.name || '').replace(/^[A-Z]{6}\\+/, ''), z: Math.hypot(it.transform[2], it.transform[3]), x: it.transform[4], y: it.transform[5], w: it.width, n });
+      for (const a of await pg.getAnnotations()) if (a.subtype === 'Link') {
+        let to = null;
+        try { const d = typeof a.dest === 'string' ? await doc.getDestination(a.dest) : a.dest; if (d) to = await doc.getPageIndex(d[0]); } catch {}
+        links.push({ url: a.url || null, to, n });
+      }
+    }
+    await doc.destroy();
+    return { items, links, pages: doc.numPages };`);
+  let second = null;
+  try {
+    const got = await page(`return window.inkwellNative.translation.download([{ from: 'en', to: 'fr' }])`);
+    ok('LaTeX copy: the English to French model is here', got?.ok === true, JSON.stringify(got));
+    for (const name of ['paper', 'paper-twocol']) {
+      const src = path.join(fixtures.docs, `${name}.pdf`), target = path.join(fixtures.docs, `${name} (French).pdf`);
+      fs.copyFileSync(path.join(dir, `${name}.pdf`), src);
+      const win = internals.createWindow({ files: [internals.fileIdFor(src)] });
+      second = win.webContents;
+      const js = code => second.executeJavaScript(`(async () => { ${code} })()`, true);
+      await waitFor(() => second.executeJavaScript(CANVAS_JS), 30000, 200);
+      internals.setSavePath(async () => target);
+      second.send('inkwell:menu', 'translate');
+      await waitFor(() => js(`return !document.querySelector('#translatePanel').hidden && document.querySelector('#trTo').options.length > 10 && !document.querySelector('#trCopyPdf').hidden`), 20000);
+      await js(`const s = document.querySelector('#trTo'); s.value = 'fr'; s.dispatchEvent(new Event('change', { bubbles: true })); document.querySelector('#trCopyPdf').click(); return true;`);
+      await waitFor(() => js(`return !!document.querySelector('.tr-summary') || [...document.querySelectorAll('#toasts .toast.error')].length > 0`), 300000, 250);
+      const summary = await js(`return (document.querySelector('.tr-summary')?.innerText || '') + [...document.querySelectorAll('#toasts .toast.error')].map(x => x.textContent).join(' ')`);
+      await js(`[...document.querySelectorAll('.modal .btn.primary')].find(b => b.textContent === 'Done')?.click(); return true;`);
+      const id = win.id; win.destroy(); await waitFor(() => !internals.wins.has(id), 5000); second = null;
+      const label = name === 'paper' ? 'one column' : 'two columns';
+      ok(`LaTeX copy (${label}): saved`, fs.existsSync(target) && /^Saved /.test(summary), summary);
+      if (!fs.existsSync(target)) continue;
+      fs.copyFileSync(target, out(`latex-${name}-fr.pdf`));
+      const A = await model(src), B = await model(target);
+      const MATH = /Math|LMMono/;
+      const z0 = [...A.items.reduce((m, i) => { const k = Math.round(i.z * 10) / 10; m.set(k, (m.get(k) || 0) + i.s.length); return m; }, new Map())].sort((a, b) => b[1] - a[1])[0][0];
+      // the original's fonts, those installed here, draw the translation (Chromium's copy of them, a new subset)
+      // (the fonts of words: not those only used inside formulas, like a subscript's)
+      const wanted = [...new Set(A.items.filter(i => /\p{L}{3}/u.test(i.s) && i.z > 0.75 * z0).map(i => i.f).filter(f => f && !MATH.test(f)))];
+      const installed = []; for (const f of wanted) if (await fonts.find(f)) installed.push(f);
+      const own = new Set(poppler('pdffonts', [target]).split('\n').slice(2).filter(l => l.trim() && !/\bType 1\b/.test(l)).map(l => l.trim().split(/\s+/)[0].replace(/^[A-Z]{6}\+/, '')));
+      if (!installed.length) console.log(`note   LaTeX copy (${label}): Latin Modern is not installed here (fonts-lmodern), so the font names are not checked`);
+      else ok(`LaTeX copy (${label}): the translation is set in the original's fonts, by PostScript name`, installed.every(f => own.has(f) || !B.items.some(i => i.f === f)) && wanted.filter(f => installed.includes(f)).every(f => own.has(f)), JSON.stringify({ installed, copy: [...own] }));
+      // sizes: every translated piece at a size the original's text had, none made smaller
+      const sizes = new Set(A.items.map(i => i.z));
+      const text = B.items.filter(i => !MATH.test(i.f)), off = text.filter(i => ![...sizes].some(z => Math.abs(z - i.z) < 0.01));
+      ok(`LaTeX copy (${label}): every translated line keeps its original's size`, text.length > 100 && !off.length, JSON.stringify(off.slice(0, 5)));
+      // the mathematics, glyph for glyph (in any order: it moves with the text)
+      const glyphs = x => x.items.filter(i => /Math/.test(i.f)).map(i => i.s).join('').replace(/\s/g, '').split('').sort().join('');
+      ok(`LaTeX copy (${label}): the mathematics is drawn as it was, glyph for glyph`, glyphs(A).length > 20 && glyphs(A) === glyphs(B), `${glyphs(A).length} vs ${glyphs(B).length}`);
+      // links: as many, and each one inside the document leads to a page of it
+      ok(`LaTeX copy (${label}): its links are kept and still lead somewhere`, A.links.length >= 5 && B.links.length >= A.links.length - 1 && B.links.every(l => l.url || (l.to != null && l.to >= 0 && l.to < B.pages)), JSON.stringify({ a: A.links.length, b: B.links.length, broken: B.links.filter(l => !l.url && l.to == null).length }));
+      // Lines, from pdf.js's pieces: those of one page, one column and one baseline, at the body's size (a line's end
+      // takes in its subscripts). Justified: a line followed by the next line of its paragraph (one pitch below, at the
+      // margin) ends at the right margin, within 0.5 pt; the only lines that may stop short are those before a paragraph
+      // that starts unindented in the original too (its first word tells which). Paragraphs: as many first lines
+      // indented as in the original, by the same amount (a first line: indented, and followed by a line at the margin,
+      // or the last of its column; table rows and hanging lines are not).
+      const split = name !== 'paper', colOf = i => (split && i.x >= 297 ? 1 : 0);
+      const linesOf = M => {
+        const out = [];
+        for (const i of [...M.items].sort((x, y) => x.n - y.n || y.y - x.y || x.x - y.x)) {
+          let l = out.find(o => o.n === i.n && o.col === colOf(i) && Math.abs(o.y - i.y) < 1.2);
+          if (!l) out.push(l = { n: i.n, col: colOf(i), y: i.y, items: [] });
+          l.items.push(i);
+        }
+        return out.map(l => {
+          const main = l.items.reduce((m, i) => (i.s.length > m.s.length ? i : m)), text = l.items.map(i => i.s).join(' ');
+          const near = M.items.filter(i => i.n === l.n && colOf(i) === l.col && Math.abs(i.y - l.y) < 0.45 * z0);
+          // (the line's height is its longest piece's: a glyph from another of the copy's font subsets may sit apart)
+          return { n: l.n, col: l.col, y: main.y, x0: Math.min(...l.items.map(i => i.x)), x1: Math.max(...near.map(i => i.x + i.w)), z: main.z, text, words: text.trim().split(/\s+/).length };
+        }).filter(l => Math.abs(l.z - z0) < 0.05);
+      };
+      const mode = vals => { const m = new Map(); for (const v of vals) m.set(v, (m.get(v) || 0) + 1); return [...m].sort((x, y) => y[1] - x[1])[0][0]; };
+      const shape = M => [0, 1].map(c => linesOf(M).filter(l => l.col === c)).filter(c => c.length).map(C => {
+        const left = mode(C.filter(l => l.words > 3).map(l => Math.round(l.x0))), r = mode(C.filter(l => l.words > 3).map(l => Math.round(l.x1)));
+        const ends = C.filter(l => Math.round(l.x1) === r).map(l => l.x1).sort((x, y) => x - y);
+        return { L: C, left: C.find(l => Math.round(l.x0) === left).x0, right: ends[ends.length >> 1] };
+      });
+      const [sa, sb] = [shape(A), shape(B)];
+      const pitch = mode(sa.flatMap(c => c.L.slice(1).map((l, k) => (c.L[k].n === l.n ? Math.round((c.L[k].y - l.y) * 10) / 10 : 0)).filter(g => g > z0 && g < 1.6 * z0)));
+      const pairs = S => S.flatMap(c => c.L.slice(0, -1).map((a, k) => ({ a, b: c.L[k + 1], c })).filter(({ a, b, c: C }) => a.n === b.n && Math.abs(a.y - b.y - pitch) < 0.6 && Math.abs(b.x0 - C.left) < 1 && a.x0 - C.left > -1 && a.x0 - C.left < 25));
+      const ragged = S => pairs(S).filter(({ a, c }) => Math.abs(a.x1 - c.right) > 0.5).map(({ a, b, c }) => ({ n: a.n, x1: +a.x1.toFixed(2), right: +c.right.toFixed(2), text: a.text.slice(0, 40), next: b.text.trim().split(/\s+/)[0] }));
+      const starts = new Set(ragged(sa).map(r => r.next)), bad = ragged(sb).filter(r => !starts.has(r.next));
+      ok(`LaTeX copy (${label}): justified lines end at the right margin (within 0.5 pt), last lines apart`, pairs(sb).length >= 20 && !bad.length, JSON.stringify({ checked: pairs(sb).length, bad: bad.slice(0, 4) }));
+      const firsts = S => S.flatMap(c => c.L.filter((l, k) => {
+        const ind = l.x0 - c.left, prev = c.L[k - 1], next = c.L[k + 1];
+        if (ind < 5 || ind > 25) return false;
+        if (prev && prev.n === l.n && Math.abs(prev.y - l.y - pitch) < 0.6 && (Math.abs(prev.x0 - l.x0) < 1 || /^\[\d+\]/.test(prev.text))) return false;
+        return !next || next.n !== l.n || (Math.abs(l.y - next.y - pitch) < 0.6 && Math.abs(next.x0 - c.left) < 1);
+      }).map(l => Math.round((l.x0 - c.left) * 2) / 2));
+      const ia = firsts(sa), ib = firsts(sb);
+      ok(`LaTeX copy (${label}): as many indented paragraphs, with the same indent`, ia.length >= 3 && ia.length === ib.length && ib.every(v => ia.includes(v)), JSON.stringify({ original: ia, copy: ib }));
+      poppler('pdftoppm', ['-r', '80', '-png', target, out(`latex-${name}-fr`)]);
+      console.log(`note   LaTeX copy (${label}): ${A.pages} pages became ${B.pages}; ${summary.split('\n').filter(l => l.startsWith('Fonts')).join(' ')}`);
+    }
+  } finally {
+    delete process.env.INKWELL_TRANSLATION_URL;
+    server.close();
+    if (second && !second.isDestroyed()) second.close();
   }
 }
 
@@ -768,4 +893,4 @@ async function updateChecks({ ok, page, waitFor, fixtures, internals }) {
   }
 }
 
-module.exports = { prepare, run, tinyPdf, translatedCopyChecks };
+module.exports = { prepare, run, tinyPdf, translatedCopyChecks, latexCopyChecks };

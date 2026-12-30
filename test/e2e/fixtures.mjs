@@ -166,6 +166,8 @@ export async function buildFixtures() {
   writeFileSync(join(dir, 'forms.pdf'), await (await formsDoc()).save());
   writeFileSync(join(dir, 'photo.pdf'), await photoDoc());
   writeFileSync(join(dir, 'report.pdf'), await reportDoc());
+  // a paper set with LaTeX (pdflatex's output, committed with its source in test/e2e/latex)
+  writeFileSync(join(dir, 'latex-paper.pdf'), readFileSync(join(dir, '..', 'latex', 'paper.pdf')));
 }
 
 // A page with one large photo-like picture (soft gradients with grain, stored losslessly), for Reduce file size.

@@ -3,8 +3,11 @@
 // blocks with pdf-lib in place of the desktop app's hidden window (electron/typeset.js; electron/smoke.js makes real
 // copies in French and Arabic and checks them with poppler). The translations come from the real French to English
 // model in the model cache. Here: the button, the download question it shares with the panel, the progress card with
-// Stop, the name in the save dialog, the summary and Open the copy, the open document left as it was, and scanned pages.
+// Stop, the name in the save dialog, the summary and Open the copy, the open document left as it was, scanned pages,
+// and a paper set with LaTeX (test/e2e/latex) into French with the real English to French model: the original's fonts
+// asked for by PostScript name, every line at its original's size, justified, the mathematics and links kept.
 import { readFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
 import { join } from 'node:path';
 import { desktopBridge } from '../mocks.mjs';
 import { ROOT, sleep } from '../harness.mjs';
@@ -12,11 +15,30 @@ import { PAGE_HELPERS } from './30-comments.mjs';
 import { fetchModelPair } from '../../../scripts/translation.mjs';
 
 const q = s => JSON.stringify(s);
-const RESET = `localStorage.setItem('inkwell.translateTo', '"en"'); localStorage.setItem('inkwell.toolsPanel', 'false');\n`;
+const RESET = (to = 'en') => `localStorage.setItem('inkwell.translateTo', '"${to}"'); localStorage.setItem('inkwell.toolsPanel', 'false');\n`;
 const fixture = name => readFileSync(join(ROOT, 'test', 'e2e', 'fixtures', name));
 // The progress card's line of text, each time it changes.
 const WATCH = `window.__progress = []; new MutationObserver(() => { const s = document.querySelector('.tr-copy [role=status]');
   if (s && s.textContent !== window.__progress.at(-1)) window.__progress.push(s.textContent); }).observe(document.body, { subtree: true, childList: true, characterData: true }); true`;
+
+// Every piece of text of a PDF (string, font's PostScript name, size), and its links (each with the page it leads to).
+async function model(bytes) {
+  const pdfjs = await import('pdfjs-dist/legacy/build/pdf.mjs');
+  const doc = await pdfjs.getDocument({ data: new Uint8Array(bytes), isEvalSupported: false, verbosity: 0 }).promise;
+  try {
+    const items = [], links = [];
+    for (let i = 1; i <= doc.numPages; i++) {
+      const pg = await doc.getPage(i); await pg.getOperatorList();
+      for (const it of (await pg.getTextContent()).items) if (it.str.trim()) items.push({ s: it.str, f: String(pg.commonObjs.get(it.fontName)?.name || '').replace(/^[A-Z]{6}\+/, ''), z: Math.hypot(it.transform[2], it.transform[3]) });
+      for (const a of await pg.getAnnotations()) if (a.subtype === 'Link') {
+        let to = null;
+        try { const d = typeof a.dest === 'string' ? await doc.getDestination(a.dest) : a.dest; if (d) to = await doc.getPageIndex(d[0]); } catch {}
+        links.push({ url: a.url || null, to });
+      }
+    }
+    return { items, links, pages: doc.numPages };
+  } finally { await doc.destroy(); }
+}
 
 // The text of each page of a PDF, read with pdf.js in Node.
 async function pagesText(bytes) {
@@ -31,7 +53,8 @@ async function pagesText(bytes) {
 
 export async function run(b, t) {
   const { ev, waitFor, open } = b;
-  await fetchModelPair({ from: 'fr', to: 'en' });   // the real model, into the model cache (once)
+  await fetchModelPair({ from: 'fr', to: 'en' });   // the real models, into the model cache (once)
+  await fetchModelPair({ from: 'en', to: 'fr' });
   const calls = name => ev(`window.__native.calls.filter(c => c[0] === ${q(name)})`);
   const toasts = () => ev(`[...document.querySelectorAll('#toasts .toast')].map(x => x.textContent).join(' | ')`);
   const exported = async () => Buffer.from(await ev('Array.from(window.__native.exported || [])'));
@@ -39,8 +62,8 @@ export async function run(b, t) {
     t.ok(`translated copy: ${label}: no console errors`, b.errors.length === 0, b.errors.join(' | '));
     const csp = await ev('window.__csp'); t.ok(`translated copy: ${label}: no CSP violations`, csp.length === 0, csp.join(' | '));
   };
-  const desktop = async (doc, models) => {
-    await open('app/index.html', { before: RESET + desktopBridge({ ready: [doc], models }) + PAGE_HELPERS });
+  const desktop = async (doc, models, to = 'en') => {
+    await open('app/index.html', { before: RESET(to) + desktopBridge({ ready: [doc], models }) + PAGE_HELPERS });
     await waitFor(`document.querySelectorAll('#pages .page').length > 0 && !!document.querySelector('#pages .page canvas')`, 30000);
     await ev(`window.__native.fire('menu', 'translate')`);
     await waitFor(`!document.querySelector('#translatePanel').hidden && document.querySelector('#trTo').options.length > 10 && !document.querySelector('#trCopyPdf').hidden`, 20000);
@@ -131,8 +154,33 @@ export async function run(b, t) {
   await ev(`[...document.querySelectorAll('.modal .sheet-foot .btn')].find(x => x.textContent === 'Done').click()`);
   await clean('scanned pages');
 
+  // ---- a LaTeX paper into French: its own fonts, sizes, justified lines, mathematics and links
+  await desktop('latex-paper', ['en_fr'], 'fr');
+  await ev(`document.querySelector('#trCopyPdf').click()`);
+  await summary();
+  const lx = await dialogOf('.tr-summary');
+  const A = await model(fixture('latex-paper.pdf')), B = await model(await exported());
+  const fontCalls = (await calls('translation.font')).map(c => c[1]);
+  const installed = createRequire(import.meta.url)('../../../electron/fonts.js');
+  const body = [...A.items.reduce((m, i) => m.set(+i.z.toFixed(1), (m.get(+i.z.toFixed(1)) || 0) + i.s.length), new Map())].sort((x, y) => y[1] - x[1])[0][0];
+  const words = [...new Set(A.items.filter(i => /\p{L}{3}/u.test(i.s) && !/Math|Mono/.test(i.f) && i.z > 0.75 * body).map(i => i.f))];   // (not a formula's subscripts)
+  const here = []; for (const f of words) if (await installed.find(f)) here.push(f);
+  t.ok('translated copy (LaTeX): each original font is asked for by its PostScript name, and the summary names them',
+    words.every(f => fontCalls.includes(f)) && here.every(f => new RegExp(`Fonts as in the original: [^\n]*\\b${f}\\b`).test(lx?.text)), JSON.stringify({ words, here, fontCalls, text: lx?.text }));
+  const blocks = await ev(`window.__native.typeset.flatMap(r => r.pages.flatMap(p => p.blocks.map(b => ({ size: b.size, align: b.align, nowrap: !!b.nowrap }))))`);
+  const sizes = new Set(A.items.map(i => +i.z.toFixed(3)));
+  t.ok('translated copy (LaTeX): every line is set at a size the original has, one line per block, justified lines filled',
+    blocks.length > 50 && blocks.every(b => [...sizes].some(z => Math.abs(z - b.size) < 0.01) && b.nowrap) && blocks.filter(b => b.align === 'fill').length > 20, JSON.stringify({ blocks: blocks.length, fill: blocks.filter(b => b.align === 'fill').length, odd: blocks.filter(b => ![...sizes].some(z => Math.abs(z - b.size) < 0.01)).slice(0, 3) }));
+  const glyphs = m => m.items.filter(i => /Math/.test(i.f)).map(i => i.s).join('').replace(/\s/g, '').split('').sort().join('');
+  t.ok('translated copy (LaTeX): the mathematics is drawn as it was, glyph for glyph', glyphs(A).length > 20 && glyphs(A) === glyphs(B), `${glyphs(A).length} vs ${glyphs(B).length}`);
+  t.ok('translated copy (LaTeX): the links are kept and lead to pages of the copy', B.links.length >= A.links.length - 1 && B.links.every(l => l.url || (l.to != null && l.to < B.pages)), JSON.stringify({ a: A.links.length, b: B.links }));
+  t.ok('translated copy (LaTeX): the English is gone', !/\b(cache keeps|the origin|we will)\b/i.test(B.items.filter(i => !/Math|Mono/.test(i.f)).map(i => i.s).join(' ')));
+  await b.screenshot('translate-copy-latex');
+  await ev(`[...document.querySelectorAll('.modal .sheet-foot .btn')].find(x => x.textContent === 'Done').click()`);
+  await clean('LaTeX paper');
+
   // ---- not in the web edition, which cannot set pages
-  await open('app/index.html', { before: RESET + PAGE_HELPERS });
+  await open('app/index.html', { before: RESET() + PAGE_HELPERS });
   await waitFor(`document.querySelectorAll('#pages .page').length > 0`);
   await sleep(300);
   t.ok('translated copy: without the desktop app the button stays hidden', await ev(`document.querySelector('#trCopyPdf').hidden`));

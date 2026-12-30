@@ -13,6 +13,7 @@ const appMenu = require('./menu');
 const updater = require('./updater');
 const translation = require('./translation');
 const typeset = require('./typeset');
+const fonts = require('./fonts');
 
 const SMOKE = process.env.INKWELL_SMOKE_TEST === '1' || process.argv.includes('--smoke-test');
 const APP_ID = 'io.github.nexussin.inkwell';
@@ -889,6 +890,8 @@ function registerIpc() {
   on('inkwell:translation-cancel', win => translation.cancel(win.id));
   handle('inkwell:translation-model', (_win, _st, pair, ...extra) => { noExtra(extra); return translation.model(translation.checkPair(pair)); });
   handle('inkwell:translation-remove', (_win, _st, lang, ...extra) => { noExtra(extra); return translation.remove(translation.checkLang(lang)); });
+  // An installed font, by the PostScript name a PDF gives it (fonts.js): a translated copy draws its text in it.
+  handle('inkwell:translation-font', (_win, _st, name, ...extra) => { noExtra(extra); return fonts.find(name); });
   // A translated copy's pages: the page sends where each block of translated text goes, as data; typeset.js checks it,
   // writes it as HTML and prints it in a hidden window with no scripts and no network.
   handle('inkwell:translation-typeset', (win, _st, req, ...extra) => {

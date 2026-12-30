@@ -1,0 +1,86 @@
+% The text of the translated-copy fixtures (paper.tex, one column; paper-twocol.tex, two columns): justified paragraphs
+% with indents, a two-line heading, inline and display mathematics with an equation number, a booktabs table, a
+% figure, an algorithm in a ruled box, inline code, a footnote, run-in labels, references with hanging indents and links.
+\begin{abstract}
+How much memory should a small web cache give to each kind of file? A cache that keeps only recent pages can miss
+large files that are asked for again and again, while one that keeps large files can push out many small ones. We
+describe a rule that changes the share of each kind during a day and compare it with a fixed split on recorded traffic.
+\end{abstract}
+
+\section{Introduction}
+A web cache keeps copies of files close to the people who read them. Each request is answered from the cache when
+the file is there, and from the origin server otherwise. When the cache is full, it removes a file to make room for
+the new one. This is \emph{eviction}, and we call the part of memory set aside for one kind of file its \textbf{share}.
+
+A single share can be enough when the traffic is steady. For each hour $h$, the number of requests $R_h$ answered
+from the cache and the number $M_h$ sent on to the origin are counted, and a cache starts at $s = 1$ with the previous
+direction $d_{\mathrm{prev}} = 0$ as described by Lindqvist~\cite{thesis}. The test server runs release
+\texttt{4c21a9e} of the proxy~\cite{source,thesis}.\footnote{The release is the one installed on the test server in March.}
+
+Giving more memory to large files can save many trips to the origin. It can also slow down pages made of many small
+files if the large ones take most of the room, so the choice of the shares matters for every kind of traffic we study.
+
+\noindent\textit{Q1.} When does keeping large files cost more than it saves on the network?
+
+\noindent\textit{Q2.} Does changing the shares during a day beat a fixed split or a carefully chosen constant share?
+
+\section{Measuring the cost of a miss\\ in a small web cache}
+Over a window $W$ of eight completed hours, the cache computes the share of requests it could not answer itself:
+\begin{equation}
+m_W = \frac{\sum_{h \in W} M_h}{\sum_{h \in W} (R_h + M_h)}.
+\label{eq:share}
+\end{equation}
+When $m_W$ is high, the cache sends much of its traffic to the origin, and Equation~\eqref{eq:share} suggests
+giving more room to the files that miss. Table~\ref{tab:policies} lists the rules we compare, and
+Figure~\ref{fig:bars} shows the rate measured on four days.
+
+\begin{table}[h]
+\centering
+\caption{Eviction rules. Only the adaptive rule changes its shares during a day.}
+\label{tab:policies}
+\begin{tabular}{lll}
+\toprule
+Rule & Large files get & Tuned on \\
+\midrule
+Recent & Nothing apart & No parameter \\
+Fixed & Same $s$ all day & $s \in \{1, 2, 4, 8\}$ \\
+Adaptive & Updated & $\theta \in \{5\%, 10\%\}$ \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{figure}[h]
+\centering
+\begin{tikzpicture}
+\fill[blue!60!black] (0,0) rectangle (0.6,1.6); \fill[blue!60!black] (1,0) rectangle (1.6,1.0);
+\fill[blue!60!black] (2,0) rectangle (2.6,2.0); \fill[blue!60!black] (3,0) rectangle (3.6,0.7);
+\draw (-0.2,0) -- (3.8,0);
+\end{tikzpicture}
+\caption{Share of requests sent on to the origin on four days.}
+\label{fig:bars}
+\end{figure}
+
+Each update follows the rule in the box below. A larger share is allowed only when the other kinds could spare the
+memory while keeping two files each.
+
+\medskip\noindent\rule{\linewidth}{0.8pt}\par\smallskip
+{\small\begin{tabbing}
+\quad\=\quad\=\kill
+\textbf{if} fewer than four hours were busy \textbf{then} $d \leftarrow -1$\\
+\textbf{else if} $m_W > \theta$ \textbf{then} $d \leftarrow 1$\\
+\textbf{if} $d = d_{\mathrm{prev}}$ \textbf{then} $s \leftarrow \min(16, \max(1, 2^d s))$
+\end{tabbing}}
+\noindent\rule{\linewidth}{0.8pt}\medskip
+
+We will measure our own baseline for each day on one machine. The cost of a miss covers the trip to the origin,
+the time spent waiting for it and the memory used while it is on its way. We also measure how long pages take to
+load, since fewer misses can still leave some pages waiting longer than before.
+
+\begin{thebibliography}{9}
+\bibitem{source} Proxy contributors. A small caching proxy for teaching networks. Source code, release
+\texttt{4c21a9e}, 2026. \url{https://example.org/proxy/small-cache}.
+\bibitem{thesis} Maria Lindqvist. \emph{Adaptive memory shares for caches on small machines}. PhD thesis,
+University of Examples, 2025. doi:10.1000/182.
+\bibitem{uts} Peter Example and others. A day of traffic: a benchmark for web caches. In \emph{Proceedings of the
+Workshop on Caching and Networks}, pages 235--250, 2007.
+\end{thebibliography}

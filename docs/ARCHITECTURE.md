@@ -13,7 +13,8 @@ src/            the app: index.html, styles.css, app.js (one ES module), voice-w
                 translate-worker.js (translation), vendor/ (generated, not committed)
 electron/       main.js (main process), preload.js (the bridge below), updater.js (updates from GitHub Releases),
                 translation.js and translation-models.json (the translation models, downloaded when first needed),
-                typeset.js (sets a translated copy's pages in a hidden window)
+                typeset.js (sets a translated copy's pages in a hidden window), fonts.js (installed fonts by
+                PostScript name, for translated copies)
 build/          icons and installer resources used by electron-builder
 installer/      install wizards: linux/install.sh (with wizard.py, its setup window, and inkwell-pdf.thumbnailer),
                 windows/install.ps1
@@ -50,8 +51,12 @@ type TypesetStyle = { face: number; family: string; generic: 'serif' | 'sans-ser
                                                     // face: an index into fonts, or -1; family: an installed family,
                                                     // letters, digits and spaces only, or ''; weight 100-900; color #rrggbb
 type TypesetBlock = { x: number; y: number; w: number; size: number; line: number;   // points, from the page's top left
-  align: 'left' | 'right' | 'center' | 'justify'; dir: 'ltr' | 'rtl'; rot: number; indent: number;   // rot: degrees
-  style: TypesetStyle; spans: { text: string; style?: TypesetStyle }[] };            // text is text, never markup
+  align: 'left' | 'right' | 'center' | 'justify' | 'fill'; dir: 'ltr' | 'rtl'; rot: number; indent: number;
+                                                      // rot: degrees; fill: justified to both edges, its last line too
+  nowrap?: boolean;                                   // one line, never broken
+  style: TypesetStyle; spans: { text: string; style?: TypesetStyle; w?: number }[] };
+                                                      // text is text, never markup; w: a box of that width (points)
+                                                      // that holds its text unbroken (a label, a formula's place)
 
 interface InkwellNative {
   platform: 'linux' | 'win32' | 'darwin';
@@ -124,6 +129,10 @@ interface InkwellNative {
     typeset(req: { lang: string; pages: { w: number; h: number; blocks: TypesetBlock[] }[]; fonts: { bytes: Uint8Array }[] }): Promise<Uint8Array>;
                                                       // a translated copy's pages printed to PDF, one for each page, at
                                                       // its size (at most 25 pages and 64 fonts a call)
+    font(name: string): Promise<{ name: string; bytes: Uint8Array } | null>;
+                                                      // the installed font with this PostScript name ("LMRoman10-Regular"),
+                                                      // or the same family and style by a looser name; one face of a
+                                                      // collection; TrueType or OpenType only, at most 32 MB; null if none
   };
 }
 ```
@@ -292,53 +301,95 @@ comments list and All tools, one at a time. The PDF is never changed.
 Save translated copy, in the Translate panel, writes a new PDF in the panel's To language (from its From language, or
 the one detected in the document) and leaves the open document as it was. It uses the same models, and asks the same
 question before a download. "translated copy" in `src/app.js` does the reading and the layout; the desktop app sets
-the text. The web edition cannot set pages, so it shows no button (it has no Translate at all).
+the text. The web edition cannot set pages, so it shows no button (it has no Translate at all). The aim is a copy
+whose text has every property of the original's (font, size, colour, alignment, indents, line pitch, the space
+between paragraphs) in the new language; the copy may have more or fewer pages for it.
 
 - **The pages.** The document as it stands (`buildPdf()`) is read twice: by pdf.js for its text, and by pdf-lib for
   its content. The text-showing operations (the content-stream reader of Edit text, `textRuns`, which also reports
-  the rules, boxes and pictures a page paints) are matched with pdf.js's text by place. Pages whose only text is
-  invisible (rendering mode 3, the layer recognition lays over a scan) and pages with no text are kept as they are;
-  so is text that clips a picture (modes 4 to 7), which would otherwise change what is drawn. The summary lists them.
-- **Blocks.** Lines split into chunks at wide gaps and at rules or cell edges; chunks stack into blocks when they
-  continue one another (`trBlocks`): never across a column gap, a table cell or a rule, not after a line that ended
-  early or before a new list item, and not between table rows. Each block has its box, size, line spacing, alignment,
-  first-line indent, colour, font and turn. A block is translated whole; words in another font or colour go to
-  Bergamot as `<span class="sN">` in its HTML mode, which puts each tag around the words they became (`trTidy` joins
-  a phrase split around a small word and drops stray tags). A block of numbers only is not translated.
-- **Fonts** (`trFontFor`), for each block and each styled run in it: the PDF's own embedded font when it is TrueType
-  or OpenType with a Unicode character map and has a glyph, with an outline, for every character of the
-  translation (subset fonts rarely do); missing name, OS/2 or post tables are added, and the browser's font sanitiser
-  must accept it. Otherwise the family the PDF font names ("ABCDEF+Calibri-Bold" is Calibri, bold), or a font that
-  stands in for it (Carlito, Liberation, Arimo, Tinos), if one installed draws every character: measured against a
-  generated font that has every code point as an empty glyph, so a missing character measures nothing. Otherwise a
-  generic serif, sans-serif or monospace in the same weight and slant, where Chromium picks a font for each script.
-- **Layout** (`trFit`, `trRoom`). Each block is measured in the page, in a box whose inherited styles are reset, with
-  the same CSS the hidden window prints. It keeps its size if it fits its box; else it is made smaller, down to 65%;
-  then it may take free room directly below it (down to the next text, rule, box or picture, or the foot of the
-  frame it is in); else smaller again. A one-line block (a heading, a label, a cell) may first use the room to its
-  side, within its cell or column. Pages where text ended up under 80% of its size are listed. A paragraph set from
-  the start of its lines is set from the start in a right-to-left translation, with the headings and list items
-  beside it; other single lines keep their side of the page.
+  the rules, boxes and pictures a page paints) are matched with pdf.js's text by place, which gives each piece its
+  exact size, colour, font program and PostScript name. Each page is then one of: **flowing** (running text in one or
+  two columns: the usual document), **fixed** (forms, slides, posters, free-placed boxes: text that does not run in
+  columns), a **scan** (its only text is invisible, rendering mode 3) or **empty**, which are kept as they are. Text
+  that clips a picture (modes 4 to 7) stays as it is. The summary lists what was kept.
+- **Reading a flowing document** (`trStructure`, `trElements`). The body size and line pitch are the document's most
+  common ones. Running heads and footers repeat at the same place on most pages (`trFurniture`); page numbers in
+  them are noticed. Two columns are found from the gap between them (`trGutter`, `trColumns`); a page whose columns
+  cannot be told apart is read with the document's gutter. The frame (top, bottom, columns) is the pages' usual one.
+  On each page, **bands** are what moves whole: tables (ruled, or a grid of boxes with cells), figures (pictures and
+  drawings, with their labels), display mathematics (lines mostly in math fonts, set in, or set in and ending in an
+  equation number at the margin), code (lines in a typewriter face, not the rest of an address broken off the line
+  above) and rules on their own. The rest is **paragraphs** (`trParagraphs`, `trParaShape`): their alignment
+  (justified, with a last line that may stop short; left, right or centred), first-line indent, hanging indent with
+  its label ("[12]", "1.", "RQ1." when set apart), line pitch, headings (kept with what follows) and captions. A
+  paragraph that runs on past the foot of a column or page joins the one that carries it on (`trContinues`), so the
+  translation sees whole sentences.
+- **Formulas and code stay as drawn.** In a paragraph, a run in a math or typewriter font, with its sub- and
+  superscripts, digits and operators and a bracket it opened, is an **atom**: Bergamot gets an `<img class="aN">`
+  placeholder (HTML mode), the layout a box of the atom's width, and the copy the original glyphs (below).
+  Citations and references to numbered things ("[1, 2]", "(3)", "Table 1"'s "1": links with no letters) go to the
+  model as plain text, which it keeps in place, and get their links back after (`trRelink`); a code in a look of its
+  own ("RQ2." in italics) travels as a placeholder. Other words in another font, colour or link are
+  `<span class="sN">`; `trTidy` joins a phrase split around a small word and drops stray tags. A paragraph whose
+  placeholders do not all come back once is translated piece by piece between its atoms. A word split by a hyphen
+  at a line's end is joined again unless the document's other words show it is a hyphenated pair.
+- **Fonts** (`trFontFor`), for each look: the PDF's own embedded font when it is TrueType or OpenType, has a Unicode
+  character map and draws every character of the translation; otherwise the font installed on this computer with
+  the same PostScript name (subset prefix dropped: `translation.font`, `electron/fonts.js`: `fc-list` on Linux, the
+  name tables of the Windows font folders on Windows); otherwise the same family and style by a looser name
+  ("LMRoman10" is "LM Roman 10"), or a known stand-in (Computer Modern for Latin Modern, Liberation for
+  Times/Helvetica/Arial, Carlito for Calibri); otherwise a generic face in the same weight and slant. A font counts
+  only if it draws every character of the text, measured against a generated font that has every code point as an
+  empty glyph. The summary names every original font and what its text got ("Fonts as in the original: …", "Fonts in
+  place of the original's: …"). Chromium embeds OpenType (CFF) fonts as Type 3 with their PostScript names.
+- **Layout: flowing pages** (`trSetLines`, `trPlace`). Every paragraph is set at its exact size, line pitch, width,
+  indents and alignment in a box in the page (inherited styles reset, the CSS the hidden window prints), and read
+  back line by line: the words of each line with their fonts and links, and where each atom lands. Nothing is made
+  smaller. Lines go into the frame one after another, column by column, onto new pages of the original pages' size
+  and margins (`trNewPage`): a page may break between any two lines, but not after a paragraph's first line or after
+  a heading; space between paragraphs is the original's. Bands move whole; a table's cells are set again in their
+  columns (numbers set to the right or centred as they were), wrap inside their cell, and the row grows, its rules
+  moving with it. Footnotes go to the foot of the copy's page where their own page's text begins. Running heads and footers repeat on every
+  new page, with page numbers counted again. Links get new boxes over their words; destinations (bookmarks, internal
+  links, named destinations) move to where their text went (`trRemapDests`). Each line is sent to be printed alone
+  (`nowrap`, `fill` for a justified line other than a paragraph's last), so what was measured is what prints.
+- **Kept glyphs.** Each flowing source page becomes a form with no text (`trCleanFlowPage`), and the copy's pages draw
+  pieces of it, each clipped to a box and moved: atoms, bands, rules. The glyphs inside those pieces are written
+  again, glyph for glyph, as text-showing operations in the original font, matrix, spacing and colour
+  (`trEmitRun`), each once, so the copy's text is found once when searched or copied.
+- **Layout: fixed pages** (`trCopyPage`). Blocks are translated where they stand, at their size (never smaller); a
+  block may take the free room below it and beside it, within its column, cell or frame. Text that still does not fit
+  runs past its place at full size, and the summary lists those pages.
 - **The old words** leave the page's content as in Edit text (`rewriteStreams`: forms drawn by the page are copied
   for that use), then the file is purged of what nothing uses any more. Pictures, drawings, backgrounds,
-  annotations, links and form fields are not touched. The structure tree is removed, since it describes text that is
-  no longer drawn. The title (document information and XMP), the bookmarks and `/Lang` are translated or set.
-- **Setting the text** (`electron/typeset.js`). The page sends each page's blocks as data, eight pages at a time,
+  annotations and form fields are not touched. The structure tree is removed, since it describes text that is no
+  longer drawn. The title (document information and XMP), the bookmarks and `/Lang` are translated or set.
+- **Setting the text** (`electron/typeset.js`). The page sends the pages' lines as data, a few pages at a time,
   through `translation.typeset`. Main checks every field (ranges, lists, a family-name pattern, sizes, counts),
   writes the HTML itself, with every piece of text escaped, and prints it in a hidden window: no preload, JavaScript
   off, sandboxed, no permissions, devtools off, its own in-memory session (`inkwell-typeset`) that answers one
   `app://typeset/<random>` address with the HTML and refuses every other request but `data:` (the fonts). The HTML
   carries `default-src 'none'; style-src 'unsafe-inline'; font-src data:; img-src 'none'`, in a header and a meta tag.
   Each page is a `<section>` of the page's size with a named `@page` rule; `printToPDF` (no margins, no background)
-  gives a PDF with real, selectable text and its fonts embedded. Chromium shapes the text (joined Arabic, Devanagari),
-  lays out right-to-left lines and breaks lines by each language's rules. The page draws each printed page over its
-  original page, in its crop box, so the page's turn and crop box apply to it as to the rest of the page.
+  gives a PDF with real, selectable text and its fonts embedded. Chromium sets a line's baseline on a whole CSS pixel,
+  so each block sits on a whole pixel and a translation carries the rest. Chromium shapes the text (joined Arabic,
+  Devanagari), lays out right-to-left lines and breaks lines by each language's rules. The page draws each printed
+  page over its page of the copy, in its crop box.
 - **Tests.** `88-translate-copy` (mock bridge: its typeset draws with pdf-lib) checks the button, the download
-  question, progress and Stop, the save name, the summary, the open document left as it was, and scanned pages. The
+  question, progress and Stop, the save name, the summary, the open document left as it was, scanned pages, and the
+  LaTeX paper below translated into French with the real model (fonts asked for by PostScript name and named in the
+  summary, every line at an original size and on one line, justified lines, the mathematics glyph for glyph, links).
+  `test/e2e/latex` holds a paper set with pdflatex (`body.tex` in `paper.tex`, one column, and `paper-twocol.tex`, two
+  columns; the PDFs are committed, rebuilt with `pdflatex` twice): justified paragraphs with indents, a two-line
+  heading, inline and display mathematics with an equation number, a booktabs table, a figure, an algorithm in a ruled
+  box, inline `\texttt`, a footnote, run-in labels, references with hanging labels, a URL and internal links. The
   smoke test checks typeset's refusals and escaping, then makes copies of the report in `test/e2e/fixtures.mjs` in
-  French and Arabic with the real models and reads them back with poppler-utils (gone and present words, every word
-  in its column, cell or caption, embedded fonts, the picture, bookmarks, `/Lang`, right to left). It renders page 1
-  of each to `test/e2e/out/translated-fr.png` and `translated-ar.png`.
+  French and Arabic and of both LaTeX papers in French with the real models, and reads them back with pdf.js and
+  poppler-utils: the original's fonts by PostScript name, every translated line at its original's size (within
+  0.01 pt), justified lines ending at the right margin (within 0.5 pt) except paragraphs' last lines, as many indented
+  first lines with the same indent, the mathematics glyph for glyph, links that lead to pages, and for the report its
+  words in their columns, cells and captions, the picture, bookmarks, `/Lang` and right to left. It renders the copies
+  to `test/e2e/out/` (`translated-fr.png`, `translated-ar.png`, `latex-paper-fr-*.png`, `latex-paper-twocol-fr-*.png`).
 
 ## Saved annotations
 

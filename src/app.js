@@ -1423,7 +1423,9 @@ function textRuns(ctx, node, bytes, std, opts = {}) {
           const end = mulM(mulM([sc, 0, 0, g.size, 0, g.Ts], Tm), g.ctm);
           const flat = Math.abs(trm[1]) < 1e-3 * Math.abs(trm[0]) && Math.abs(trm[2]) < 1e-3 * Math.abs(trm[3]) && trm[0] > 0 && trm[3] > 0;
           runs.push({ op: o.op, args: a, start: o.start, end: o.end, x0: trm[4], y0: trm[5], x1: end[4], y1: end[5], size: Math.hypot(trm[2], trm[3]), flat,
-            fill: g.fill.slice(), style: f?.style || fontStyleOf(''), ok: !!f?.ok, Tr: g.Tr, adv, sc, sk, actual: spelled(), font: f });
+            fill: g.fill.slice(), style: f?.style || fontStyleOf(''), ok: !!f?.ok, Tr: g.Tr, adv, sc, sk, actual: spelled(), font: f,
+            // what drawing it again needs (a translated copy re-emits formulas and figures' text glyph by glyph)
+            ...(gfx ? { tm: trm, tfs: g.size, Tc: g.Tc, Tw: g.Tw, fontRef: g.font ? fontsDict?.get(PDFName.of(g.font)) : null } : {}) });
           break;
         }
         case 'm': case 'l': if (gfx && a.length >= 2) path.push([num(a[0]), num(a[1])]); break;
@@ -5901,20 +5903,21 @@ localModelsP.then(() => {
   if (toolsOpen) renderToolsPanel();
 });
 
-/* ---------- translated copy: the document again, in another language, in its own layout and fonts ---------- */
-// Save translated copy writes a new PDF whose pages say what the open document says, in the chosen language, where
-// it said it and as it looked. Each page's text is gathered into blocks (paragraphs, headings, table cells, list
-// items, captions, headers and footers), each with its box, size, line spacing, alignment, colour, font and turn
-// (trBlocks); a block is translated whole, its bold, italic and coloured words kept where Bergamot's HTML mode can
-// place them (trTranslateBlocks); the old words are taken out of the page's content, forms included (rewriteStreams,
-// as Edit text does), and pictures, drawings, annotations, links and form fields stay as they were. Each block is
-// measured here, made smaller when it does not fit its box (down to TRC.min of its size, then into free room below
-// it, then smaller still: trFit), and the desktop app prints the blocks as HTML in a hidden window
-// (electron/typeset.js); each printed page is drawn over its original. Fonts (trFontFor): the PDF's own embedded font
-// when it has every character the block's translation needs, else the same family installed on this computer, else a
-// generic serif, sans-serif or monospace. The open document is never changed. A page whose only text is the hidden
-// layer over a scan is kept as it is, since translating hidden text would change nothing that can be seen.
-const TRC = { min: 0.65, small: 0.8, chunk: 8, slack: 0.985 };
+/* ---------- translated copy: the document again, in another language, with every property of its text ---------- */
+// Save translated copy writes a new PDF whose text says what the open document says, in the chosen language, in the
+// original's fonts, sizes, alignment, indents and line spacing. Pages of running text (reports, papers, books) are set
+// again and flow: each paragraph is translated whole and set at its own size, width, indents, alignment and pitch, in
+// its own typeface (the PDF's embedded font when it can draw the translation, else the same font installed on this
+// computer, found by PostScript name, else one that stands in for it, noted in the summary); a longer translation
+// pushes what follows down and onto new pages of the same size and margins (trFlowPage, trPlace). Formulas and code
+// are never translated or set again: inline ones travel as placeholders of their own width, and the original glyphs are
+// drawn there; display equations, algorithms, figures, tables (whose cells are translated) and rules move as whole
+// bands, clipped from the original page with its old words taken out. Running heads and footers come back on every
+// page, page numbers counted again; footnotes stay at the foot of their page; links, named destinations and bookmarks
+// follow their text. Pages that are designed rather than flowing (forms, slides, posters) are translated where they
+// stand, at full size (trCopyPage). The desktop app prints the lines in a hidden window (electron/typeset.js), and
+// each printed page is drawn over its page. The open document is never changed.
+const TRC = { chunk: 6, slack: 0.985 };
 // What one typeset request may hold (electron/typeset.js, LIMIT): pages go in batches that stay within it.
 const TR_LIMIT = { blocks: 4000, spans: 20000, chars: 2000000, fonts: 64, blockSpans: 400, blockText: 20000 };
 const TR_RTL = new Set(['ar', 'fa', 'he', 'ur', 'ug']);
@@ -5934,7 +5937,7 @@ function trItems(tc, runs) {
     if (!it.str || !it.transform) continue;
     const [a, b, c, d, e, f] = it.transform, len = Math.hypot(a, b), s = Math.hypot(c, d) || len;
     if (!(s > 0) || !(len > 0) || !Number.isFinite(e) || !Number.isFinite(f)) continue;
-    out.push({ str: it.str, x: e, y: f, ux: a / len, uy: b / len, w: Math.max(0, it.width || 0), s, rtl: it.dir === 'rtl', runs: [], main: null });
+    out.push({ str: it.str, x: e, y: f, ux: a / len, uy: b / len, w: Math.max(0, it.width || 0), s, size: s, rtl: it.dir === 'rtl', runs: [], main: null });
   }
   const R = runs.map(r => { const dx = r.x1 - r.x0, dy = r.y1 - r.y0, L = Math.hypot(dx, dy); return { r, L, ux: L > 1e-6 ? dx / L : null, uy: L > 1e-6 ? dy / L : null }; });
   for (const it of out) {
@@ -5959,7 +5962,7 @@ function trItems(tc, runs) {
 
 const trHex = rgbArr => '#' + rgbArr.map(c => Math.round(clamp(c, 0, 1) * 255).toString(16).padStart(2, '0')).join('');
 // A piece's look, as a key that tells styled words apart: font, colour.
-const trLook = it => { const f = it.main?.font; return `${f?.fd ? trFontId(f.fd) : 'std:' + (f?.base || '')}|${trHex(it.main?.fill || [0, 0, 0])}`; };
+const trLook = it => { const f = it?.main?.font; return `${f?.fd ? trFontId(f.fd) : 'std:' + (f?.base || '')}|${trHex(it?.main?.fill || [0, 0, 0])}`; };
 const trFontIds = new WeakMap(); let trFontSeq = 0;
 const trFontId = fd => { let id = trFontIds.get(fd); if (!id) trFontIds.set(fd, id = 'f' + (++trFontSeq)); return id; };
 
@@ -6422,17 +6425,75 @@ function trFamilyCovers(job, fam, weight, italic, text) {
   }
   return true;
 }
-// The font for a run of translated text drawn in a given PDF font: { face (an embedded font's job index, or -1),
-// family, generic, weight, italic, color, kind: 'own' | 'installed' | 'generic' }.
+
+
+// Installed fonts that stand in for a PDF font, by PostScript name, when the font itself is not on this computer:
+// Computer Modern's successor Latin Modern, the base 14 fonts' metric twins, Calibri's and Cambria's.
+function trStandIns(ps) {
+  const [fam, sty = ''] = ps.split(/[-,]/, 2), s = sty.toLowerCase(), b = /bold|black|heavy|semibold/.test(s), i = /italic|oblique|it$/.test(s);
+  const pick = (r, bd, it, bi) => (b && i ? bi : b ? bd : i ? it : r);
+  const cm = /^CM(R|BX|TI|SL|SS|SSBX|SSI|TT|CSC|BXTI)(\d+)$/.exec(ps);
+  if (cm) {
+    const n = +cm[2], k = { R: 'LMRoman#-Regular', BX: 'LMRoman#-Bold', TI: 'LMRoman#-Italic', SL: 'LMRomanSlant#-Regular', SS: 'LMSans#-Regular', SSBX: 'LMSans#-Bold', SSI: 'LMSans#-Oblique', TT: 'LMMono#-Regular', CSC: 'LMRomanCaps#-Regular', BXTI: 'LMRoman#-BoldItalic' }[cm[1]];
+    return [n, 10, 12, 9, 8].map(x => k.replace('#', x));
+  }
+  const lm = /^LM(Roman|Sans|Mono|RomanSlant|RomanCaps|RomanDemi|SansDemiCond)(\d+)-(.+)$/.exec(ps);
+  if (lm) return [10, 12, 9, 8, 7, 17].filter(x => x !== +lm[2]).map(x => `LM${lm[1]}${x}-${lm[3]}`);
+  const F = fam.replace(/(PS)?MT$/, '').replace(/[ _]/g, '').toLowerCase();
+  if (/^(helvetica|arial)/.test(F)) return [pick('ArialMT', 'Arial-BoldMT', 'Arial-ItalicMT', 'Arial-BoldItalicMT'), pick('LiberationSans', 'LiberationSans-Bold', 'LiberationSans-Italic', 'LiberationSans-BoldItalic'), pick('NimbusSans-Regular', 'NimbusSans-Bold', 'NimbusSans-Italic', 'NimbusSans-BoldItalic'), pick('Arimo', 'Arimo-Bold', 'Arimo-Italic', 'Arimo-BoldItalic')];
+  if (/^times/.test(F)) return [pick('TimesNewRomanPSMT', 'TimesNewRomanPS-BoldMT', 'TimesNewRomanPS-ItalicMT', 'TimesNewRomanPS-BoldItalicMT'), pick('LiberationSerif', 'LiberationSerif-Bold', 'LiberationSerif-Italic', 'LiberationSerif-BoldItalic'), pick('NimbusRoman-Regular', 'NimbusRoman-Bold', 'NimbusRoman-Italic', 'NimbusRoman-BoldItalic'), pick('Tinos', 'Tinos-Bold', 'Tinos-Italic', 'Tinos-BoldItalic')];
+  if (/^courier/.test(F)) return [pick('CourierNewPSMT', 'CourierNewPS-BoldMT', 'CourierNewPS-ItalicMT', 'CourierNewPS-BoldItalicMT'), pick('LiberationMono', 'LiberationMono-Bold', 'LiberationMono-Italic', 'LiberationMono-BoldItalic'), pick('NimbusMonoPS-Regular', 'NimbusMonoPS-Bold', 'NimbusMonoPS-Italic', 'NimbusMonoPS-BoldItalic')];
+  if (/^calibri/.test(F)) return [pick('Carlito', 'Carlito-Bold', 'Carlito-Italic', 'Carlito-BoldItalic')];
+  if (/^cambria/.test(F)) return [pick('Caladea-Regular', 'Caladea-Bold', 'Caladea-Italic', 'Caladea-BoldItalic')];
+  return [];
+}
+// An installed font by PostScript name, loaded for measuring: { name (for CSS), ps, bytes, chars } or null.
+async function trInstalled(job, ps) {
+  if (!/^[A-Za-z0-9][A-Za-z0-9._+-]{0,126}$/.test(ps) || typeof native?.translation?.font !== 'function') return null;
+  if (job.installed.has(ps)) return job.installed.get(ps);
+  const p = (async () => {
+    try {
+      const r = await native.translation.font(ps); if (!r?.bytes) return null;
+      const sf = sfntRead(r.bytes), chars = sf && sfntChars(sf.tables); if (!chars?.size) return null;
+      const name = `inkwell-inst-${job.installed.size}`, face = new FontFace(name, r.bytes);
+      await face.load(); document.fonts.add(face); job.loaded.push(face);
+      return { name, ps: r.name, bytes: r.bytes, chars };
+    } catch (e) { console.warn('installed font not usable', ps, e?.message); return null; }
+  })();
+  job.installed.set(ps, p);
+  return p;
+}
+// The font for a run of translated text drawn in a given PDF font. In this order: the PDF's own embedded font, when it
+// has every character; the same font installed (by PostScript name, the subset prefix taken off); a font that stands
+// in for it; the family by name through the browser; a generic serif, sans-serif or monospace. Each choice is noted
+// for the summary. Returns { face, family, generic, weight, italic, color, kind }.
 async function trFontFor(job, ctx, it, text) {
-  const f = it?.main?.font, color = trHex(it?.main?.fill || [0, 0, 0]);
+  const f = it?.main?.font, color = trHex(it?.main?.fill || [0, 0, 0]), orig = trBase(f) || 'a standard font';
   const st = f?.style || fontStyleOf(''), generic = st.family === 'times' ? 'serif' : st.family === 'cour' ? 'monospace' : 'sans-serif';
+  const covers = chars => [...text].every(ch => /[\s\p{M}\p{Cf}]/u.test(ch) || chars.has(ch.codePointAt(0)));
+  const note = (kind, got) => { if (!job.fontNotes.has(orig)) job.fontNotes.set(orig, new Map()); job.fontNotes.get(orig).set(got, kind); };
   const own = await trEmbedded(job, ctx, f);
-  if (own && [...text].every(ch => /\s/u.test(ch) || own.chars.has(ch.codePointAt(0)))) return { face: own, family: '', generic, weight: 400, italic: false, color, kind: 'own' };
+  if (own && covers(own.chars)) { note('own', orig); return { face: own, family: '', generic, weight: 400, italic: false, color, kind: 'own' }; }
+  if (f?.base) {
+    for (const [k, ps] of [orig, ...trStandIns(orig)].entries()) {
+      const face = await trInstalled(job, ps);
+      if (face && covers(face.chars)) { note(k ? 'stand-in' : 'exact', face.ps); return { face, family: '', generic, weight: 400, italic: false, color, kind: k ? 'stand-in' : 'exact' }; }
+    }
+  }
   const fams = trFamilies(f?.base), weight = fams.weight === 400 && st.bold ? 700 : fams.weight, italic = fams.italic || st.italic;
-  for (const fam of fams.list) if (trFamilyCovers(job, fam, weight, italic, text)) return { face: null, family: fam, generic, weight, italic, color, kind: 'installed' };
+  for (const fam of fams.list) if (trFamilyCovers(job, fam, weight, italic, text)) { note('family', fam); return { face: null, family: fam, generic, weight, italic, color, kind: 'family' }; }
+  note('generic', generic);
   return { face: null, family: '', generic, weight, italic, color, kind: 'generic' };
 }
+async function trFlowFonts(job, ctx, q) {
+  q.fonts = new Map();
+  const by = new Map();
+  for (const p of q.out) if (!p.atom) by.set(p.look ?? q.look, (by.get(p.look ?? q.look) || '') + p.text); else if (p.atom.word) for (const w of p.atom.word) by.set(w.look, (by.get(w.look) || '') + w.text);
+  if (!by.has(q.look)) by.set(q.look, '');
+  if (q.label) by.set(q.label.look, (by.get(q.label.look) || '') + q.label.text);
+  for (const [k, text] of by) q.fonts.set(k, await trFontFor(job, ctx, q.lookItem.get(k) || q.lines[0].items[0], text));
+}
+
 // The CSS a font choice is drawn with. electron/typeset.js writes the same declarations (fontCss), so what is measured
 // here is what is printed there.
 function trApplyFont(el, ft) {
@@ -6460,15 +6521,11 @@ function trMeasure(host, B, size, width, base = false) {
   if (base) { out.base = (B.marker.getBoundingClientRect().bottom - r.top) * 0.75; B.marker.remove(); }
   return out;
 }
-// The size a block's translation is set at: its own if it fits its box, else smaller, down to TRC.min of it; then, at
-// that size, as much of the free room below it as it needs; else smaller again. Returns { size, base }.
+// A block's translation keeps its size. It may take the room beside it (one line) and below it (down to the next thing
+// drawn); what still does not fit is listed in the summary, never made smaller.
 function trFit(host, B, room) {
-  const S = B.size, H0 = B.n * B.pitch + 0.5, fits = (s, H) => trMeasure(host, B, s, room.w).h <= H;
-  const largest = (lo, hi, H) => { if (fits(hi, H)) return hi; if (!fits(lo, H)) return null; for (let i = 0; i < 9; i++) { const m = (lo + hi) / 2; if (fits(m, H)) lo = m; else hi = m; } return lo; };
-  let size = largest(S * TRC.min, S, H0);
-  if (size === null) size = largest(Math.max(1, S * 0.15), S * TRC.min, H0 + Math.max(0, room.below)) ?? Math.max(1, S * 0.15);
-  const base = trMeasure(host, B, S, room.w, true).base;   // the first line's box keeps the top it had at the original size
-  return { size, base };
+  const S = B.size, H0 = B.n * B.pitch + 0.5, h = trMeasure(host, B, S, room.w).h;
+  return { size: S, base: trMeasure(host, B, S, room.w, true).base, over: h > H0 + Math.max(0, room.below) + 0.5 };
 }
 // The room a block may use: its own width, or for a one-line block (whose box is only as wide as its words) up to the
 // next thing beside it on that line, within its table cell or frame; and how far below it nothing is drawn.
@@ -6506,25 +6563,11 @@ function trRoom(B, blocks, gfx, page) {
 
 // ---- one page
 
-// Reads a page of the copy being made, translates its blocks and lays them out. Returns what typeset needs for it,
-// and notes for the summary. `lib`/`pg`: the pdf-lib copy, whose content loses the old words here.
-async function trCopyPage(job, pdfPage, pg, i) {
-  const ctx = job.lib.context, note = job.notes;
-  const bytes = pageContentBytes(ctx, pg.node);
-  if (!bytes) { note.unread.push(i); return null; }
-  const runs = textRuns(ctx, pg.node, bytes, await stdFonts(), { gfx: true });
-  const items = trItems(await pdfPage.getTextContent(), runs);
+// A page that is designed rather than flowing (a form, a slide, a poster): its blocks are translated and set where they
+// stand, at their own size. Returns what typeset needs for it; its content loses the old words here.
+async function trCopyPage(job, P) {
+  const ctx = job.lib.context, note = job.notes, { pg, bytes, runs, items, gfx, cb, crop, i } = P;
   const visible = items.filter(it => it.main && it.main.Tr < 3 && it.str.trim());
-  const hidden = items.filter(it => it.main && (it.main.Tr === 3 || it.main.Tr === 7) && /\p{L}/u.test(it.str));
-  if (!visible.some(it => /\p{L}/u.test(it.str))) {
-    if (hidden.length) note.scans.push(i); else if (!items.some(it => /\p{L}/u.test(it.str))) note.empty.push(i); else note.stuck.push(i);
-    return null;
-  }
-  if (items.some(it => it.main && it.main.Tr >= 4 && it.main.Tr !== 7 && /\p{L}/u.test(it.str))) note.clips.push(i);
-  if (items.some(it => !it.main && /\p{L}/u.test(it.str))) note.stuck.push(i);
-  const cb = pg.getCropBox(), crop = { x0: cb.x, y0: cb.y, x1: cb.x + cb.width, y1: cb.y + cb.height };
-  const big = cb.width * cb.height * 0.85;
-  const gfx = (runs.gfx || []).filter(g => (g.x1 - g.x0) * (g.y1 - g.y0) < big && g.x1 > crop.x0 && g.x0 < crop.x1 && g.y1 > crop.y0 && g.y0 < crop.y1);
   const blocks = trBlocks(visible, gfx);
   if (job.autoFrom) {
     const lang = trDetect(blocks.map(B => B.text).join('\n'));
@@ -6553,7 +6596,6 @@ async function trCopyPage(job, pdfPage, pg, i) {
       fonts.set(k, await trFontFor(job, ctx, B.lookItem.get(k) || B.items[0], k === B.look ? B.outText : text));
     }
     const main = fonts.get(B.look);
-    for (const ft of fonts.values()) job.fonts[ft.kind]++;
     // a one-line block's alignment comes from where it sits: in its frame (a table cell), or on the page's text area
     if (!B.align) {
       const mid = (B.u0 + B.u1) / 2, l = page.textLeft, r = page.textRight;
@@ -6581,7 +6623,7 @@ async function trCopyPage(job, pdfPage, pg, i) {
     host.append(el);
     const room = trRoom(B, blocks, gfx, page), fit = trFit(host, B, room);
     el.remove();
-    if (fit.size < B.size * TRC.small) note.small.add(i);
+    if (fit.over) note.overflow.add(i);
     // the block's top left corner on the page: in its own frame (u along, v up), then turned back into page space
     const t = B.ang * Math.PI / 180, c = Math.cos(t), s = Math.sin(t), u = room.x, v = B.vTop + fit.base;
     const px = u * c - v * s, py = u * s + v * c;
@@ -6607,7 +6649,1241 @@ async function trCopyPage(job, pdfPage, pg, i) {
   return { w: cb.width, h: cb.height, blocks: specs, size };
 }
 
-// ---- the whole copy
+
+// ---- flowing pages: reading their structure
+
+// Fonts whose glyphs are mathematics (TeX's math italic, symbols and extension fonts, their OpenType successors, the
+// Symbol font) or code (typewriter faces). Text in them is never translated: it stays as the original glyphs.
+const MATH_FONT = /(Math|CMMI|CMSY|CMEX|CMBSY|MSAM|MSBM|EUFM|EUSM|EUEX|EURM|RSFS|ESINT|WASY|STMARY|MnSymbol|^Symbol|SymbolMT|TXSY|TXEX|PXSY|PXEX|TXMI|PXMI)/i;
+const MONO_FONT = /(Mono|CMTT|Courier|Consol|Menlo|Inconsolata|Cousine|SourceCodePro|FiraCode|LMTT|Typewriter)/i;
+const SYMBOLIC = /^[\s\d=+\-−–×·∗*/<>≤≥≠≈∼(),.:;|[\]{}!'′^_∞±→←↔∑∏∫√∂∇∈∉⊂⊆∪∩]*$/u;
+// A label that starts a paragraph of its own: [12], RQ1., 3., (a), a), ii., a bullet, a section number before a gap.
+const TR_LABEL = /^(\[\d+[a-z]?\]|[A-Z]{1,4}\d+[.:)]|\(?\d{1,3}[.)]|\(?[a-z][.)]|\(?[ivxlc]{1,5}[.)]|[•◦▪‣∙●○■□–—-])$/u;
+const SECTION_NO = /^(\d+(\.\d+)*\.?|[A-Z](\.\d+)*\.?)$/;
+const CAPTION = /^(Figure|Fig\.|Table|Tab\.|Algorithm|Listing|Abbildung|Tableau|Tabla)\s*\d/i;
+const URLISH = /\b(https?:\/\/\S+|www\.\S+|doi:\s?\S+|10\.\d{4,}\/\S+|[\w.+-]+@[\w-]+\.[\w.]+)/gi;
+
+const trBase = f => String(f?.base || '').replace(/^[A-Z]{6}\+/, '');
+function trClass(it) { const b = trBase(it.main?.font); return MATH_FONT.test(b) ? 'math' : MONO_FONT.test(b) ? 'mono' : 'text'; }
+const trBold = it => { const f = it.main?.font; return !!(f?.style?.bold || /bold|black|heavy|semibold/i.test(trBase(f))); };
+
+// The gap between two columns: a strip in the middle of the page that only a few lines cross (a title, a figure set
+// across both), with plenty of text on each side. null on a page of one column.
+function trGutter(items, crop) {
+  const its = items.filter(it => it.str.trim() && it.w > 0), W = crop.x1 - crop.x0;
+  if (its.length < 20) return null;
+  const lo = Math.floor(crop.x0 + 0.3 * W), hi = Math.ceil(crop.x1 - 0.3 * W), bins = new Array(hi - lo).fill(0);
+  for (const it of its) for (let x = Math.max(lo, Math.floor(it.x)); x < Math.min(hi, Math.ceil(it.x + it.w)); x++) bins[x - lo]++;
+  let best = null;
+  for (let a = 0; a < bins.length;) {
+    if (bins[a] > 0.04 * its.length) { a++; continue; }
+    let b = a; while (b < bins.length && bins[b] <= 0.04 * its.length) b++;
+    if (b - a >= 6 && (!best || b - a > best[1] - best[0])) best = [lo + a, lo + b];
+    a = b;
+  }
+  if (!best) return null;
+  const L = its.filter(it => it.x + it.w <= best[0] + 1), R = its.filter(it => it.x >= best[1] - 1);
+  if (L.length <= 0.3 * its.length || R.length <= 0.3 * its.length) return null;
+  // The columns run from the higher of the two columns' first full lines to the lower of their last ones; above and
+  // below that (a title, names set apart on one line) lines are whole.
+  const long = (side, w) => { const rows = new Map(); for (const it of side) { const k = Math.round(it.y / 2); rows.set(k, (rows.get(k) || 0) + it.w); } return [...rows].filter(([, sum]) => sum >= 0.5 * w).map(([k]) => k * 2); };
+  const lw = best[0] - Math.min(...L.map(it => it.x)), rw = Math.max(...R.map(it => it.x + it.w)) - best[1], ly = long(L, lw), ry = long(R, rw);
+  if (!ly.length || !ry.length) return null;
+  return [best[0], best[1], Math.min(Math.min(...ly), Math.min(...ry)) - 6, Math.max(Math.max(...ly), Math.max(...ry)) + 6];
+}
+// Lines: pieces on one baseline, left to right (in two columns, each column's own). A smaller piece just above or
+// below a line, beside its text (a subscript, an exponent, a footnote mark), joins that line.
+function trLines(items, gutter = null) {
+  const its = items.filter(it => it.str).sort((a, b) => b.y - a.y || a.x - b.x), lines = [];
+  const side = it => (!gutter || it.y < gutter[2] || it.y > gutter[3] ? 0 : it.x + it.w <= gutter[0] + 1 ? 1 : it.x >= gutter[1] - 1 ? 2 : 3);   // 3: across
+  for (const it of its) {
+    const ln = lines.slice(-8).find(l => Math.abs(l.y - it.y) <= 0.3 * Math.min(l.size0, it.size) && (!gutter || !it.str.trim() || l.side === 3 || side(it) === 3 || l.side === side(it)));
+    if (ln) { ln.items.push(it); if (it.str.trim() && side(it) === 3) ln.side = 3; } else lines.push({ y: it.y, size0: it.size, items: [it], side: it.str.trim() ? side(it) : 0 });
+  }
+  // a line that crosses the gutter takes in what was split off it on the same baseline (a title, a caption across both)
+  for (const l of lines.filter(x => x.side === 3)) for (const o of lines.filter(x => x !== l && x.side !== 3 && Math.abs(x.y - l.y) <= 0.3 * Math.min(x.size0, l.size0))) { l.items.push(...o.items); o.items = []; }
+  for (let k = lines.length - 1; k >= 0; k--) if (!lines[k].items.length) lines.splice(k, 1);
+  // a line's size: that of most of its letters (sizes a hair apart counted together), exactly as the page has it
+  const sizeOf = l => {
+    const n = new Map();
+    for (const it of l.items) { const k = Math.round(it.size * 10) / 10, e = n.get(k) || { count: 0, size: it.size }; e.count += Math.max(1, it.str.trim().length); n.set(k, e); }
+    return [...n.values()].sort((a, b) => b.count - a.count)[0].size;
+  };
+  for (const l of lines) l.size = sizeOf(l);
+  for (const l of [...lines].sort((a, b) => a.size - b.size)) {
+    const big = o => Math.max(...o.items.map(it => it.size));   // a line's largest glyphs: a formula's line has small ones too
+    const host = lines.find(o => o !== l && (!gutter || o.side === l.side || o.side === 3) && big(l) * 1.12 < big(o) && Math.abs(o.y - l.y) <= 0.75 * big(o)
+      && l.items.every(it => o.items.some(q => it.x <= q.x + q.w + 0.5 * o.size && it.x + it.w >= q.x - 0.5 * o.size)));
+    if (host) { host.items.push(...l.items); lines.splice(lines.indexOf(l), 1); }
+  }
+  for (const l of lines) {
+    l.items.sort((a, b) => a.x - b.x);
+    const ink = l.items.filter(it => it.str.trim());
+    l.x0 = Math.min(...ink.map(it => it.x)); l.x1 = Math.max(...ink.map(it => it.x + it.w));
+    l.text = ink.map(it => it.str).join(' ');
+    const chars = ink.flatMap(it => [...it.str.replace(/\s/g, '')].map(() => it));
+    l.math = chars.filter(it => it.cls === 'math' || (it.cls === 'text' && SYMBOLIC.test(it.str))).length / Math.max(1, chars.length);
+    l.mono = chars.filter(it => it.cls === 'mono').length / Math.max(1, chars.length);
+    l.bigop = ink.some(it => /Extension|CMEX/i.test(trBase(it.main?.font)) || /[∑∏∫⋃⋂]/.test(it.str));
+  }
+  return lines.filter(l => Number.isFinite(l.x0)).sort((a, b) => b.y - a.y);
+}
+
+// Text pieces of a line in chunks, split where a wide gap or a cell's side parts them (table cells, two names on one line).
+function trChunks(line, rules = []) {
+  const out = [];
+  let cur = null;
+  for (const it of line.items) {
+    if (!it.str.trim()) { if (cur) cur.items.push(it); continue; }
+    const gap = cur ? it.x - cur.x1 : 0;
+    const ruled = cur && rules.some(g => g.x1 - g.x0 <= 2 && g.x0 > cur.x1 - 0.5 && g.x1 < it.x + 0.5 && g.y0 < line.y + 0.5 * line.size && g.y1 > line.y);
+    if (!cur || gap > Math.max(1.0 * line.size, 4) || ruled) out.push(cur = { items: [], x0: it.x, x1: it.x + it.w, line });
+    cur.items.push(it); cur.x1 = Math.max(cur.x1, it.x + it.w);
+  }
+  for (const c of out) { while (c.items.length && !c.items.at(-1).str.trim()) c.items.pop(); c.text = c.items.map(it => it.str).join('').replace(/\s+/g, ' ').trim(); }
+  return out;
+}
+
+// Running heads and footers: the top or bottom line of a page, set apart from the text, that is a page number or comes
+// back at the same place on other pages (or, in a one-page document, sits at the very edge). They are set again on
+// every page of the copy, with the page numbers counted again.
+function trFurniture(pages) {
+  const cand = [];
+  for (const p of pages) {
+    const L = p.lines, H = p.crop.y1 - p.crop.y0;
+    if (L.length < 2) continue;
+    const [a, b] = [L[0], L[1]], [z, y] = [L.at(-1), L.at(-2)];
+    if (a.y > p.crop.y1 - 0.15 * H && a.y - b.y > 2.2 * a.size) cand.push({ p, line: a, top: true });
+    if (z.y < p.crop.y0 + 0.12 * H && y.y - z.y > 2.2 * z.size) cand.push({ p, line: z, top: false });
+  }
+  const key = c => c.line.text.replace(/\d+/g, '#').replace(/\s+/g, ' ');
+  for (const c of cand) {
+    const number = /^((page|p\.)\s*)?([\divxlc]{1,6})(\s*(of|\/)\s*\d+)?$/i.test(c.line.text.trim());
+    const again = cand.some(o => o !== c && o.p !== c.p && o.top === c.top && key(o) === key(c) && Math.abs(o.line.y - c.line.y) < 4);
+    const edge = pages.length === 1 && (c.top ? c.line.y > c.p.crop.y1 - 0.1 * (c.p.crop.y1 - c.p.crop.y0) : c.line.y < c.p.crop.y0 + 0.09 * (c.p.crop.y1 - c.p.crop.y0));
+    if (!number && !again && !edge) continue;
+    c.line.furniture = c.top ? 'head' : 'foot';
+    c.line.number = /\d/.test(c.line.text) ? +(/(\d+)(?!.*\d)/.exec(c.line.text)?.[1]) : null;
+    (c.top ? (c.p.heads ??= []) : (c.p.foots ??= [])).push(c.line);
+    c.p.lines.splice(c.p.lines.indexOf(c.line), 1);
+  }
+}
+
+// A page's columns: one, or two when many lines end before the middle and many start after it.
+// The value most of these are near (to the nearest point), exactly: the middle one of that group.
+function trUsual(vals) {
+  const g = new Map();
+  for (const v of vals) { const k = Math.round(v); if (!g.has(k)) g.set(k, []); g.get(k).push(v); }
+  const m = [...g.values()].sort((a, b) => b.length - a.length)[0].sort((a, b) => a - b);
+  return m[m.length >> 1];
+}
+// A column's right edge: where most of its long lines end (a line ending in a hyphen or a stop may hang past it).
+const trRightEdge = (lines, x0, x1) => { const long = lines.filter(l => l.x1 - l.x0 > 0.75 * (x1 - x0)); return long.length ? trUsual(long.map(l => l.x1)) : x1; };
+function trColumns(p) {
+  const L = p.lines.filter(l => l.text.length > 3);
+  if (p.gutter && L.length) {
+    const left = L.filter(l => l.x1 <= p.gutter[0] + 1), right = L.filter(l => l.x0 >= p.gutter[1] - 1);
+    if (left.length && right.length) return [left, right].map(side => { const x0 = Math.min(...side.map(l => l.x0)), x1 = Math.max(...side.map(l => l.x1)); return { x0, x1: trRightEdge(side, x0, x1) }; });
+  }
+  if (!L.length) return [{ x0: p.crop.x0 + 72, x1: p.crop.x1 - 72 }];
+  const x0 = Math.min(...L.map(l => l.x0)), x1 = Math.max(...L.map(l => l.x1)), mid = (x0 + x1) / 2;
+  const left = L.filter(l => l.x1 < mid - 4), right = L.filter(l => l.x0 > mid + 4);
+  if (left.length >= 0.3 * L.length && right.length >= 0.3 * L.length) {
+    return [{ x0: Math.min(...left.map(l => l.x0)), x1: Math.max(...left.map(l => l.x1)) }, { x0: Math.min(...right.map(l => l.x0)), x1: Math.max(...right.map(l => l.x1)) }];
+  }
+  // where most lines start (exactly: the middle one of those), unless that is well in from the leftmost text
+  const near = [...L.map(l => l.x0)].sort((a, b) => a - b), groups = new Map();
+  for (const v of near) { const k = Math.round(v); if (!groups.has(k)) groups.set(k, []); groups.get(k).push(v); }
+  const most = [...groups.values()].sort((a, b) => b.length - a.length)[0], at = most[most.length >> 1];
+  return [{ x0: at <= x0 + 2 ? at : x0, x1: trRightEdge(L, x0, x1) }];
+}
+
+// The parts of a page that keep their drawing and move as a whole: ruled regions (algorithms, code, tables, whose cells
+// are translated), display equations, figures, and lines of code. Each is { box: [x0, y0, x1, y1], lines, kind }.
+function trBands(p, body) {
+  const g = p.gfx, bands = [], used = new Set();
+  const inside = (l, b) => l.y > b[1] && l.y < b[3] && l.x0 >= b[0] - 2 && l.x1 <= b[2] + 2;
+  const hr = g.filter(r => r.y1 - r.y0 <= 1.6 && r.x1 - r.x0 >= 20).sort((a, b) => b.y0 - a.y0);
+  // ruled regions: rules of the same width, close above one another, with lines between them
+  const taken = new Set();
+  for (const r of hr) {
+    if (taken.has(r)) continue;
+    const chain = [r];
+    for (const s of hr) if (!taken.has(s) && s !== r && Math.abs(s.x0 - r.x0) < 4 && Math.abs(s.x1 - r.x1) < 4 && s.y0 < chain.at(-1).y0 && chain.at(-1).y0 - s.y0 < 12 * p.body) chain.push(s);
+    const box = [r.x0 - 1, chain.at(-1).y0 - 1.5, r.x1 + 1, r.y1 + 1.5], lines = body.filter(l => inside(l, box));
+    if (chain.length < 2 || !lines.length) continue;
+    for (const s of chain) taken.add(s);
+    const rows = lines.filter(l => trChunks(l, g).length >= 2);
+    bands.push({ kind: rows.length >= 2 ? 'table' : 'ruled', box, lines });
+    lines.forEach(l => used.add(l));
+  }
+  // a footnote's rule: short, low on the page, with smaller text under it
+  for (const r of hr) {
+    if (taken.has(r)) continue;
+    const under = body.filter(l => !used.has(l) && l.y < r.y0 && l.size < p.body * 0.95);
+    if (r.x1 - r.x0 < 0.45 * (p.cols.at(-1).x1 - p.cols[0].x0) && r.y0 < p.crop.y0 + 0.4 * (p.crop.y1 - p.crop.y0) && under.length && under.every(l => l.y < r.y0)) { p.footRule = r; taken.add(r); under.forEach(l => { l.footnote = true; }); }
+  }
+  // display equations: lines mostly of mathematics, not at the start of the text's lines, and their neighbours
+  // (at least one glyph in a math font: a line of digits, like the year a reference ends with, is text)
+  // Display mathematics: a line mostly in math fonts set in from its column's margin, one with a big operator, or one set
+  // in that ends in an equation number at the margin (words in a formula, like "median", make it look less mathematical)
+  const colOf = l => [...p.cols].reverse().find(c => l.x0 >= c.x0 - 2) || p.cols[0];
+  const inset = l => l.x0 > colOf(l).x0 + 1.5 * l.size;
+  const numbered = l => { const it = l.items.filter(o => o.str.trim()).at(-1); return !!it && /^\(\d+[a-z]?\)$/.test(it.str.trim()) && Math.abs(it.x + it.w - colOf(l).x1) < 3; };
+  const disp = body.filter(l => !used.has(l) && !l.footnote && l.items.some(it => it.cls === 'math') && ((l.math >= 0.5 && inset(l)) || (l.bigop && l.math >= 0.3) || (inset(l) && numbered(l))));
+  for (const l of disp) {
+    if (used.has(l)) continue;
+    const group = [l];
+    for (let more = true; more;) {
+      more = false;
+      for (const o of body) if (!used.has(o) && !group.includes(o) && group.some(q => Math.abs(q.y - o.y) < 1.8 * Math.max(q.size, o.size)) && (disp.includes(o) || /^\(\d+[a-z]?\)$/.test(o.text.trim()))) { group.push(o); more = true; }
+    }
+    group.forEach(o => used.add(o));
+    const its = group.flatMap(o => o.items.filter(it => it.str.trim()));
+    const box = [Math.min(...its.map(it => it.x)) - 1, Math.min(...its.map(it => it.y - 0.35 * it.size)), Math.max(...its.map(it => it.x + it.w)) + 1, Math.max(...its.map(it => it.y + 0.95 * it.size))];
+    for (const r of g) if (r.y0 >= box[1] - 2 && r.y1 <= box[3] + 2 && r.x0 >= box[0] - 2 && r.x1 <= box[2] + 2) { box[1] = Math.min(box[1], r.y0 - 0.5); box[3] = Math.max(box[3], r.y1 + 0.5); }
+    bands.push({ kind: 'math', box, lines: group });
+  }
+  // figures: pictures, forms and drawings (what is not a rule), with the text inside them (labels in a chart)
+  const shapes = g.filter(r => !hr.includes(r) && !(r.x1 - r.x0 <= 1.6 && r.y1 - r.y0 >= 10 && bands.some(b => b.kind === 'table')) && !bands.some(b => r.x0 >= b.box[0] - 1 && r.x1 <= b.box[2] + 1 && r.y0 >= b.box[1] - 1 && r.y1 <= b.box[3] + 1) && (r.x1 - r.x0) * (r.y1 - r.y0) > 30);
+  const figs = [], gapX = 3 * p.body;
+  const close = (a, b) => (a[0] < b[2] + gapX && a[2] > b[0] - gapX && a[1] < b[3] + 6 && a[3] > b[1] - 6);   // side by side on a shared band, or near
+  for (const r of shapes) figs.push([r.x0, r.y0, r.x1, r.y1]);
+  for (let merged = true; merged;) {
+    merged = false;
+    for (let a = 0; a < figs.length && !merged; a++) for (let b = a + 1; b < figs.length; b++) {
+      if (!close(figs[a], figs[b])) continue;
+      const [A, B] = [figs[a], figs[b]];
+      figs[a] = [Math.min(A[0], B[0]), Math.min(A[1], B[1]), Math.max(A[2], B[2]), Math.max(A[3], B[3])]; figs.splice(b, 1); merged = true; break;
+    }
+  }
+  for (const f of figs) for (const r of hr) if (!taken.has(r) && r.y0 > f[1] - 4 && r.y1 < f[3] + 4 && Math.min(r.x1, f[2]) - Math.max(r.x0, f[0]) > 0.5 * (f[2] - f[0])) { f[0] = Math.min(f[0], r.x0); f[2] = Math.max(f[2], r.x1); f[1] = Math.min(f[1], r.y0); f[3] = Math.max(f[3], r.y1); taken.add(r); }
+  for (const f of figs) {
+    // a box behind lines of running text (a shaded paragraph) is not a figure
+    const lines = body.filter(l => !used.has(l) && inside(l, f));
+    if (lines.length >= 2 && lines.every(l => l.text.length > 40)) continue;
+    lines.forEach(l => used.add(l));
+    // a grid of boxes with rows of cells in it is a table (its cells are translated), not a picture
+    const rows = lines.filter(l => trChunks(l, g).length >= 2);
+    bands.push({ kind: rows.length >= 2 ? 'table' : 'figure', box: [f[0] - 0.5, f[1] - 0.5, f[2] + 0.5, f[3] + 0.5], lines });
+  }
+  // code: lines in a typewriter face from end to end; not the rest of an address or a name in that face that the line
+  // above, ending in it, broke off (that line's paragraph goes on)
+  const above = l => body.filter(o => o !== l && o.y > l.y && o.y - l.y < 1.6 * l.size && o.x0 < l.x1 && o.x1 > l.x0).sort((a, b) => a.y - b.y)[0];
+  const brokenOff = l => { const it = above(l)?.items.filter(o => o.str.trim()).at(-1); return !!it && it.cls === 'mono' && above(l).mono < 0.9; };
+  for (const l of body) if (!used.has(l) && !l.footnote && l.mono > 0.9 && l.text.length > 1 && !brokenOff(l)) {
+    used.add(l);
+    const its = l.items.filter(it => it.str.trim());
+    bands.push({ kind: 'code', box: [l.x0 - 1, Math.min(...its.map(it => it.y - 0.35 * it.size)), l.x1 + 1, Math.max(...its.map(it => it.y + 0.95 * it.size))], lines: [l] });
+  }
+  // a rule drawn across the text on its own (not a fraction's bar, an underline or a table's), which moves with it
+  for (const r of hr) {
+    if (taken.has(r) || bands.some(b => r.x0 >= b.box[0] - 2 && r.x1 <= b.box[2] + 2 && r.y0 >= b.box[1] - 2 && r.y1 <= b.box[3] + 2)) continue;
+    if (body.some(l => r.y0 > l.y - 0.45 * l.size && r.y0 < l.y + l.size && r.x0 < l.x1 && r.x1 > l.x0)) continue;
+    bands.push({ kind: 'rule', box: [r.x0 - 0.5, r.y0 - 0.5, r.x1 + 0.5, r.y1 + 0.5], lines: [] });
+  }
+  // neighbouring code lines are one block
+  return { bands: trMergeBands(bands.filter(b => b.kind !== 'code'), bands.filter(b => b.kind === 'code')), used };
+}
+function trMergeBands(bands, code) {
+  code.sort((a, b) => b.box[3] - a.box[3]);
+  for (const c of code) {
+    const prev = bands.find(b => b.kind === 'code' && b.box[1] - c.box[3] < 0.9 * (c.lines[0].size) * 1.6 && b.box[1] >= c.box[3] - 1 && Math.abs(b.box[0] - c.box[0]) < 30);
+    if (prev) { prev.box = [Math.min(prev.box[0], c.box[0]), Math.min(prev.box[1], c.box[1]), Math.max(prev.box[2], c.box[2]), Math.max(prev.box[3], c.box[3])]; prev.lines.push(...c.lines); } else bands.push(c);
+  }
+  return bands;
+}
+
+// Paragraphs from a column's lines, top to bottom. A line starts a new paragraph when the line above ended short of
+// the margin, when it is indented past the paragraph's left edge, when it starts with a label, when the space above it
+// is wider than the line spacing, when its size changes, or when a heading's style ends.
+function trParagraphs(p, lines, col) {
+  const paras = [];
+  const looks = l => trLook(l.items.find(it => it.str.trim()) || l.items[0]);
+  const wholeLook = l => { const k = new Set(l.items.filter(it => /\p{L}/u.test(it.str)).map(trLook)); return k.size === 1 ? [...k][0] : null; };
+  const startsLabel = l => { const first = l.items.find(it => it.str.trim()); const t = first?.str.trim().split(/\s+/)[0] || ''; return TR_LABEL.test(t) || (first && first.str.trim().length <= 8 && /[.:)]$/.test(first.str.trim()) && looks(l) !== trLook(l.items.filter(it => /\p{L}/u.test(it.str)).at(-1) || first)); };
+  // the right edge of the text around a line: lines near it that start where it starts (or one indent further)
+  const right = i => { const L = lines[i], near = lines.slice(Math.max(0, i - 4), i + 5).filter(l => l.x0 >= L.x0 - 1.0 * L.size - (cur ? Math.max(0, L.x0 - cur.left) : 0) && l.x0 <= L.x0 + 2 * L.size); return Math.max(...near.map(l => l.x1)); };
+  let cur = null;
+  lines.forEach((L, i) => {
+    let join = !!cur;
+    if (cur) {
+      const prev = cur.lines.at(-1), d = prev.y - L.y, pitch = cur.lines.length > 1 ? cur.pitch : null;
+      const full = prev.x1 >= Math.max(cur.x1 ?? 0, right(i - 1)) - 1.0 * prev.size;
+      const centred = cur.lines.length >= 1 && Math.abs((prev.x0 + prev.x1) / 2 - (L.x0 + L.x1) / 2) < 2 && L.x0 > col.x0 + 2 * L.size && prev.x0 > col.x0 + 2 * prev.size;
+      if (Math.abs(L.size - prev.size) > 0.08 * prev.size) join = false;
+      else if (d < 0.7 * L.size || d > (pitch ? pitch * 1.15 : 1.6 * L.size)) join = false;
+      else if (startsLabel(L)) join = false;
+      else if (wholeLook(prev) && wholeLook(prev) !== wholeLook(L) && cur.lines.length <= 2 && trBold(prev.items[0])) join = false;
+      else if (p.gfx.some(g => g.y1 - g.y0 <= 1.6 && g.y0 < prev.y - 0.25 * prev.size && g.y0 > L.y + 0.8 * L.size && g.x0 < L.x1 && g.x1 > L.x0)) join = false;
+      else if (centred) join = true;
+      else if (!full) join = false;
+      else if (cur.lines.length >= 2 && L.x0 > cur.left + 0.5 * L.size && !(cur.hang && Math.abs(L.x0 - cur.left) < 0.5 * L.size)) join = false;
+    }
+    if (!join) { cur = { lines: [L], x1: L.x1, left: L.x0, pitch: null, col }; paras.push(cur); return; }
+    if (cur.lines.length === 1) {
+      cur.pitch = cur.lines[0].y - L.y;
+      if (L.x0 > cur.lines[0].x0 + 0.5 * L.size) cur.hang = true;
+      cur.left = L.x0;
+    }
+    cur.lines.push(L); cur.x1 = Math.max(cur.x1, L.x1);
+  });
+  return paras.map(q => trParaShape(p, q, col));
+}
+
+// A paragraph's measurements, from its lines: left edge, width, first-line indent or hanging indent, a label set in a
+// column of its own, size, line pitch, and alignment (justified paragraphs end every line but the last at the margin).
+function trParaShape(p, q, col) {
+  const L = q.lines, n = L.length, first = L[0];
+  q.size = median(L.map(l => l.size)); q.pitch = n > 1 ? median(L.slice(1).map((l, i) => L[i].y - l.y)) : p.pitchFor(q.size);
+  q.x0 = n > 1 ? (q.hang ? first.x0 : Math.min(...L.slice(1).map(l => l.x0))) : first.x0;
+  q.x1 = Math.max(...L.map(l => l.x1));
+  q.indent = !q.hang && n > 1 && first.x0 - q.x0 > 0.3 * q.size ? first.x0 - q.x0 : 0;
+  q.hangW = q.hang ? L[1].x0 - first.x0 : 0;
+  const ends = L.slice(0, -1).map(l => l.x1), starts = L.slice(1).map(l => l.x0);
+  // (pdf.js measures a line's end to within a point or two, so "at the margin" allows a quarter of the type size)
+  const tol = Math.max(1.5, 0.25 * q.size), atEnd = ends.filter(x => Math.abs(x - q.x1) < tol).length;
+  // (one line may stop short, as a line ending in an address that could not be broken does)
+  const justified = n > 1 && atEnd >= Math.max(1, ends.length - (ends.length >= 3 ? 1 : 0)) && (n > 2 || Math.abs(L.at(-1).x1 - q.x1) > 2 || first.x0 - q.x0 > 0);
+  const lefts = starts.every(x => Math.abs(x - q.x0 - (q.hang ? q.hangW : 0)) < tol);
+  const mids = L.map(l => (l.x0 + l.x1) / 2), centred = mids.every(m => Math.abs(m - mids[0]) < 2) && first.x0 > col.x0 + 2 * q.size;
+  if (n === 1) {
+    const cm = (col.x0 + col.x1) / 2;
+    q.align = Math.abs(mids[0] - cm) < Math.max(2, 0.02 * (col.x1 - col.x0)) && first.x0 > col.x0 + 2 * q.size ? 'center'
+      : Math.abs(first.x1 - col.x1) < 1.5 && first.x0 > col.x0 + 0.3 * (col.x1 - col.x0) ? 'right' : 'left';
+  } else q.align = justified && lefts ? 'justify' : centred ? 'center' : lefts ? 'left' : ends.every(x => Math.abs(x - q.x1) < tol) ? 'right' : 'left';
+  // A justified paragraph's right edge is where most of its lines end: a line ending in a hyphen or a stop may hang a
+  // little past it (margin kerning), which the copy does not repeat.
+  if (q.align === 'justify') {
+    const at = ends.filter(x => Math.abs(x - q.x1) < tol).sort((a, b) => a - b);
+    if (at.length) q.x1 = at[(at.length - 1) >> 1];
+    if (Math.abs(q.x1 - col.x1) < tol) q.x1 = col.x1;   // the column's edge, when it is that
+  }
+  // a label: a section number before a gap, or a list label before the text a hanging indent lines up with. pdf.js may
+  // run the label into the text after it, as one piece: it is split off there, at its glyphs.
+  const lead = first.items.find(it => it.str.trim());
+  const m0 = lead && /^(\s*)(\S+)(\s+)\S/u.exec(lead.str);
+  if (m0 && (SECTION_NO.test(m0[2]) || TR_LABEL.test(m0[2]))) {
+    const chars = [...lead.str], boxes = trCharBoxes(lead, chars), cut = [...(m0[1] + m0[2])].length, rest = cut + [...m0[3]].length;
+    const a = { ...lead, str: chars.slice(0, cut).join(''), w: boxes[cut - 1][1] - lead.x };
+    const b = { ...lead, str: chars.slice(rest).join(''), x: boxes[rest][0], w: lead.x + lead.w - boxes[rest][0] };
+    first.items.splice(first.items.indexOf(lead), 1, a, b);
+  }
+  const words = first.items.filter(it => it.str.trim());
+  q.label = null;
+  if (words.length > 1) {
+    const w0 = words[0], t0 = w0.str.trim(), next = words[1], textAt = q.hang ? first.x0 + q.hangW : next.x;
+    if ((SECTION_NO.test(t0) || TR_LABEL.test(t0)) && (q.hang ? Math.abs(next.x - textAt) < 1.5 : next.x - (w0.x + w0.w) > 0.6 * q.size)) {
+      q.label = { items: first.items.filter(it => it.x < textAt - 0.5), w: textAt - first.x0, text: t0, it: w0 };
+      if (!q.hang) q.labelGap = true;
+    }
+  }
+  q.srcTop = first.y + 0.8 * q.size; q.srcBottom = L.at(-1).y - 0.3 * q.size; q.firstBase = first.y; q.lastBase = L.at(-1).y;
+  q.type = 'para';
+  q.heading = n <= 3 && (q.size > p.body * 1.08 || L.every(l => l.items.filter(it => /\p{L}/u.test(it.str)).every(trBold))) && !L.at(-1).text.endsWith('.');
+  q.caption = CAPTION.test(first.text);
+  if (q.heading && q.align === 'justify') { q.align = 'left'; q.x1 = Math.max(...L.map(l => l.x1)); }   // a heading's lines are not stretched
+  return q;
+}
+
+// Everything on a flowing page, in reading order: bands and paragraphs, each with where it was ({ srcTop, srcBottom }).
+function trElements(p) {
+  const body = p.lines;
+  const { bands, used } = trBands(p, body);
+  for (const b of bands) { b.type = 'band'; b.srcTop = b.box[3]; b.srcBottom = b.box[1]; }
+  const rest = body.filter(l => !used.has(l));
+  const colOf = x0 => (p.cols.length > 1 ? (x0 >= p.cols[1].x0 - 4 ? 1 : 0) : 0);
+  const spans = l => p.cols.length > 1 && l.x0 < p.cols[0].x1 && l.x1 > p.cols[1].x0;
+  const groups = new Map();
+  for (const l of rest) {
+    const key = l.footnote ? 'fn' : spans(l) ? 'full' : colOf(l.x0);
+    if (!groups.has(key)) groups.set(key, []);
+    groups.get(key).push(l);
+  }
+  const els = [];
+  for (const [key, lines] of groups) {
+    const col = key === 'full' || key === 'fn' ? { x0: p.cols[0].x0, x1: p.cols.at(-1).x1 } : p.cols[key];
+    for (const q of trParagraphs(p, lines, col)) { q.col = key === 'full' ? -1 : key === 'fn' ? -2 : key; q.footnote = key === 'fn'; els.push(q); }
+  }
+  for (const b of bands) { b.col = p.cols.length > 1 && b.box[0] < p.cols[0].x1 && b.box[2] > p.cols[1].x0 ? -1 : colOf(b.box[0]); els.push(b); }
+  // reading order: what spans both columns above them, the first column, the second, what spans both below them
+  const colTop = Math.max(-Infinity, ...els.filter(e => e.col >= 0).map(e => e.srcTop));
+  const rank = e => (e.col === -2 ? 4 : e.col === -1 ? (e.srcBottom >= colTop - 1 ? 0 : 3) : 1 + e.col);
+  els.sort((a, b) => rank(a) - rank(b) || b.srcTop - a.srcTop);
+  // headings and captions above a band stay with what follows; a figure stays with the caption under it
+  els.forEach((e, k) => {
+    const nx = els[k + 1];
+    if (e.type === 'para' && (e.heading || (e.caption && nx?.type === 'band'))) e.keepNext = true;
+    if (e.type === 'band' && nx?.type === 'para' && nx.caption) e.keepNext = true;
+  });
+  return els.filter(e => !e.footnote).concat(els.filter(e => e.footnote));
+}
+
+// ---- flowing pages: the words of a paragraph
+
+// A paragraph's words as runs of one look, with its formulas and code as atoms: pieces drawn as they were, which the
+// translation carries as placeholders. An atom starts at a piece in a math or typewriter font and takes in what belongs
+// to it: more such pieces, a smaller roman piece beside them (a subscript like "prev"), digits and operators.
+function trParaParts(q) {
+  const tokens = [], skip = new Set(q.label?.items || []);
+  let atomN = 0;
+  const lookOf = it => trLook(it) + (it.link != null ? `|L${it.link}` : '');
+  q.lines.forEach((line, li) => {
+    if (li) tokens.push({ k: 'break' });
+    const its = line.items.filter(it => !skip.has(it));
+    let prevEnd = null;
+    for (let i = 0; i < its.length;) {
+      const it = its[i];
+      if ((it.cls === 'math' || it.cls === 'mono') && it.str.trim()) {
+        const mono = it.cls === 'mono', part = o => o && (mono ? o.cls === 'mono' || (!o.str.trim() && its[its.indexOf(o) + 1]?.cls === 'mono')
+          : o.cls === 'math' || (!o.str.trim() && ['math'].includes(its[its.indexOf(o) + 1]?.cls)) || (o.cls === 'text' && o.size < 0.85 * line.size) || (o.cls === 'text' && o.str.trim() && SYMBOLIC.test(o.str) && !/^[,.;:!?]+$/.test(o.str.trim())));
+        let j = i; while (j + 1 < its.length && part(its[j + 1])) j++;
+        // a sentence's punctuation after it stays text; a bracket that closes one opened inside it does not
+        const open = k => { const t = its.slice(i, k).map(o => o.str).join(''); return (t.match(/[([{]/g) || []).length - (t.match(/[)\]}]/g) || []).length; };
+        while (j > i && (!its[j].str.trim() || (/^[,.;:!?)]+$/.test(its[j].str.trim()) && its[j].cls !== 'math' && !(/^\)/.test(its[j].str.trim()) && open(j) > 0)))) j--;
+        const group = its.slice(i, j + 1).filter(o => o.str.trim());
+        const x0 = Math.min(...group.map(o => o.x)), x1 = Math.max(...group.map(o => o.x + o.w));
+        const y0 = Math.min(line.y - 0.32 * line.size, ...group.map(o => o.y - 0.32 * o.size)), y1 = Math.max(line.y + 0.95 * line.size, ...group.map(o => o.y + 0.95 * o.size));
+        const atom = { id: atomN++, items: group, box: [x0 - 0.2, y0, x1 + 0.2, y1], base: line.y, w: x1 - x0, mono, P: line.P, link: group.find(o => o.link != null)?.link ?? null,
+          before: prevEnd === null ? li > 0 || tokens.length > 0 : x0 - prevEnd > 0.12 * line.size || /\s$/.test(its[i - 1]?.str || ''), text: group.map(o => o.str).join('') };
+        tokens.push({ k: 'atom', atom });
+        prevEnd = x1; i = j + 1;
+        const nx = its[i]; if (nx) atom.after = nx.x - x1 > 0.12 * line.size || /^\s/.test(nx.str);
+        continue;
+      }
+      // a gap much wider than a space (two names set apart on one line): kept as an empty box of its width; in a justified
+      // paragraph, a stretched space is just a space, short of a gap no stretching makes
+      const wide = q.align === 'justify' && li < q.lines.length - 1 ? 4 : 2.5;
+      if (prevEnd !== null && it.x - prevEnd > wide * line.size && it.str.trim()) tokens.push({ k: 'atom', atom: { id: atomN++, items: [], box: null, w: it.x - prevEnd, spacer: true, before: false, after: false, text: '' } });
+      else if (prevEnd !== null && it.x - prevEnd > 0.15 * line.size && it.str.trim()) tokens.push({ k: 'space' });
+      tokens.push({ k: 'text', look: lookOf(it), text: it.str, it });
+      if (it.str.trim()) prevEnd = it.x + it.w;
+      i++;
+    }
+  });
+  // runs: text of one look, spaces folded in, a word split by a hyphen at a line's end joined again
+  const parts = [];
+  const add = (look, text) => { const last = parts.at(-1); if (last?.k === 'text' && last.look === look) last.text += text; else parts.push({ k: 'text', look, text }); };
+  const tail = () => { for (let k = parts.length - 1; k >= 0; k--) if (parts[k].k === 'text') return parts[k]; return null; };
+  tokens.forEach((t, k) => {
+    if (t.k === 'atom') { parts.push(t); return; }
+    if (t.k === 'space' || t.k === 'break') {
+      const last = parts.at(-1), next = tokens[k + 1];
+      if (t.k === 'break' && last?.k === 'text' && /\p{Ll}-$/u.test(last.text) && next?.k === 'text' && /^\p{Ll}/u.test(next.text)) {
+        if (!trHyphenKept(q, last.text, next.text)) last.text = last.text.slice(0, -1);
+        return;
+      }
+      // an address or a name in a typewriter face, broken at the line's end after a slash, a dot or a dash, goes on
+      // without a space
+      if (t.k === 'break' && last?.k === 'atom' && next?.k === 'atom' && last.atom.mono && next.atom.mono && /[/._\-=&?#]$/.test(last.atom.text)) { last.atom.after = false; next.atom.before = false; return; }
+      if (last?.k === 'text') { if (!/\s$/.test(last.text)) last.text += ' '; } else if (last?.k === 'atom' && t.k === 'break') last.atom.after = true;
+      return;
+    }
+    add(t.look, t.text);
+  });
+  for (const p of parts) if (p.k === 'text') p.text = p.text.replace(/\s+/g, ' ');
+  if (parts[0]?.k === 'text') parts[0].text = parts[0].text.replace(/^ /, '');
+  const t = tail(); if (t) t.text = t.text.replace(/ $/, '');
+  q.parts = parts.filter(p => p.k !== 'text' || p.text);
+  // A citation ("[4]", "[1, 2]") or a reference to an equation ("(2)"): links whose words have no letters need no
+  // translating, and their tags would come back misplaced. The whole of it, brackets and commas included, goes to the
+  // translation as plain text, where the model keeps it in its place in the sentence; trRelink finds it again and sets
+  // it as it was, each number in its own look, with its link.
+  const numLink = p => p?.k === 'text' && /\|L\d+$/.test(p.look) && !/\p{L}/u.test(p.text) && p.text.trim();
+  const merged = [];
+  for (let k = 0; k < q.parts.length; k++) {
+    const p = q.parts[k];
+    if (!numLink(p)) { merged.push(p); continue; }
+    const pieces = [], prev = merged.at(-1);
+    if (prev?.k === 'text' && /[[(]$/.test(prev.text)) { pieces.push({ text: prev.text.slice(-1), look: prev.look }); prev.text = prev.text.slice(0, -1); }
+    let j = k;
+    for (; j < q.parts.length; j++) {
+      const c = q.parts[j];
+      if (numLink(c)) pieces.push({ text: c.text, look: c.look, link: +/\|L(\d+)$/.exec(c.look)[1] });
+      else if (c.k === 'text' && /^[,;\s–-]+$/.test(c.text) && numLink(q.parts[j + 1])) pieces.push({ text: c.text, look: c.look });
+      else break;
+    }
+    const next = q.parts[j];
+    if (next?.k === 'text' && /^[\])]/.test(next.text)) { pieces.push({ text: next.text[0], look: next.look }); next.text = next.text.slice(1); }
+    // as a citation is written: no space inside its brackets, a comma and one space between numbers (the spaces around
+    // it stay around it)
+    const lead = /^\s*/.exec(pieces[0].text)[0], trail = /\s*$/.exec(pieces.at(-1).text)[0];
+    const norm = [];
+    for (const w of pieces) {
+      const t = w.text.replace(/\s+/g, '');
+      if (w.link == null) { if (t) norm.push({ ...w, text: t }); continue; }
+      // punctuation a link's box takes in ("1," of "[1, 2]") is no part of it
+      const m = /^(.*?)([,;.]*)$/.exec(t);
+      if (m[1]) norm.push({ ...w, text: m[1] });
+      if (m[2]) norm.push({ text: m[2], look: w.look.replace(/\|L\d+$/, '') });
+    }
+    norm.forEach((w, n) => { if (w.link == null && /^[,;]$/.test(w.text) && norm[n + 1]?.link != null) w.text += ' '; });
+    pieces.splice(0, pieces.length, ...norm);
+    const refText = pieces.map(x => x.text).join('');
+    merged.push({ k: 'text', look: null, text: lead + refText + trail, ref: pieces, refText });
+    k = j - 1;
+  }
+  q.parts = merged.filter(p => p.k !== 'text' || p.text);
+  q.atoms = q.parts.filter(p => p.k === 'atom').map(p => p.atom);
+  q.atoms.forEach((a, k) => { a.id = k; });   // a placeholder's number is its place in this list
+  const count = new Map();
+  for (const p of q.parts) if (p.k === 'text' && !p.ref) count.set(p.look, (count.get(p.look) || 0) + p.text.replace(/\s/g, '').length);
+  q.look = [...count].sort((a, b) => b[1] - a[1])[0]?.[0] || trLook(q.lines[0].items[0]);
+  for (const p of q.parts) if (p.ref) p.look = q.look;
+  // A code in a look of its own ("RQ2." in italics, "H1:" in bold): capitals and digits are no words to translate, and
+  // the model rewrites them. It travels as a placeholder and is set again as it was.
+  q.parts = q.parts.flatMap(p => {
+    const t = p.k === 'text' && p.look !== q.look ? p.text.trim() : '';
+    if (!t || !/\d/.test(t) || !/^[\p{Lu}\d][\p{Lu}\d.,:+/–-]*$/u.test(t)) return [p];
+    const link = /\|L(\d+)$/.exec(p.look);
+    const atom = { id: 0, items: [], box: null, w: 0, word: [{ text: t, look: p.look, link: link ? +link[1] : null }], link: null, text: t, before: true, after: true };
+    return [...(/^\s/.test(p.text) ? [{ k: 'text', look: q.look, text: ' ' }] : []), { k: 'atom', atom }];
+  });
+  q.atoms = q.parts.filter(p => p.k === 'atom').map(p => p.atom);
+  q.atoms.forEach((a, k) => { a.id = k; });
+  q.text = q.parts.map(p => (p.k === 'atom' ? ' ' : p.text)).join('').replace(/\s+/g, ' ').trim();
+  q.lookItem = new Map();
+  for (const it of q.lines.flatMap(l => l.items)) { const k = lookOf(it); if (!q.lookItem.has(k)) q.lookItem.set(k, it); }
+  if (q.label) { q.label.look = lookOf(q.label.it); q.lookItem.set(q.label.look, q.label.it); }
+}
+
+// A word split at a line's end after a hyphen: one word broken for the line ("par-allel"), or two joined by a hyphen
+// ("depth-first")? The document's other words tell, where they can: the whole word elsewhere, or the hyphenated pair,
+// or both halves as words of their own.
+function trHyphenKept(q, before, after) {
+  const words = q.lines[0]?.P?.words;
+  if (!words) return false;
+  const a = /(\p{L}+)-$/u.exec(before)?.[1]?.toLowerCase(), b = /^\p{L}+/u.exec(after)?.[0]?.toLowerCase();
+  if (!a || !b) return false;
+  if (words.has(a + b)) return false;
+  return words.has(`${a}-${b}`) || (a.length >= 3 && b.length >= 3 && words.has(a) && words.has(b));
+}
+
+// ---- translating paragraphs, their atoms kept
+
+// A paragraph as Bergamot's HTML: other looks as spans, atoms as <img> placeholders, addresses (web, e-mail, DOI) as
+// <code>, which it leaves as they are. Always well formed, since malformed HTML stops the engine.
+function trFlowHtml(q, looks) {
+  let out = '';
+  for (const p of q.parts) {
+    if (p.k === 'atom') { out += `<img class="a${p.atom.id}">`; continue; }
+    let html = '', last = 0;
+    for (const m of p.text.matchAll(URLISH)) { html += trEscHtml(p.text.slice(last, m.index)) + `<code>${trEscHtml(m[0])}</code>`; last = m.index + m[0].length; }
+    html += trEscHtml(p.text.slice(last));
+    if (p.look === q.look || !p.text.trim()) { out += html; continue; }
+    let n = looks.indexOf(p.look); if (n < 0) { looks.push(p.look); n = looks.length - 1; }
+    out += `${/^\s*/.exec(html)[0]}<span class="s${n}">${html.trim()}</span>${/\s*$/.exec(html)[0]}`;
+  }
+  return out.replace(/\s+/g, ' ').trim();
+}
+// Bergamot's answer back into pieces: [{ look, text }] and [{ atom }], every atom exactly once, or null.
+function trParseFlow(html, looks, q) {
+  const out = [], stack = [], seen = new Set();
+  const ent = s => s.replace(/&(#x[0-9a-f]+|#\d+|amp|lt|gt|quot|apos|nbsp|#39);/gi, (_, e) => {
+    const l = e.toLowerCase();
+    if (l[0] === '#') { const n = l[1] === 'x' ? parseInt(l.slice(2), 16) : parseInt(l.slice(1), 10); return n > 0 && n < 0x110000 ? String.fromCodePoint(n) : ''; }
+    return { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", nbsp: ' ' }[l] ?? '';
+  });
+  const re = /<span class="s(\d+)">|<\/span>|<img class="a(\d+)">|<code>([^<]*)<\/code>|<|[^<]+/g;
+  let m;
+  while ((m = re.exec(html))) {
+    if (m[1] !== undefined) { if (+m[1] >= looks.length) return null; stack.push(looks[+m[1]]); }
+    else if (m[0] === '</span>') { if (!stack.length) return null; stack.pop(); }
+    else if (m[2] !== undefined) { const a = q.atoms[+m[2]]; if (!a || seen.has(a)) return null; seen.add(a); out.push({ atom: a }); }
+    else if (m[3] !== undefined) out.push({ look: stack.at(-1) ?? null, text: ent(m[3]) });
+    else if (m[0] === '<') return null;
+    else { const t = ent(m[0]); if (t) out.push({ look: stack.at(-1) ?? null, text: t }); }
+  }
+  return stack.length || seen.size !== q.atoms.length ? null : out;
+}
+// Spaces around atoms as the original had them (Bergamot moves the ones beside a placeholder), and runs merged.
+function trSpaceAtoms(pieces) {
+  const out = [];
+  pieces.forEach((p, k) => {
+    if (!p.atom) { out.push({ ...p }); return; }
+    const prev = out.at(-1);
+    if (prev && !prev.atom) {
+      if (p.atom.before && !/\s$/.test(prev.text)) prev.text += ' ';
+      if (!p.atom.before) prev.text = prev.text.replace(/\s+$/, '');
+    } else if (prev?.atom && (p.atom.before)) out.push({ look: null, text: ' ' });
+    out.push(p);
+    const next = pieces[k + 1];
+    if (next && !next.atom) {
+      const n = { ...next };
+      if ((p.atom.after || p.atom.word) && !/^[\s,.;:!?)\]]/.test(n.text)) n.text = ' ' + n.text;   // never glued to the next word
+      if (!p.atom.after && /^\s+[,.;:!?)]/.test(n.text)) n.text = n.text.replace(/^\s+/, '');
+      pieces[k + 1] = n;
+    }
+  });
+  const merged = [];
+  for (const p of out) { const last = merged.at(-1); if (!p.atom && last && !last.atom && last.look === p.look) last.text += p.text; else merged.push(p); }
+  return merged.filter(p => p.atom || p.text);
+}
+// Translates a page's paragraphs. Those with other looks or atoms go through the HTML mode; when an atom does not come
+// back exactly once, the text between the atoms is translated piece by piece instead, so no formula is ever lost.
+async function trTranslateFlow(job, paras) {
+  const looks = [], html = [], plain = [];
+  for (const q of paras) {
+    if (q.atoms.length || q.parts.some(p => p.k === 'text' && p.look !== q.look)) { q.html = trFlowHtml(q, looks); html.push(q); } else plain.push(q);
+  }
+  if (html.length) {
+    let got = null;
+    try { got = await trTranslate(job.from, job.to, html.map(q => q.html), { html: true }); } catch (e) { console.warn('translate (html)', e); trStop(); }
+    for (const [i, q] of html.entries()) {
+      const r = got && trParseFlow(got[i], looks, q);
+      if (r) { q.out = trTightLinks(q, trSpaceAtoms(trTidyFlow(q, r))); continue; }
+      // piece by piece: the words between atoms, each translated alone
+      const segs = [[]];
+      for (const p of q.parts) { if (p.k === 'atom') segs.push(p, []); else segs.at(-1).push(p); }
+      const texts = segs.filter(Array.isArray).map(s => s.map(p => p.text).join('').trim());
+      const tr2 = await trTranslate(job.from, job.to, texts);
+      let n = 0; const pieces = [];
+      for (const s of segs) { if (Array.isArray(s)) { const t = tr2[n++]; if (t) pieces.push({ look: null, text: t }); } else pieces.push({ atom: s.atom }); }
+      q.out = trSpaceAtoms(pieces);
+    }
+  }
+  if (plain.length) {
+    const got = await trTranslate(job.from, job.to, plain.map(q => q.text));
+    plain.forEach((q, i) => { q.out = [{ look: null, text: got[i] || q.text }]; });
+  }
+  for (const q of paras) {
+    for (const p of q.out) if (!p.atom) p.text = p.text.replace(/\s+/g, ' ');
+    if (!q.out.some(p => p.atom || p.text.trim())) q.out = q.parts.map(p => (p.k === 'atom' ? { atom: p.atom } : { look: p.look, text: p.text }));
+    q.out = q.out.map(p => (p.atom ? p : { look: p.look === q.look ? null : p.look, text: p.text }));
+  }
+}
+// Citations and references to numbered things, sent as plain text (trParaParts), get their links back: each is found
+// in the translation, in order (spaces inside it may differ), and set as it was: each number in its own look, with its
+// link, the brackets and commas as written. One the translation dropped or rewrote stays as the model wrote it, unlinked,
+// and the summary says so.
+function trRelink(job, q) {
+  const refs = q.parts.filter(p => p.ref);
+  if (!refs.length) return;
+  let out = q.out, piece = 0;   // each one is looked for after the one before
+  for (const r of refs) {
+    const body = [...r.refText.replace(/\s+/g, '')].map(ch => ch.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('\\s*');
+    const re = new RegExp(`(?<![\\p{N}])${body}(?![\\p{N}])`, 'u');
+    let hit = null;
+    for (let k = piece; k < out.length && !hit; k++) {
+      const p = out[k]; if (p.atom) continue;
+      const m = re.exec(p.text);
+      if (m) hit = { k, s: m.index, e: m.index + m[0].length };
+    }
+    if (!hit) { job.notes.unlinked = (job.notes.unlinked || 0) + 1; continue; }
+    const p = out[hit.k], atom = { items: [], box: null, w: 0, word: r.ref.map(w => ({ ...w })), link: null, text: r.refText };
+    const parts = [{ ...p, text: p.text.slice(0, hit.s) }, { atom }, { ...p, text: p.text.slice(hit.e) }].filter(x => x.atom || x.text);
+    out = [...out.slice(0, hit.k), ...parts, ...out.slice(hit.k + 1)];
+    piece = out.indexOf(atom) + 1;
+  }
+  q.out = out;
+}
+// A link set tight against its neighbours (a citation's number in "[12]") stays tight: the translation tends to put
+// spaces around the tag.
+function trTightLinks(q, pieces) {
+  const tight = new Map();
+  q.parts.forEach((p, k) => {
+    if (p.k !== 'text' || !/\|L\d+$/.test(p.look)) return;
+    const prev = q.parts[k - 1], next = q.parts[k + 1];
+    tight.set(p.look, { before: prev?.k === 'text' && /\S$/.test(prev.text) && /^\S/.test(p.text), after: next?.k === 'text' && /^\S/.test(next.text) && /\S$/.test(p.text) });
+  });
+  const out = pieces.map(p => ({ ...p }));
+  out.forEach((p, k) => {
+    const t = !p.atom && tight.get(p.look); if (!t) return;
+    p.text = p.text.trim();
+    if (t.before && out[k - 1] && !out[k - 1].atom) out[k - 1].text = out[k - 1].text.replace(/\s+$/, '');
+    if (t.after && out[k + 1] && !out[k + 1].atom) out[k + 1].text = out[k + 1].text.replace(/^\s+/, '');
+  });
+  return out.filter(p => p.atom || p.text);
+}
+// trTidy for pieces with atoms: atoms stay where they are and part the text around them.
+function trTidyFlow(q, pieces) {
+  const out = [], run = [];
+  const flush = () => { if (run.length) out.push(...trTidy({ parts: q.parts.filter(p => p.k === 'text').map(p => [p.look, p.text]), look: q.look }, run.map(p => [p.look ?? q.look, p.text])).map(([k, t]) => ({ look: k, text: t }))); run.length = 0; };
+  for (const p of pieces) { if (p.atom) { flush(); out.push(p); } else run.push(p); }
+  flush();
+  return out;
+}
+
+// ---- flowing pages: setting a paragraph into lines
+
+// Lays a translated paragraph out at its own size, width, indents, alignment and line pitch, the way the hidden window
+// will draw it, and reads back what lands on each line: the words (with their fonts and links), the atoms' places, and
+// where the first baseline sits in a line. Each line is then printed on its own, so pages can break between any two.
+function trSetLines(job, q, W) {
+  const el = h('div', { class: 'trm-b' }), px = 0.75, main = q.fonts.get(q.look);
+  Object.assign(el.style, { width: W * TRC.slack + 'pt', fontSize: q.size + 'pt', lineHeight: q.pitch + 'pt', direction: q.dir, textAlign: q.cssAlign === 'fill' ? 'justify' : q.cssAlign });
+  if (q.hang) Object.assign(el.style, { paddingLeft: q.hangW + 'pt', textIndent: -q.hangW + 'pt' }); else el.style.textIndent = q.indent + 'pt';
+  trApplyFont(el, main);
+  const marker = h('span', { class: 'trm-mark' }), nodes = [];
+  el.append(marker);
+  let label = null;
+  if (q.label) { label = h('span', { class: 'trm-box', text: q.label.text }); label.style.width = q.label.w + 'pt'; trApplyFont(label, q.fonts.get(q.label.look) || main); el.append(label); }
+  for (const p of q.out) {
+    if (p.atom?.word) {
+      const keep = h('span'); keep.style.whiteSpace = 'nowrap';   // a citation is not broken across lines
+      for (const [k, w] of p.atom.word.entries()) {
+        const ft = q.fonts.get(w.look) || main, sp = h('span', { text: w.text }); trApplyFont(sp, ft); keep.append(sp);
+        nodes.push({ text: sp.firstChild, ft, link: w.link ?? null, glued: k > 0 });
+      }
+      el.append(keep);
+      continue;
+    }
+    if (p.atom) { const a = h('span', { class: 'trm-box' }); a.style.width = p.atom.w + 'pt'; el.append(a); nodes.push({ atom: p.atom, el: a }); continue; }
+    const id = /\|L(\d+)$/.exec(p.look ?? q.look), ft = q.fonts.get(p.look ?? q.look) || main, link = id ? +id[1] : null;
+    if (ft === main && link === null) { const t = document.createTextNode(p.text); el.append(t); nodes.push({ text: t, ft, link }); }
+    else { const sp = h('span', { text: p.text }); trApplyFont(sp, ft); el.append(sp); nodes.push({ text: sp.firstChild, ft, link }); }
+  }
+  job.host.append(el);
+  const box = el.getBoundingClientRect(), base = (marker.getBoundingClientRect().bottom - box.top) * px;
+  const frags = [];
+  if (label) frags.push({ label: true, rect: label.getBoundingClientRect() });
+  let endsSpace = false;
+  for (const n of nodes) {
+    if (n.atom) { frags.push({ atom: n.atom, rect: n.el.getBoundingClientRect(), space: endsSpace }); endsSpace = false; continue; }
+    const t = n.text; if (!t) continue;
+    const s = t.data;
+    for (const m of s.matchAll(/\S+/g)) {
+      const space = m.index > 0 ? /\s/.test(s[m.index - 1]) : n.glued ? false : endsSpace;
+      const r = document.createRange(); r.setStart(t, m.index); r.setEnd(t, m.index + m[0].length);
+      const rects = [...r.getClientRects()].filter(x => x.width > 0);
+      if (rects.length <= 1) { frags.push({ text: m[0], ft: n.ft, link: n.link, rect: rects[0] || r.getBoundingClientRect(), space }); continue; }
+      // a word too long for a line, broken inside it: its pieces, line by line
+      let from = 0, top = null;
+      for (let c = 0; c <= m[0].length; c++) {
+        let tt = null;
+        if (c < m[0].length) { const rc = document.createRange(); rc.setStart(t, m.index + c); rc.setEnd(t, m.index + c + 1); tt = Math.round(rc.getBoundingClientRect().top); }
+        if (c === m[0].length || (top !== null && Math.abs(tt - top) > 2)) {
+          const rr = document.createRange(); rr.setStart(t, m.index + from); rr.setEnd(t, m.index + c);
+          frags.push({ text: m[0].slice(from, c), ft: n.ft, link: n.link, rect: rr.getBoundingClientRect(), space: from ? false : space });
+          from = c;
+        }
+        top = tt;
+      }
+    }
+    endsSpace = /\s$/.test(s);
+  }
+  el.remove();
+  // lines: fragments whose middles are within half a line of one another
+  const pitchPx = q.pitch / px, lines = [];
+  for (const f of frags) {
+    const mid = f.atom || f.label ? f.rect.bottom - 0.3 * q.size / px : (f.rect.top + f.rect.bottom) / 2;
+    let ln = lines.at(-1);
+    if (!ln || mid - ln.mid > 0.5 * pitchPx) lines.push(ln = { mid, frags: [] });
+    ln.frags.push(f);
+  }
+  return {
+    base,
+    lines: lines.map((ln, k) => {
+      const offset = q.cssAlign === 'center' || q.cssAlign === 'right' ? 0 : q.hang ? (k ? q.hangW : 0) : (k ? 0 : q.indent);
+      const spans = [], atoms = [], links = [];
+      for (const f of ln.frags) {
+        const x0 = (f.rect.left - box.left) * px, x1 = (f.rect.right - box.left) * px;
+        if (f.label) { spans.push({ text: q.label.text, w: q.label.w, ft: q.fonts.get(q.label.look) || main }); continue; }
+        if (f.atom) { if (f.space && spans.length) spans.push({ text: ' ', ft: spans.at(-1).ft }); spans.push({ text: '', w: f.atom.w, atom: f.atom }); atoms.push({ atom: f.atom, x: x0 }); if (f.atom.link != null) links.push({ link: f.atom.link, x0, x1 }); continue; }
+        const last = spans.at(-1), text = (f.space && spans.length ? ' ' : '') + f.text;
+        if (last && !last.w && last.ft === f.ft && last.link === f.link) last.text += text; else spans.push({ text, ft: f.ft, link: f.link });
+        if (f.link != null) { const l = links.find(o => o.link === f.link && Math.abs(o.x1 - x0) < 8); if (l) l.x1 = Math.max(l.x1, x1); else links.push({ link: f.link, x0, x1 }); }
+      }
+      const last = k === lines.length - 1, start = q.dir === 'rtl' ? 'right' : 'left';
+      const align = q.cssAlign === 'fill' ? (last ? start : 'fill') : q.cssAlign;
+      return { offset, w: W - offset, align, spans, atoms, links };
+    }),
+  };
+}
+
+// ---- flowing pages: pages of the copy
+
+// A new page of the copy, the size of the page its first text comes from, with that page's running heads and footers.
+function trNewPage(job, P) {
+  const fl = job.flow, page = { home: P, crop: P.crop, blocks: [], draws: [], links: [], foot: [], spots: [] };
+  fl.pages.push(page); fl.page = page; fl.colIdx = 0;
+  if (!P.decorated) { P.decorated = true; for (const b of P.decor || []) page.draws.push({ P, box: b, dx: 0, dy: 0 }); }
+  fl.bottom = job.frame.bottom; fl.colTop = job.frame.top;
+  return page;
+}
+// The next place for text: the next column, or a new page.
+function trNextRegion(job, P) {
+  const fl = job.flow;
+  if (job.frame.cols.length > 1 && fl.colIdx === 0) { fl.colIdx = 1; fl.y = fl.colTop; fl.fresh = true; return; }
+  trNewPage(job, fl.page?.home === P ? P : P); fl.y = job.frame.top; fl.fresh = true;
+}
+function trRegion(job, el) {
+  const F = job.frame, fl = job.flow;
+  return el.col === -1 || F.cols.length === 1 ? { x0: F.cols[0].x0, x1: F.cols.at(-1).x1 } : F.cols[fl.colIdx];
+}
+// Where an element goes after the one before: the gap they had, or, from another page or column, the usual space.
+function trTopFor(job, P, el) {
+  const fl = job.flow, prev = fl.prev;
+  if (fl.fresh) return fl.y;
+  if (prev && prev.P === P && prev.el.col === el.col && prev.el.srcBottom > el.srcTop - 0.5 && !el.footnote) return fl.y - Math.max(0, prev.el.srcBottom - el.srcTop);
+  return fl.y - (el.type === 'para' ? Math.max(0, el.pitch - 1.1 * el.size) + (el.heading ? el.size : 0) : 0.6 * job.body);
+}
+// Places one element: a paragraph line by line (a page may break between lines), a band whole.
+function trPlace(job, P, el, next) {
+  const fl = job.flow, F = job.frame;
+  if (el.col === -1 && F.cols.length > 1 && fl.colIdx === 1) { trNextRegion(job, P); }
+  let top = trTopFor(job, P, el);
+  // below text across both columns (a title), the second column starts where the first one's text does
+  if (el.col >= 0 && fl.prev?.el.col === -1 && fl.colIdx === 0 && F.cols.length > 1) fl.colTop = top;
+  const room = () => top - fl.bottom;
+  const height = e => (e.type === 'band' ? e.box[3] - e.box[1] + (e.grow || 0) : (Math.min(2, e.set?.lines.length || 1) - 1) * e.pitch + 1.1 * e.size);
+  if (el.keepNext && next && !fl.fresh && room() < height(el) + height(next) + job.body) { trNextRegion(job, P); top = fl.y; }
+  const R = () => trRegion(job, el), srcLeft = el.col >= 0 && P.cols[el.col] ? P.cols[el.col].x0 : P.cols[0].x0;
+  if (el.type === 'band') {
+    const hgt = height(el);
+    if (room() < hgt && !fl.fresh) { trNextRegion(job, P); top = fl.y; }
+    const x = R().x0 + (el.box[0] - srcLeft), dx = x - el.box[0], dy = top - el.box[3];
+    trPlaceBand(job, P, el, dx, dy);
+    job.map.push({ P, srcY: el.box[3], srcY0: el.box[1], page: fl.page, y: top });
+    fl.y = top - hgt;
+  } else {
+    const set = el.set;
+    let base = top - 0.8 * el.size;
+    set.lines.forEach((line, k) => {
+      if (k && (base -= el.pitch) - 0.3 * el.size < fl.bottom) { trNextRegion(job, P); base = fl.y - 0.8 * el.size; }
+      if (!k && base - 0.3 * el.size < fl.bottom && !fl.fresh) { trNextRegion(job, P); base = fl.y - 0.8 * el.size; }
+      if (!k && set.lines.length > 1 && base - el.pitch - 0.3 * el.size < fl.bottom && !fl.fresh) { trNextRegion(job, P); base = fl.y - 0.8 * el.size; }   // no single first line at a page's foot
+      fl.fresh = false;
+      const left = R().x0 + (el.x0 - srcLeft);
+      trPlaceLine(job, P, el, line, left, base, set.base);
+      job.map.push({ P: el.lines[Math.min(k, el.lines.length - 1)].P || P, srcY: el.lines[Math.min(k, el.lines.length - 1)].y + 0.8 * el.size, srcY0: el.lines[Math.min(k, el.lines.length - 1)].y - 0.3 * el.size, page: fl.page, y: base + 0.8 * el.size });
+    });
+    fl.y = base - 0.3 * el.size;
+  }
+  fl.fresh = false; fl.prev = { P, el };
+  if (el.col === -1 && F.cols.length > 1) fl.colTop = fl.y;
+}
+function trPlaceLine(job, P, q, line, left, base, baseOff) {
+  const page = job.flow.page, x = left + line.offset;
+  page.blocks.push({ x, base, baseOff, w: line.w, size: q.size, line: q.pitch, align: line.align, dir: q.dir, main: q.fonts.get(q.look), spans: line.spans });
+  for (const a of line.atoms) if (a.atom.box) page.draws.push({ P: a.atom.P || P, box: a.atom.box, dx: left + a.x - a.atom.box[0] - 0.2, dy: base - a.atom.base });
+  for (const l of line.links) page.links.push({ P, link: l.link, rect: [left + l.x0, base - 0.28 * q.size, left + l.x1, base + 0.88 * q.size] });
+}
+// A band: its drawing moved whole; a table's rows each moved down by what the rows above them grew, its translated cells
+// set in their columns.
+function trPlaceBand(job, P, b, dx, dy) {
+  const page = job.flow.page;
+  if (!b.rows) { page.draws.push({ P, box: b.box, dx, dy }); for (const l of b.links || []) page.links.push({ P, link: l, rect: P.linkRect(l, dx, dy) }); return; }
+  let shift = 0;
+  const shiftAt = y => b.rows.filter(r => r.y0 > y).reduce((s, r) => s + r.grow, 0);   // what the rows above a height grew
+  for (const g of b.rules) page.draws.push({ P, box: [g.x0 - 0.8, g.y0 - 0.9, g.x1 + 0.8, g.y1 + 0.9], dx, dy: dy - shiftAt(g.y1) });
+  for (const row of b.rows) {
+    // the row's drawing, less its cells (set again below) and its rules (moved above)
+    let x = b.box[0];
+    for (const c of [...row.cells].sort((m, n) => m.span[0] - n.span[0])) { if (c.span[0] > x) page.draws.push({ P, box: [x, row.y0, c.span[0], row.y1], dx, dy: dy - shift }); x = Math.max(x, c.span[1]); }
+    if (x < b.box[2]) page.draws.push({ P, box: [x, row.y0, b.box[2], row.y1], dx, dy: dy - shift });
+    for (const c of row.cells) c.set.lines.forEach((line, k) => trPlaceLine(job, P, c, line, c.x0 + dx, c.base + dy - shift - k * c.pitch, c.set.base));
+    shift += row.grow;
+  }
+}
+
+// Footnotes stay on the page where the text before them lands: they are set at its foot, and the text above them stops
+// short of them.
+function trPlaceFootnotes(job, P, notes) {
+  const fl = job.flow, F = job.frame, page = fl.page;
+  const hgt = notes.reduce((s, q) => s + q.set.lines.length * q.pitch, 0) + (P.footRule ? job.body : 0);
+  let base = F.bottom + hgt - 0.8 * notes[0].size;
+  if (P.footRule) page.draws.push({ P, box: [P.footRule.x0 - 0.5, P.footRule.y0 - 0.5, P.footRule.x1 + 0.5, P.footRule.y1 + 0.5], dx: F.cols[0].x0 - P.cols[0].x0, dy: base + notes[0].size * 1.2 - P.footRule.y1 });
+  for (const q of notes) for (const line of q.set.lines) { trPlaceLine(job, P, q, line, F.cols[0].x0 + (q.x0 - P.cols[0].x0), base, q.set.base); base -= q.pitch; }
+  fl.bottom = Math.max(fl.bottom, F.bottom + hgt + 0.5 * job.body);
+}
+
+// ---- flowing pages, one source page at a time
+
+
+// Which words each link covers: a word's look then carries the link, so it follows the word wherever it goes. Links
+// over a band move with it; links over nothing that moves stay where they were.
+function trPageLinks(job, P) {
+  P.links = [];
+  for (const a of P.annots) if (a.sub === 'Link' && a.rect) { const l = { id: job.links.size, dict: a.dict, rect: a.rect }; job.links.set(l.id, l); P.links.push(l); }
+  // pdf.js gives a stretch of text in one font as one piece; a link over part of it (a citation's number) splits it there.
+  // Where each character is comes from the glyphs the piece's runs draw (pdf.js's spaces are the gaps between them).
+  for (const line of [...P.lines, ...(P.heads || []), ...(P.foots || [])]) {
+    line.items = line.items.flatMap(it => {
+      const chars = [...it.str], n = chars.length, over = P.links.filter(k => it.x < k.rect[2] && it.x + it.w > k.rect[0] && it.y + 0.3 * it.size > k.rect[1] - 1 && it.y + 0.3 * it.size < k.rect[3] + 1);
+      if (!over.length || n < 2 || (over.length === 1 && it.x >= over[0].rect[0] - 1 && it.x + it.w <= over[0].rect[2] + 1)) return [it];
+      const boxes = trCharBoxes(it, chars);
+      const which = c => { const m = (boxes[c][0] + boxes[c][1]) / 2; return over.find(k => m >= k.rect[0] && m <= k.rect[2])?.id ?? -1; };
+      const out = [];
+      chars.forEach((ch, c) => { const k = /\s/.test(ch) && out.length ? out.at(-1).k : which(c), last = out.at(-1); if (last && last.k === k) { last.str += ch; last.w = boxes[c][1] - last.x; } else out.push({ ...it, str: ch, x: boxes[c][0], w: boxes[c][1] - boxes[c][0], k }); });
+      return out.map(({ k, ...o }) => o);
+    });
+  }
+  const its = P.lines.flatMap(l => l.items).concat(...(P.heads || []).map(l => l.items), ...(P.foots || []).map(l => l.items));
+  for (const it of its) {
+    const cx = it.x + it.w / 2, cy = it.y + 0.3 * it.size;
+    const l = P.links.find(k => cx >= k.rect[0] - 1 && cx <= k.rect[2] + 1 && cy >= k.rect[1] - 1 && cy <= k.rect[3] + 1);
+    if (l) { it.link = l.id; l.used = true; }
+  }
+}
+// Where each glyph of a run falls along its baseline, on the page (as trEmitRun walks a run). null when the run cannot
+// be measured.
+function trGlyphXs(run) {
+  const f = run.font;
+  if (!f?.width || !run.tm || !(run.tfs > 0)) return null;
+  const [a, , , , e] = run.tm, two = f.two, out = [];
+  const parts = run.op === 'TJ' ? (Array.isArray(run.args[0]) ? run.args[0] : []) : [run.args.at(-1)];
+  let x = 0;
+  for (const part of parts) {
+    if (typeof part === 'number') { x -= part / 1000; continue; }
+    const s = part?.str; if (!s) continue;
+    for (let i = 0; i < s.length; i += two ? 2 : 1) {
+      const code = two ? (s[i] << 8) | (s[i + 1] ?? 0) : s[i];
+      const w = f.width(code) / 1000 + (run.Tc + (!two && code === 32 ? run.Tw : 0)) / run.tfs;
+      out.push({ x0: a * x + e, x1: a * (x + w) + e, space: !two && code === 32 });
+      x += w;
+    }
+  }
+  return out;
+}
+// Each character of a text piece, its left and right on the page: a glyph each (taken in turn; a ligature's two
+// letters share out the glyphs around them), a space from the glyph before to the glyph after. Without glyphs, the
+// piece's width shared out evenly.
+function trCharBoxes(it, chars) {
+  const glyphs = (it.runs || []).flatMap(r => trGlyphXs(r) || []).filter(g => !g.space && (g.x0 + g.x1) / 2 > it.x - 0.5 && (g.x0 + g.x1) / 2 < it.x + it.w + 0.5).sort((p, q) => p.x0 - q.x0);
+  const solid = chars.map((ch, c) => (/\s/.test(ch) ? -1 : c)).filter(c => c >= 0);
+  if (!glyphs.length || !solid.length) { const cw = it.w / chars.length; return chars.map((_, c) => [it.x + cw * c, it.x + cw * (c + 1)]); }
+  const boxes = new Array(chars.length);
+  // Fewer glyphs than letters: ligatures (TeX draws each "ff", "fi", "fl", "ffi", "ffl" as one glyph). When counting them
+  // makes up the difference, each ligature's letters share its glyph; otherwise letters are spread over the glyphs.
+  const groups = [];
+  for (let k = 0; k < solid.length;) {
+    const run = solid.slice(k, k + 3).every((c, j) => c === solid[k] + j) ? chars.slice(solid[k], solid[k] + 3).join('') : chars[solid[k]];
+    const n = /^ff[il]/.test(run) ? 3 : /^f[fil]/.test(run) ? 2 : 1;
+    groups.push(solid.slice(k, k + n)); k += n;
+  }
+  if (glyphs.length !== solid.length && groups.length === glyphs.length) groups.forEach((cs, k) => { for (const c of cs) boxes[c] = [glyphs[k].x0, glyphs[k].x1]; });
+  else solid.forEach((c, k) => { const g = glyphs[glyphs.length === solid.length ? k : Math.min(glyphs.length - 1, Math.floor(k * glyphs.length / solid.length))]; boxes[c] = [g.x0, g.x1]; });
+  chars.forEach((ch, c) => {
+    if (boxes[c]) return;
+    const before = boxes.slice(0, c).reverse().find(Boolean), after = boxes.slice(c + 1).find(Boolean);
+    boxes[c] = [before ? before[1] : it.x, after ? after[0] : before ? before[1] + 0.3 * it.size : it.x + it.w];
+  });
+  return boxes;
+}
+// A table's cells: each chunk of each row line, set as a small paragraph in its column. Rows grow when a translated
+// cell needs more lines than the original.
+function trTableCells(P, b) {
+  const lines = [...b.lines].sort((x, y) => y.y - x.y), chunks = lines.map(l => trChunks(l, P.gfx));
+  // columns: the chunks of all rows, overlapping ones merged (numbers set to the right start in different places)
+  const cols = [];
+  for (const c of chunks.flat().sort((x, y) => x.x0 - y.x0)) { const last = cols.at(-1); if (last && c.x0 < last.x1 - 0.5) last.x1 = Math.max(last.x1, c.x1); else cols.push({ x0: c.x0, x1: c.x1 }); }
+  b.rows = lines.map((l, r) => {
+    // a row runs from halfway to the row above to halfway to the row below, stopping short of a rule between them (a
+    // stroked rule's box has no height: its line's width is allowed for)
+    const rules = P.gfx.filter(g => g.y1 - g.y0 <= 1.6 && g.x1 - g.x0 > 20 && g.x0 >= b.box[0] - 2 && g.x1 <= b.box[2] + 2 && g.y0 >= b.box[1] - 2 && g.y1 <= b.box[3] + 2);
+    b.rules = rules;
+    const ruleBetween = (hi, lo) => rules.filter(g => g.y0 < hi && g.y1 > lo);
+    let up = r ? (lines[r - 1].y + l.y) / 2 : b.box[3], down = r < lines.length - 1 ? (l.y + lines[r + 1].y) / 2 : b.box[1];
+    for (const g of ruleBetween(r ? lines[r - 1].y : b.box[3] + 1, l.y)) up = Math.min(up, g.y0 - 1);
+    for (const g of ruleBetween(l.y, r < lines.length - 1 ? lines[r + 1].y : b.box[1] - 1)) down = Math.max(down, g.y1 + 1);
+    const cells = chunks[r].map(c => {
+      const k = cols.findIndex(o => c.x0 >= o.x0 - 0.5 && c.x0 <= o.x1), col = cols[k], end = k + 1 < cols.length ? cols[k + 1].x0 - 0.5 * l.size : b.box[2] - 1;
+      // a column whose chunks end together (numbers) is set to the right; one whose middles line up, centred
+      const same = chunks.flat().filter(o => o.x0 >= col.x0 - 0.5 && o.x0 <= col.x1);
+      const right = same.length > 1 && same.every(o => Math.abs(o.x1 - col.x1) < 1.2) && same.some(o => Math.abs(o.x0 - col.x0) > 1.2);
+      const centre = !right && same.length > 1 && same.every(o => Math.abs((o.x0 + o.x1) / 2 - (col.x0 + col.x1) / 2) < 1.2) && same.some(o => Math.abs(o.x0 - col.x0) > 1.2);
+      const line = { y: l.y, size: l.size, items: c.items, x0: c.x0, x1: c.x1, text: c.text };
+      const x0 = right || centre ? col.x0 : c.x0, x1 = right ? col.x1 : centre ? col.x1 : Math.max(col.x1, end);
+      return { type: 'para', cell: true, lines: [line], x0, x1, size: l.size, pitch: 1.2 * l.size, indent: 0, hang: false, label: null, align: right ? 'right' : centre ? 'center' : 'left', base: l.y, col: b.col, span: [Math.min(x0, c.x0) - 1, Math.max(x1, c.x1) + 0.5] };
+    });
+    return { y0: down, y1: up, cells, grow: 0 };
+  });
+}
+// A flowing page's elements, read once: its paragraphs and bands, its links, its tables' cells. The first column's
+// last paragraph and the second's first are joined when one runs on into the other.
+function trPrepFlowPage(job, P) {
+  if (P.els) return;
+  for (const l of P.lines) l.P = P;
+  trPageLinks(job, P);
+  const els = trElements(P);
+  P.els = els;
+  for (const b of els.filter(e => e.type === 'band')) {
+    b.links = P.links.filter(l => !l.used && l.rect[0] >= b.box[0] - 2 && l.rect[2] <= b.box[2] + 2 && l.rect[1] >= b.box[1] - 2 && l.rect[3] <= b.box[3] + 2).map(l => { l.used = true; return { link: l.id, rect: l.rect }; });
+    if (b.kind === 'table') trTableCells(P, b);
+  }
+  for (const q of els) if (q.type === 'para' && !q.footnote && !q.heading && q.lines.length > 1) {
+    job.paras.all++;
+    if (q.indent > 0.3 * q.size && !q.label && !q.hang) job.paras.indented++;
+    if (q.align === 'justify') job.paras.justified++;
+  }
+  // In a justified document, a paragraph of one long line is justified too: if its translation takes two lines, the
+  // first fills the line as the original's lines do. It is set to the column's edge.
+  if (job.paras.justified > 0.6 * job.paras.all) for (const q of els) {
+    const col = q.col >= 0 && P.cols[q.col] ? P.cols[q.col] : null;
+    if (col && q.type === 'para' && q.lines.length === 1 && q.align === 'left' && !q.heading && !q.footnote && q.lines[0].x1 > col.x0 + 0.6 * (col.x1 - col.x0)) { q.align = 'justify'; q.x1 = col.x1; }
+  }
+  if (P.cols.length > 1) {
+    const flow = els.filter(e => e.type === 'para' && !e.footnote);
+    const a = flow.filter(e => e.col === 0).at(-1), b = trFirstText(els.filter(e => e.col === 1));
+    if (trContinues(job, P, a, P, b)) trJoinParas(P, a, b);
+  }
+}
+// Whether paragraph b (first in its column or page) carries on paragraph a (last in the one before): b starts at its
+// margin, unlabelled, at a's size, and a's last line is full and does not end a sentence (or the document indents its
+// paragraphs, so an unindented one is not new), or a ends on a word split by a hyphen.
+function trContinues(job, Pa, a, Pb, b) {
+  if (!a || !b || a === b || b.merged || [a, b].some(q => q.type !== 'para' || q.heading || q.caption || q.footnote || q.cell || q.furniture) || b.label || b.hang) return false;
+  if (Math.abs(a.size - b.size) > 0.15 || ['center', 'right'].includes(b.align)) return false;
+  const colB = b.col >= 0 && Pb.cols[b.col] ? Pb.cols[b.col] : Pb.cols[0], colA = a.col >= 0 && Pa.cols[a.col] ? Pa.cols[a.col] : Pa.cols.at(-1);
+  if (Math.abs(b.lines[0].x0 - colB.x0) > 1.5) return false;
+  const last = a.lines.at(-1), end = last.text.trimEnd(), next = b.lines[0].text.trimStart();
+  const lower = /^\p{Ll}/u.test(next);
+  if (/\p{L}-$/u.test(end) && lower) return true;
+  if (last.x1 < Math.max(a.x1, colA.x1) - Math.max(1.5, 0.25 * a.size)) return false;
+  const indents = job.paras.indented >= 2 && job.paras.indented >= 0.3 * job.paras.all;
+  return lower || indents || !/[.!?:;…]["'”’»)\]]*$/u.test(end);
+}
+function trJoinParas(Pb, a, b) {
+  const head = a.mergedInto || a;
+  head.lines = head.lines.concat(b.lines);
+  b.merged = true; b.mergedInto = head;
+  for (const e of Pb.els || []) if (e.mergedInto === b) e.mergedInto = head;
+}
+// A column's or page's first running text: past the figures and tables set at its top (floats) and their captions.
+function trFirstText(els) {
+  for (const e of els) {
+    if (e.footnote) continue;
+    if (e.type === 'band' || e.caption) continue;
+    return e.type === 'para' ? e : null;
+  }
+  return null;
+}
+// The last paragraph of one flowing page and the first of the next, joined when one runs on into the other.
+function trJoinPages(job, Pa, Pb) {
+  const last = Pa.els.filter(e => e.type === 'para' && !e.footnote).at(-1), first = trFirstText(Pb.els);
+  const head = last?.mergedInto || last;
+  if (head && first && trContinues(job, Pa, head, Pb, first)) trJoinParas(Pb, head, first);
+}
+async function trFlowPage(job, P) {
+  const ctx = job.lib.context;
+  trPrepFlowPage(job, P);
+  const els = P.els.filter(e => !e.merged);
+  const paras = els.filter(e => e.type === 'para'), cells = els.filter(e => e.rows).flatMap(b => b.rows.flatMap(r => r.cells));
+  const furn = [...(P.heads || []), ...(P.foots || [])].map(l => ({ type: 'para', furniture: true, lines: [l], x0: l.x0, x1: l.x1, size: l.size, pitch: 1.2 * l.size, indent: 0, hang: false, label: null,
+    align: Math.abs((l.x0 + l.x1) / 2 - (P.crop.x0 + P.crop.x1) / 2) < 3 ? 'center' : l.x0 > (P.crop.x0 + P.crop.x1) / 2 ? 'right' : 'left', number: l.number, src: l }));
+  const all = [...paras, ...cells, ...furn];
+  for (const q of all) trParaParts(q);
+  const same = job.autoFrom && trDetect(paras.map(q => q.text).join('\n')) === job.to;
+  if (same) job.notes.same.push(P.i);
+  const words = all.filter(q => !same && /\p{L}/u.test(q.text));
+  if (job.stop) return;
+  await trTranslateFlow(job, words);
+  for (const q of all) if (!q.out) q.out = q.parts.map(p => (p.k === 'atom' ? { atom: p.atom } : { look: p.look === q.look ? null : p.look, text: p.text }));
+  for (const q of all) trRelink(job, q);
+  // fonts, direction, alignment, width, and the lines each paragraph makes
+  const rtl = TR_RTL.has(job.to);
+  for (const q of all) {
+    await trFlowFonts(job, ctx, q);
+    const translated = words.includes(q);
+    q.dir = translated ? (rtl ? 'rtl' : 'ltr') : 'ltr';
+    const flip = q.dir === 'rtl';
+    q.cssAlign = q.align === 'justify' ? 'fill' : q.align === 'left' ? (flip && !q.cell && !q.furniture ? 'right' : 'left') : q.align;
+    const col = q.col >= 0 && P.cols[q.col] ? P.cols[q.col] : { x0: P.cols[0].x0, x1: P.cols.at(-1).x1 };
+    let W = q.x1 - q.x0;
+    if (q.furniture) { W = P.crop.x1 - P.crop.x0 - 2 * Math.max(36, q.x0 - P.crop.x0 < 0 ? 36 : Math.min(q.x0 - P.crop.x0, P.crop.x1 - q.x1)); q.x0 = q.align === 'center' ? (P.crop.x0 + P.crop.x1) / 2 - W / 2 : q.align === 'right' ? q.x1 - W : q.x0; }
+    else if (q.cell) W = q.x1 - q.x0;
+    else if (q.align === 'center') { const c = (q.lines[0].x0 + q.lines[0].x1) / 2; W = 2 * Math.max(Math.min(c - col.x0, col.x1 - c), (q.x1 - q.x0) / 2); q.x0 = c - W / 2; }
+    else if (q.align === 'right') { W = q.x1 - col.x0; q.x0 = col.x0; }
+    else if (q.lines.length === 1 || q.align === 'left') W = Math.max(W, col.x1 - q.x0);
+    q.width = W;
+    q.set = trSetLines(job, q, W);
+    for (const line of q.set.lines) if (line.atoms.length || line.links.length) trLineGeometry(job, q, line);
+    if (q.cell) { const row = els.flatMap(b => b.rows || []).find(r => r.cells.includes(q)); if (row) row.grow = Math.max(row.grow, (q.set.lines.length - 1) * q.pitch); }
+  }
+  for (const b of els.filter(e => e.rows)) b.grow = b.rows.reduce((s, r) => s + r.grow, 0);
+  P.furn = furn;
+  // place: after what came before, or on a fresh page where the source page starts below a page that ended early
+  const fl = job.flow;
+  const flowEls = els.filter(e => !e.footnote), notes = paras.filter(q => q.footnote);
+  if (!fl.page) { trNewPage(job, P); fl.y = flowEls[0] ? Math.max(flowEls[0].srcTop, job.frame.top) : job.frame.top; fl.y = flowEls[0]?.srcTop ?? job.frame.top; fl.fresh = true; }
+  else if (fl.lastP && fl.lastP.endsEarly) { trNewPage(job, P); fl.y = Math.min(job.frame.top, flowEls[0]?.srcTop ?? job.frame.top); fl.fresh = true; }
+  if (notes.length) trPlaceFootnotes(job, P, notes);
+  flowEls.forEach((e, k) => trPlace(job, P, e, flowEls[k + 1]));
+  const low = Math.min(...flowEls.map(e => e.srcBottom));
+  P.endsEarly = flowEls.length > 0 && low - job.frame.bottom > 0.2 * (job.frame.top - job.frame.bottom);
+  fl.lastP = P;
+}
+// Where a line's atoms and links fall once it is printed alone and justified to its width: it is measured that way.
+function trLineGeometry(job, q, line) {
+  const el = h('div', { class: 'trm-b' }), px = 0.75;
+  Object.assign(el.style, { width: line.w + 'pt', fontSize: q.size + 'pt', lineHeight: q.pitch + 'pt', direction: q.dir, whiteSpace: 'nowrap',
+    textAlign: line.align === 'fill' ? 'justify' : line.align, textAlignLast: line.align === 'fill' ? 'justify' : 'auto' });
+  const main = q.fonts.get(q.look);
+  trApplyFont(el, main);
+  const marks = [];
+  for (const sp of line.spans) {
+    const s = h('span', { text: sp.text });
+    if (sp.w != null) Object.assign(s.style, { display: 'inline-block', width: sp.w + 'pt', textIndent: '0', textAlign: 'left', textAlignLast: 'auto', whiteSpace: 'nowrap' });
+    if (sp.ft && sp.ft !== main) trApplyFont(s, sp.ft);
+    el.append(s); marks.push([sp, s]);
+  }
+  job.host.append(el);
+  const left = el.getBoundingClientRect().left, x = s => (s.getBoundingClientRect().left - left) * px, xr = s => (s.getBoundingClientRect().right - left) * px;
+  line.atoms = []; line.links = [];
+  for (const [sp, s] of marks) {
+    if (sp.atom) { line.atoms.push({ atom: sp.atom, x: line.offset + x(s) }); if (sp.atom.link != null) line.links.push({ link: sp.atom.link, x0: line.offset + x(s), x1: line.offset + xr(s) }); }
+    else if (sp.link != null) line.links.push({ link: sp.link, x0: line.offset + x(s), x1: line.offset + xr(s) });
+  }
+  el.remove();
+}
+
+// ---- the copy's pages, put together
+
+// A run's glyphs whose middles lie in a box, drawn again as they were: each stretch of neighbouring glyphs as one
+// text-showing operation in the run's own font, with its matrix, spacing, kerning and colour. Each kept glyph of the
+// original (a formula, code, a figure's labels) is painted once in the copy, so its text is found once when the copy
+// is searched or copied. null when the run cannot be drawn this way (it then stays in the page's drawing).
+const trEmittable = r => !!(r.font?.ok && r.tm && r.fontRef && r.tfs > 0);
+function trEmitRun(run, box, fontName) {
+  const f = run.font, [a, b, c, d, e, g] = run.tm, two = f.two, tfs = run.tfs;
+  const parts = run.op === 'TJ' ? (Array.isArray(run.args[0]) ? run.args[0] : []) : [run.args.at(-1)];
+  const clusters = [], done = (run.emitted ??= new Set());   // a glyph drawn for one piece is not drawn for another
+  let x = 0, cur = null, n = -1;   // x: along the run, in its own text space (the type size folded into its matrix)
+  for (const part of parts) {
+    if (typeof part === 'number') { if (cur) cur.items.push(part); x -= part / 1000; continue; }
+    const s = part?.str; if (!s) continue;
+    for (let i = 0; i < s.length; i += two ? 2 : 1) {
+      const code = two ? (s[i] << 8) | (s[i + 1] ?? 0) : s[i];
+      const w = f.width(code) / 1000 + (run.Tc + (!two && code === 32 ? run.Tw : 0)) / tfs, m = x + w / 2;
+      const px = a * m + e, py = b * m + g;
+      n++;
+      if (!done.has(n) && px >= box[0] && px <= box[2] && py >= box[1] - 0.5 * Math.abs(d) && py <= box[3]) {
+        done.add(n);
+        if (!cur) { cur = { x, items: [] }; clusters.push(cur); }
+        const last = cur.items.at(-1);
+        if (Array.isArray(last)) last.push(s[i], ...(two ? [s[i + 1] ?? 0] : [])); else cur.items.push([s[i], ...(two ? [s[i + 1] ?? 0] : [])]);
+      } else cur = null;
+      x += w;
+    }
+  }
+  if (!clusters.length) return '';
+  const num = v => +(+v).toFixed(5), hex = arr => '<' + arr.map(v => v.toString(16).padStart(2, '0')).join('') + '>';
+  const col = run.fill.map(v => num(clamp(v, 0, 1))).join(' ');
+  let out = `q ${col} rg ${col} RG BT /${fontName} 1 Tf ${num(run.Tc / tfs)} Tc ${two ? 0 : num(run.Tw / tfs)} Tw 100 Tz 0 Ts ${run.Tr} Tr\n`;
+  for (const cl of clusters) {
+    while (typeof cl.items.at(-1) === 'number') cl.items.pop();
+    out += `${[a, b, c, d, e + a * cl.x, g + b * cl.x].map(num).join(' ')} Tm [${cl.items.map(it => (typeof it === 'number' ? num(it) : hex(it))).join(' ')}] TJ\n`;
+  }
+  return out + 'ET Q\n';
+}
+// Each source page that flowed becomes a drawing with no text at all: the copy's pages draw pieces of it (rules,
+// pictures, a fraction's bar), each clipped to its box and moved, and draw the glyphs those pieces held again
+// (trEmitRun). Text that cannot be drawn again that way stays in the drawing.
+function trCleanFlowPage(job, P) {
+  const take = P.runs.filter(trEmittable);
+  // the words that were set again go too, however they are drawn
+  for (const q of [...P.els.filter(e => e.type === 'para'), ...P.els.filter(e => e.rows).flatMap(b => b.rows.flatMap(r => r.cells)), ...P.furn])
+    for (const l of q.lines) for (const it of l.items) if (it.str.trim() && !(q.mergedInto || q).atoms?.some(a => a.items.includes(it))) take.push(...it.runs);
+  const own = new Set(P.runs), mine = [...new Set(take)].filter(r => own.has(r));   // (a continued paragraph holds another page's lines)
+  if (mine.length) {
+    const ctx = job.lib.context;
+    rewriteStreams(ctx, P.pg, P.bytes, P.runs, mine);
+    let depth = 0; for (const o of parseContent(P.bytes)) { if (o.op === 'q') depth++; else if (o.op === 'Q' && depth) depth--; }
+    if (depth) P.pg.node.addContentStream(ctx.register(ctx.flateStream(' Q'.repeat(depth))));
+  }
+}
+// The copy's pages for one stretch of flowing pages: new pages, with the moved pieces drawn and the links set; their
+// words are printed later, with every other page's (trSaveCopy's batches).
+async function trBuildFlowPages(job, pages) {
+  const ctx = job.lib.context, made = [];
+  const kept = new Map();   // source page -> its runs that are drawn again, with their extent, for finding them by box
+  for (const P of new Set(pages.flatMap(pg => pg.draws.map(d => d.P)))) {
+    if (P.src) continue;
+    kept.set(P, P.runs.filter(trEmittable).map(r => ({ r, box: [Math.min(r.x0, r.x1) - r.size, Math.min(r.y0, r.y1) - r.size, Math.max(r.x0, r.x1) + r.size, Math.max(r.y0, r.y1) + r.size] })));
+    trCleanFlowPage(job, P); P.src = await job.lib.embedPage(P.pg);
+  }
+  for (const page of pages) {
+    const H = page.home, np = job.lib.addPage([H.crop.x1 - H.crop.x0, H.crop.y1 - H.crop.y0]);
+    const mb = H.pg.getMediaBox();
+    np.setMediaBox(mb.x, mb.y, mb.width, mb.height); np.setCropBox(H.crop.x0, H.crop.y0, H.crop.x1 - H.crop.x0, H.crop.y1 - H.crop.y0);
+    if (H.pg.getRotation().angle) np.setRotation(H.pg.getRotation());
+    const forms = new Map(), fonts = new Map();
+    const fontName = ref => { let n = fonts.get(ref); if (!n) { const r = ref instanceof PDFRef ? ref : ctx.register(ref); fonts.set(ref, n = np.node.newFontDictionary('TrF', r).toString().slice(1)); } return n; };
+    let cs = '';
+    for (const d of page.draws) {
+      let nm = forms.get(d.P); if (!nm) forms.set(d.P, nm = np.node.newXObject('Src', d.P.src.ref).toString().slice(1));
+      const [x0, y0, x1, y1] = d.box, num = v => +(+v).toFixed(4);
+      cs += `q 1 0 0 1 ${num(d.dx)} ${num(d.dy)} cm q ${num(x0)} ${num(y0)} ${num(x1 - x0)} ${num(y1 - y0)} re W n /${nm} Do Q\n`;
+      for (const k of kept.get(d.P) || []) if (k.box[0] < x1 && k.box[2] > x0 && k.box[1] < y1 && k.box[3] > y0) cs += trEmitRun(k.r, d.box, fontName(k.r.fontRef)) || '';
+      cs += 'Q\n';
+    }
+    if (cs) np.node.addContentStream(ctx.register(ctx.flateStream(cs)));
+    for (const l of page.links) {
+      const src = job.links.get(l.link); if (!src) continue;
+      const a = src.dict.clone(ctx);
+      a.set(PDFName.of('Rect'), ctx.obj(l.rect.map(v => r2(v))));
+      a.set(PDFName.of('P'), np.ref); a.delete(PDFName.of('StructParent'));
+      np.node.addAnnot(ctx.register(a));
+    }
+    page.pg = np;
+    made.push(page);
+  }
+  return made;
+}
+// The words of a page of the copy, as typeset's request wants them (src/app.js keeps face objects until a batch is sent).
+function trPageSpec(page, number) {
+  const style = ft => ({ face: ft.face || null, family: ft.family, generic: ft.generic, weight: ft.weight, italic: ft.italic, color: ft.color });
+  const blocks = page.blocks.map(b => ({
+    x: b.x - page.crop.x0, y: page.crop.y1 - (b.base + b.baseOff), w: Math.max(1, b.w), size: b.size, line: b.line, align: b.align, dir: b.dir, rot: 0, indent: 0, nowrap: true,
+    style: style(b.main), spans: b.spans.filter(sp => sp.text || sp.w != null).map(sp => ({ text: sp.text, ...(sp.w != null ? { w: sp.w } : {}), ...(sp.ft && sp.ft !== b.main ? { style: style(sp.ft) } : {}) })),
+  })).filter(b => b.spans.length);
+  // running heads and footers, the page number counted again
+  for (const q of page.home.furn || []) {
+    const line = q.set.lines[0]; if (!line) continue;
+    const spans = line.spans.map(sp => ({ text: q.number != null && number != null ? sp.text.replace(/\d+(?!.*\d)/, String(number)) : sp.text, ...(sp.w != null ? { w: sp.w } : {}), ...(sp.ft && sp.ft !== q.fonts.get(q.look) ? { style: style(sp.ft) } : {}) })).filter(sp => sp.text || sp.w);
+    if (spans.length) blocks.push({ x: q.x0 - page.crop.x0, y: page.crop.y1 - (q.lines[0].y + q.set.base), w: Math.max(1, q.width), size: q.size, line: q.pitch, align: line.align, dir: q.dir, rot: 0, indent: 0, nowrap: true, style: style(q.fonts.get(q.look)), spans });
+  }
+  const faces = new Set(blocks.flatMap(b => [b.style.face, ...b.spans.map(sp => sp.style?.face)]).filter(Boolean));
+  const size = { blocks: blocks.length, spans: blocks.reduce((n, b) => n + b.spans.length, 0), chars: blocks.reduce((n, b) => n + b.spans.reduce((m, sp) => m + sp.text.length, 0), 0), faces };
+  return { w: page.crop.x1 - page.crop.x0, h: page.crop.y1 - page.crop.y0, blocks, size };
+}
+
+// Destinations (bookmarks, links inside the document, named places) that pointed into a page that flowed now point to
+// where that place's text went.
+function trRemapDests(job) {
+  const ctx = job.lib.context, byRef = new Map(job.sources.map(P => [P.pg.ref.toString(), P]));
+  const where = (P, y) => {
+    const spots = job.map.filter(m => m.P === P);
+    if (!spots.length) { const first = job.flowPagesAll?.find(pg => pg.home === P) || job.flowPagesAll?.[0]; return first ? { page: first, y: Math.min(first.crop.y1, y) } : null; }
+    let best = spots.find(m => y <= m.srcY + 2 && y >= m.srcY0 - 2) || spots.filter(m => m.srcY <= y + 2).sort((a, b) => b.srcY - a.srcY)[0] || spots[0];
+    return { page: best.page, y: Math.min(best.page.crop.y1, best.y + (y - best.srcY)) };
+  };
+  const fix = arr => {
+    if (!(arr instanceof PDFArray) || arr.size() < 2) return;
+    const ref = arr.get(0), P = ref instanceof PDFRef ? byRef.get(ref.toString()) : null;
+    if (!P) return;
+    const kind = arr.get(1)?.toString?.(), num = i => arr.lookup(i)?.asNumber?.();
+    const topAt = { '/XYZ': 3, '/FitH': 2, '/FitBH': 2, '/FitR': 5 }[kind];
+    const y = topAt ? num(topAt) : null, w = where(P, Number.isFinite(y) ? y : P.crop.y1);
+    if (!w?.page.pg) return;
+    arr.set(0, w.page.pg.ref);
+    if (topAt && Number.isFinite(y)) arr.set(topAt, PDFNumber.of(r2(w.y)));
+  };
+  const visit = (v, depth = 0) => {
+    if (depth > 64) return;
+    const o = v instanceof PDFRef ? ctx.lookup(v) : v;
+    if (o instanceof PDFArray) { if (o.get(0) instanceof PDFRef && byRef.has(o.get(0).toString())) fix(o); else for (let i = 0; i < o.size(); i++) visit(o.get(i), depth + 1); }
+    else if (o instanceof PDFDict) { const d = o.get(PDFName.of('D')); if (d) visit(d, depth + 1); }
+  };
+  // named destinations (an old dictionary, or a name tree)
+  const dests = job.lib.catalog.lookupMaybe(PDFName.of('Dests'), PDFDict);
+  if (dests) for (const [, v] of dests.entries()) visit(v);
+  const tree = job.lib.catalog.lookupMaybe(PDFName.of('Names'), PDFDict)?.lookupMaybe(PDFName.of('Dests'), PDFDict);
+  const walk = (node, depth = 0) => {
+    if (!node || depth > 32) return;
+    const names = node.lookupMaybe(PDFName.of('Names'), PDFArray);
+    if (names) for (let i = 1; i < names.size(); i += 2) visit(names.get(i));
+    const kids = node.lookupMaybe(PDFName.of('Kids'), PDFArray);
+    if (kids) for (let i = 0; i < kids.size(); i++) walk(kids.lookupMaybe(i, PDFDict), depth + 1);
+  };
+  walk(tree);
+  // links and bookmarks that hold their destination themselves
+  const own = d => { visit(d.get(PDFName.of('Dest'))); const a = d.lookupMaybe(PDFName.of('A'), PDFDict); if (a) visit(a.get(PDFName.of('D'))); };
+  for (const pg of job.lib.getPages()) { const an = pg.node.Annots(); if (an) for (let i = 0; i < an.size(); i++) { const d = an.lookupMaybe(i, PDFDict); if (d) own(d); } }
+  for (const o of trOutline(job.lib)) own(o.dict);
+}
+// ---- the progress card
 
 // A progress card: "Page 2 of 9", a bar, and Stop.
 function trCopyCard(job) {
@@ -6625,12 +7901,98 @@ function trCopyCard(job) {
   document.body.append(m);
   openModal(m, halt);   // Escape stops too
   return {
-    page(i, n) { const p = Math.round(i / n * 100); bar.firstChild.style.width = p + '%'; bar.setAttribute('aria-valuenow', String(p)); pct.textContent = p + '%'; if (!job.stop) what.textContent = `Page ${i + 1} of ${n}`; },
+    page(i, n, doing) { const p = Math.round(i / n * 100); bar.firstChild.style.width = p + '%'; bar.setAttribute('aria-valuenow', String(p)); pct.textContent = p + '%'; if (!job.stop) what.textContent = doing ? `${doing} page ${i + 1} of ${n}` : `Page ${i + 1} of ${n}`; },
     say(text) { if (!job.stop) what.textContent = text; },
     close() { closeModal(m, true); m.remove(); },
   };
 }
 const trPageList = list => { const p = [...new Set(list)].sort((a, b) => a - b).map(i => String(i + 1)); return p.length === 1 ? `page ${p[0]}` : `pages ${p.slice(0, -1).join(', ')} and ${p.at(-1)}`; };
+
+
+// ---- reading the document
+
+// A page of the copy being made, read once: its text pieces (with the runs that draw them), its drawings, its
+// annotations, its lines, and what kind of page it is: 'flow' (running text, set again and flowed onto new pages),
+// 'fixed' (a form, a slide, a poster: translated where it stands), or kept as it is ('scan', 'empty', 'stuck', 'unread').
+async function trAnalyse(job, pdfPage, pg, i) {
+  const ctx = job.lib.context, cb = pg.getCropBox();
+  const P = { i, pg, cb, crop: { x0: cb.x, y0: cb.y, x1: cb.x + cb.width, y1: cb.y + cb.height }, kind: 'flow', annots: [], decor: [] };
+  P.bytes = pageContentBytes(ctx, pg.node);
+  if (!P.bytes) { P.kind = 'unread'; return P; }
+  P.runs = textRuns(ctx, pg.node, P.bytes, await stdFonts(), { gfx: true });
+  P.items = trItems(await pdfPage.getTextContent(), P.runs);
+  for (const it of P.items) { it.size = it.main?.size || it.s; it.cls = trClass(it); }
+  const letters = it => /\p{L}/u.test(it.str), visible = P.items.filter(it => it.main && it.main.Tr < 3);
+  if (!visible.some(letters)) {
+    P.kind = P.items.some(it => it.main && (it.main.Tr === 3 || it.main.Tr === 7) && letters(it)) ? 'scan' : P.items.some(letters) ? 'stuck' : 'empty';
+    return P;
+  }
+  P.clips = P.items.some(it => it.main && it.main.Tr >= 4 && it.main.Tr !== 7 && letters(it));
+  P.stuck = P.items.some(it => !it.main && letters(it));
+  const big = cb.width * cb.height * 0.85;
+  P.gfx = (P.runs.gfx || []).filter(g => (g.x1 - g.x0) * (g.y1 - g.y0) < big && g.x1 > P.crop.x0 && g.x0 < P.crop.x1 && g.y1 > P.crop.y0 && g.y0 < P.crop.y1);
+  const annots = pg.node.Annots();
+  for (let k = 0; annots && k < annots.size(); k++) {
+    const d = annots.lookupMaybe(k, PDFDict); if (!d) continue;
+    const sub = d.lookup(PDFName.of('Subtype'))?.toString().slice(1), r = d.lookupMaybe(PDFName.of('Rect'), PDFArray)?.asArray().map(x => ctx.lookup(x)?.asNumber?.());
+    P.annots.push({ dict: d, sub, rect: r?.length === 4 && r.every(Number.isFinite) ? [Math.min(r[0], r[2]), Math.min(r[1], r[3]), Math.max(r[0], r[2]), Math.max(r[1], r[3])] : null });
+  }
+  // running text flows; turned text stays where it is, drawn on the copy's page as it was
+  const upright = visible.filter(it => Math.abs(it.uy) < 0.02 && it.ux > 0);
+  for (const it of visible) if (!upright.includes(it) && it.str.trim()) { const s = it.size; P.decor.push([Math.min(it.x, it.x - it.uy * s), Math.min(it.y, it.y + it.uy * it.w) - s, Math.max(it.x + it.ux * it.w, it.x) + s, Math.max(it.y, it.y + it.uy * it.w) + s]); }
+  P.upright = upright;
+  P.gutter = trGutter(upright, P.crop);
+  P.lines = trLines(upright, P.gutter);
+  const longLines = P.lines.filter(l => l.text.length >= 30).length, upChars = upright.reduce((n, it) => n + it.str.length, 0), allChars = visible.reduce((n, it) => n + it.str.length, 0);
+  if (P.annots.some(a => !['Link', 'Popup'].includes(a.sub)) || upChars < 0.9 * allChars || P.lines.length < 8 || longLines < 0.4 * P.lines.length) P.kind = 'fixed';
+  return P;
+}
+// The document's shape, from its flowing pages: the body text's size and line pitch, the running heads and footers,
+// each page's columns, and the frame the text flows in (the top of the text on a full page, the lowest text, and the
+// columns of a typical page).
+function trStructure(job, pages) {
+  const flow = pages.filter(p => p.kind === 'flow');
+  if (!flow.length) return;
+  // In a two-column document, a page whose own columns could not be told apart (one column nearly empty, as on a last
+  // page) is read with the document's gutter.
+  const split = flow.filter(p => p.gutter);
+  if (split.length && split.length >= flow.length / 2) {
+    const g = split.sort((a, b) => (b.gutter[3] - b.gutter[2]) - (a.gutter[3] - a.gutter[2]))[0].gutter;
+    for (const p of flow) if (!p.gutter) { p.gutter = [g[0], g[1], p.crop.y0, p.crop.y1]; p.lines = trLines(p.upright, p.gutter); }
+  }
+  const n = new Map();
+  for (const p of flow) for (const l of p.lines) { const k = Math.round(l.size * 10) / 10; n.set(k, (n.get(k) || 0) + l.text.length); }
+  job.body = [...n].sort((a, b) => b[1] - a[1])[0][0];
+  const gaps = flow.flatMap(p => p.lines.slice(1).map((l, k) => (Math.abs(l.size - job.body) < 0.3 && Math.abs(p.lines[k].size - job.body) < 0.3 ? p.lines[k].y - l.y : 0))).filter(d => d > 0.9 * job.body && d < 1.6 * job.body);
+  job.pitch = gaps.length ? median(gaps) : 1.2 * job.body;
+  for (const p of flow) { p.body = job.body; p.pitchFor = s => (Math.abs(s - job.body) < 0.3 ? job.pitch : 1.2 * s); }
+  trFurniture(flow);
+  for (const p of flow) p.cols = trColumns(p);
+  // the document's words, for telling a word broken at a line's end from two joined by a hyphen (trHyphenKept): not a
+  // line's first word, nor the last of one that ends in a hyphen, either of which may be half a word
+  const words = new Set();
+  for (const p of flow) for (const l of p.lines) {
+    const toks = [...l.text.matchAll(/\p{L}+(?:-\p{L}+)*/gu)].map(m => m[0].toLowerCase());
+    toks.slice(1, /-\s*$/.test(l.text) ? -1 : undefined).forEach(t => { words.add(t); for (const part of t.split('-')) words.add(part); });
+  }
+  for (const p of flow) p.words = words;
+  const typical = flow.length > 1 ? flow.slice(1) : flow;
+  const top = median(typical.map(p => Math.max(...p.lines.map(l => l.y + 0.8 * l.size))));
+  let bottom = Math.min(...flow.map(p => Math.min(...p.lines.map(l => l.y - 0.3 * l.size))));
+  const crop = typical[0].crop;
+  bottom = Math.min(bottom, crop.y0 + (crop.y1 - top));   // no lower than the top margin is high, mirrored
+  const foots = flow.flatMap(p => p.foots || []);
+  if (foots.length) bottom = Math.max(bottom, Math.max(...foots.map(l => l.y + 0.8 * l.size)) + job.pitch);
+  const counts = new Map(); for (const p of flow) counts.set(p.cols.length, (counts.get(p.cols.length) || 0) + 1);
+  const ncol = [...counts].sort((a, b) => b[1] - a[1])[0][0], same = flow.filter(p => p.cols.length === ncol);
+  // The text block is where most pages have it; a page whose columns come out a little off (a list of references
+  // whose labels are set in from the margin) is read with the document's, so its text keeps its place in the copy.
+  const cols = Array.from({ length: ncol }, (_, c) => ({ x0: trUsual(same.map(p => p.cols[c].x0)), x1: trUsual(same.map(p => p.cols[c].x1)) }));
+  for (const p of same) p.cols = p.cols.map((c, k) => (Math.abs(c.x0 - cols[k].x0) < 6 && Math.abs(c.x1 - cols[k].x1) < 12 ? { ...cols[k] } : c));
+  job.frame = { top, bottom, cols };
+}
+
+// ---- the whole copy
 
 async function trSaveCopy() {
   if (!trCopyOk() || !S.pages.length || tr.copy || tr.all) return;
@@ -6649,8 +8011,8 @@ async function trSaveCopy() {
     if (from === 'auto') {
       let sample = '';
       for (let n = 1; n <= pdf.numPages && sample.length < 6000; n++) sample += (await pageParagraphs(pdf, n)).map(p => p.text).join('\n') + '\n';
-      from = trDetect(sample);
       if (!sample.trim()) { toast('This document has no text to translate. If it is scanned, Make searchable can recognise its text first.', 'error'); return; }
+      from = trDetect(sample);
       if (from === 'und') { toast('Inkwell could not tell which language this document is in. Choose it under From.', 'error'); return; }
     }
     if (from === to) { toast(`This document is already in ${trName(to)}.`); return; }
@@ -6661,11 +8023,45 @@ async function trSaveCopy() {
     catch (e) { toast(/encrypt/i.test(e?.message || '') ? 'This PDF is encrypted, so Inkwell cannot write a translated copy of it.' : `Inkwell could not read this document. ${e?.message || ''}`.trim(), 'error'); return; }
     const blank = await trBlankFont();
     document.fonts.add(blank);
-    job = { from, to, autoFrom: tr.from === 'auto', lib, stop: false, faces: new Map(), loaded: [blank], cover: new Map(), g: null, host: trMeasureHost(to),
-      notes: { scans: [], empty: [], same: [], stuck: [], clips: [], unread: [], dense: [], small: new Set() }, fonts: { own: 0, installed: 0, generic: 0 } };
+    job = { from, to, autoFrom: tr.from === 'auto', lib, stop: false, faces: new Map(), installed: new Map(), loaded: [blank], cover: new Map(), g: null, host: trMeasureHost(to),
+      notes: { scans: [], empty: [], same: [], stuck: [], clips: [], unread: [], dense: [], overflow: new Set() }, fonts: { own: 0, exact: 0, 'stand-in': 0, family: 0, generic: 0 }, fontNotes: new Map(),
+      flow: { pages: [] }, map: [], sources: [], body: 10, pitch: 12, links: new Map(), paras: { all: 0, indented: 0, justified: 0 } };
     card = trCopyCard(job);
-    const pages = lib.getPages(), n = pages.length;
-    // Pages are sent in batches within what one request may hold; each batch's embedded fonts go with it, by index.
+    const pages = lib.getPages(), n = pages.length, P = [];
+    for (let i = 0; i < n && !job.stop; i++) { card.page(i, n, 'Reading'); P.push(await trAnalyse(job, await pdf.getPage(i + 1), pages[i], i)); }
+    if (job.stop) { toast('Stopped. Nothing was saved.'); return; }
+    trStructure(job, P);
+    // page by page: flowing stretches become new pages; other pages are translated where they stand or kept
+    const order = [], fixed = [];
+    let run = [];
+    const closeRun = async () => {
+      if (!job.flow.pages.length) return;
+      const made = await trBuildFlowPages(job, job.flow.pages);
+      (job.flowPagesAll ??= []).push(...made);
+      order.push(...made.map(page => ({ page })));
+      job.flow = { pages: [] }; run = [];
+    };
+    for (let i = 0; i < n; i++) {
+      if (job.stop) break;
+      card.page(i, n);
+      const p = P[i];
+      if (p.kind === 'flow') {
+        job.sources.push(p); run.push(p);
+        trPrepFlowPage(job, p);
+        if (P[i + 1]?.kind === 'flow') { trPrepFlowPage(job, P[i + 1]); trJoinPages(job, p, P[i + 1]); }
+        await trFlowPage(job, p);
+        continue;
+      }
+      await closeRun();
+      if (p.kind === 'fixed') { const spec = await trCopyPage(job, p); order.push({ pg: p.pg, spec }); if (spec) fixed.push(p); continue; }
+      job.notes[p.kind === 'scan' ? 'scans' : p.kind === 'empty' ? 'empty' : p.kind === 'stuck' ? 'stuck' : 'unread'].push(i);
+      order.push({ pg: p.pg });
+    }
+    if (job.stop) { toast('Stopped. Nothing was saved.'); return; }
+    await closeRun();
+    for (const p of P) { if (p.kind === 'flow' && p.clips) job.notes.clips.push(p.i); if (p.stuck && p.kind !== 'stuck') job.notes.stuck.push(p.i); }
+    // the words of every page, printed in batches within what one request may hold; each batch's fonts go with it
+    const numbered = order.map((o, k) => ({ ...o, index: k }));
     let chunk = [], used = { blocks: 0, spans: 0, chars: 0, faces: new Set() };
     const flush = async () => {
       if (!chunk.length) return;
@@ -6673,26 +8069,36 @@ async function trSaveCopy() {
       const faces = [...used.faces], index = new Map(faces.map((f, k) => [f, k]));
       const fix = st => ({ ...st, face: st.face ? index.get(st.face) : -1 });
       const out = await native.translation.typeset({ lang: to, fonts: faces.map(f => ({ bytes: f.bytes })),
-        pages: chunk.map(({ spec: p }) => ({ w: p.w, h: p.h, blocks: p.blocks.map(b => ({ ...b, style: fix(b.style), spans: b.spans.map(sp => (sp.style ? { text: sp.text, style: fix(sp.style) } : { text: sp.text })) })) })) });
+        pages: chunk.map(({ spec: p }) => ({ w: p.w, h: p.h, blocks: p.blocks.map(b => ({ ...b, style: fix(b.style), spans: b.spans.map(sp => ({ ...sp, ...(sp.style ? { style: fix(sp.style) } : {}) })) })) })) });
       const printed = await lib.embedPdf(out, chunk.map((_, k) => k));
       if (printed.length !== chunk.length) throw new Error('The pages did not come back whole.');
       chunk.forEach(({ pg }, k) => { const cb = pg.getCropBox(); pg.drawPage(printed[k], { x: cb.x, y: cb.y, width: cb.width, height: cb.height }); });
       chunk = []; used = { blocks: 0, spans: 0, chars: 0, faces: new Set() };
     };
-    const room = z => chunk.length < TRC.chunk && used.blocks + z.blocks <= TR_LIMIT.blocks && used.spans + z.spans <= TR_LIMIT.spans
+    const fits = z => chunk.length < TRC.chunk && used.blocks + z.blocks <= TR_LIMIT.blocks && used.spans + z.spans <= TR_LIMIT.spans
       && used.chars + z.chars <= TR_LIMIT.chars && new Set([...used.faces, ...z.faces]).size <= TR_LIMIT.fonts;
-    for (let i = 0; i < n; i++) {
+    for (const o of numbered) {
       if (job.stop) break;
-      card.page(i, n);
-      const spec = await trCopyPage(job, await pdf.getPage(i + 1), pages[i], i);
+      let spec = o.spec, pg = o.pg;
+      if (o.page) {
+        const q = (o.page.home.furn || []).find(f => f.number != null);
+        spec = trPageSpec(o.page, q ? o.index + (q.number - o.page.home.i) : null); pg = o.page.pg;
+        if (spec.size.blocks > TR_LIMIT.blocks || spec.size.spans > TR_LIMIT.spans || spec.size.chars > TR_LIMIT.chars || spec.size.faces.size > TR_LIMIT.fonts) { job.notes.dense.push(o.page.home.i); continue; }
+      }
       if (!spec?.blocks.length) continue;
-      if (!room(spec.size)) await flush();
-      chunk.push({ pg: pages[i], spec });
+      if (!fits(spec.size)) await flush();
+      chunk.push({ pg, spec });
       used.blocks += spec.size.blocks; used.spans += spec.size.spans; used.chars += spec.size.chars; for (const f of spec.size.faces) used.faces.add(f);
     }
     if (job.stop) { toast('Stopped. Nothing was saved.'); return; }
     await flush();
-    card.page(n, n); card.say('Writing the PDF…');
+    card.say('Writing the PDF…');
+    // the copy's pages in order: the new ones where their stretch of flowing pages was; the flowed originals go
+    trRemapDests(job);
+    for (const p of job.sources) p.pg.node.delete(PDFName.of('Annots'));   // the pages that flowed go, and their links (set again above)
+    for (let k = lib.getPageCount() - 1; k >= 0; k--) lib.removePage(k);
+    numbered.forEach((o, k) => lib.insertPage(k, o.page ? o.page.pg : o.pg));
+    job.pagesOut = numbered.length;
     // the title, the bookmarks and the document's language
     const outline = trOutline(lib), title = lib.getTitle() || '';
     const texts = [title, ...outline.map(o => o.text)];
@@ -6762,16 +8168,26 @@ async function trSetTitle(lib, title) {
 }
 async function trCopySummary(job, r, n) {
   const N = job.notes, notes = [];
+  if (job.pagesOut && job.pagesOut !== n) notes.push(`${n} page${n === 1 ? '' : 's'} became ${job.pagesOut}: the translation takes ${job.pagesOut > n ? 'more' : 'less'} room at the same size.`);
   if (N.scans.length) notes.push(`Kept as they were, because their words are part of a picture (a scan): ${trPageList(N.scans)}.`);
   if (N.empty.length) notes.push(`No text to translate on ${trPageList(N.empty)}.`);
   if (N.same.length) notes.push(`Already in ${trName(job.to)}: ${trPageList(N.same)}.`);
-  if (N.small.size) notes.push(`Some text is much smaller than before, so that it fits its place: ${trPageList([...N.small])}.`);
+  if (N.overflow.size) notes.push(`Some text did not fit its place at full size, so it runs past it: ${trPageList([...N.overflow])}.`);
   if (N.clips.length) notes.push(`Lettering that frames a picture or drawing (a clipping path) stays as it was on ${trPageList(N.clips)}.`);
   if (N.stuck.length) notes.push(`Some text could not be taken out of the page, so it stays in ${trName(job.from)}: ${trPageList(N.stuck)}.`);
   if (N.unread.length) notes.push(`Inkwell could not read the content of ${trPageList(N.unread)}, so it stays as it was.`);
+  if (N.unlinked) notes.push(`${N.unlinked === 1 ? 'One citation or reference' : `${N.unlinked} citations or references`} could not be found again in the translation, so ${N.unlinked === 1 ? 'it has' : 'they have'} no link.`);
   if (N.dense.length) notes.push(`${trPageList(N.dense).replace(/^p/, 'P')} ${N.dense.length > 1 ? 'have' : 'has'} too much text to set again in one go, so ${N.dense.length > 1 ? 'they stay' : 'it stays'} as ${N.dense.length > 1 ? 'they were' : 'it was'}.`);
-  const F = job.fonts, all = F.own + F.installed + F.generic;
-  if (all) notes.push(`Fonts: the document's own for ${F.own} of ${all} text styles, the same family from this computer for ${F.installed}, and a similar style for ${F.generic}.`);
+  // every original font, and what its text is drawn in
+  const same = [], other = [];
+  for (const [orig, got] of job.fontNotes) {
+    for (const [name, kind] of got) {
+      if (kind === 'own' || kind === 'exact') { if (!same.includes(orig)) same.push(orig); }
+      else other.push(kind === 'stand-in' ? `${orig}: ${name}, which stands in for it` : kind === 'family' ? `${orig}: ${name} from this computer` : `${orig}: not on this computer, so a ${name} font of the same weight and slant`);
+    }
+  }
+  if (same.length) notes.push(`Fonts as in the original: ${same.join(', ')}.`);
+  if (other.length) notes.push(`Fonts in place of the original's: ${other.join('; ')}.`);
   const v = await dialog({
     title: 'Translated copy saved',
     body: h('div', { class: 'stack tr-summary' }, h('p', { text: `Saved ${r.name}, in ${trName(job.to)}.` }), ...(notes.length ? [h('ul', {}, ...notes.map(t => h('li', { text: t })))] : [])),

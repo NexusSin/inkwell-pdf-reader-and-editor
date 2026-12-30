@@ -122,6 +122,11 @@ export function desktopBridge({ ready = [], recent = ['basic', 'second'], pick =
       return { model, lex, vocab, precision: 'int8shiftAlphaAll' };
     },
     remove: async lang => { N.calls.push(['translation.remove', lang]); for (const k of [...N.tr.have]) if (k.split('_').includes(lang)) N.tr.have.delete(k); },
+    font: async name => {
+      N.calls.push(['translation.font', name]);
+      const r = await fetch('/sysfonts/' + encodeURIComponent(name));
+      return r.ok ? { name: r.headers.get('x-font-name'), bytes: new Uint8Array(await r.arrayBuffer()) } : null;
+    },
     typeset: async req => {
       N.calls.push(['translation.typeset', { lang: req.lang, pages: req.pages.length, fonts: req.fonts.length }]);
       N.typeset.push(req);

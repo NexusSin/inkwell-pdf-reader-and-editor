@@ -19,7 +19,7 @@ const LANG = /^[a-z]{2,3}(-[A-Z][a-z]{3})?$/;
 const HEX = /^#[0-9a-fA-F]{6}$/;
 const FAMILY = /^[A-Za-z0-9][A-Za-z0-9 ]{0,62}$/;   // a font family the page found installed: letters, digits, spaces
 const GENERIC = ['serif', 'sans-serif', 'monospace'];
-const ALIGN = ['left', 'right', 'center', 'justify'];
+const ALIGN = ['left', 'right', 'center', 'justify', 'fill'];   // fill: one line, justified to both edges
 // A request's limits: per block (spans, text) and per request (the rest). src/app.js keeps its requests within them.
 const LIMIT = { pages: 25, blocks: 4000, spans: 400, allSpans: 20000, text: 20000, chars: 2000000, fonts: 64, fontBytes: 16 * 1048576, allFontBytes: 96 * 1048576 };
 const QUEUE = 4;   // jobs waiting or running, from all windows; one at a time from each
@@ -63,20 +63,22 @@ function check(req) {
     const w = num(p.w, 1, 14400), h = num(p.h, 1, 14400);
     return {
       w, h, blocks: Array.from(p.blocks, b => {
-        only(b, ['x', 'y', 'w', 'size', 'line', 'align', 'dir', 'rot', 'indent', 'style', 'spans']);
+        only(b, ['x', 'y', 'w', 'size', 'line', 'align', 'dir', 'rot', 'indent', 'style', 'spans', 'nowrap']);
+        if (b.nowrap !== undefined && typeof b.nowrap !== 'boolean') throw bad();
         if (!Array.isArray(b.spans) || !b.spans.length || b.spans.length > LIMIT.spans || (spanCount += b.spans.length) > LIMIT.allSpans) throw bad();
         const style = checkStyle(b.style, fonts.length);
         let text = 0;
+        // a span is words, or a box of a set width (w): a label's column, or the room an original formula is drawn in
         const spans = Array.from(b.spans, s => {
-          only(s, ['text', 'style']);
-          if (typeof s.text !== 'string' || !s.text || (text += s.text.length) > LIMIT.text) throw bad();
-          return { text: s.text, style: s.style === undefined ? null : checkStyle(s.style, fonts.length) };
+          only(s, ['text', 'style', 'w']);
+          if (typeof s.text !== 'string' || (!s.text && s.w === undefined) || (text += s.text.length) > LIMIT.text) throw bad();
+          return { text: s.text, style: s.style === undefined ? null : checkStyle(s.style, fonts.length), w: s.w === undefined ? null : num(s.w, 0, 3000) };
         });
         if ((chars += text) > LIMIT.chars) throw bad();
         const bw = num(b.w, 0.1, 28800);
         return {
           x: num(b.x, -28800, 28800), y: num(b.y, -28800, 28800), w: bw, size: num(b.size, 0.5, 1600), line: num(b.line, 0.5, 3200),
-          align: pick(b.align, ALIGN), dir: pick(b.dir, ['ltr', 'rtl']), rot: num(b.rot, -360, 360), indent: num(b.indent, -bw, bw), style, spans,
+          align: pick(b.align, ALIGN), dir: pick(b.dir, ['ltr', 'rtl']), rot: num(b.rot, -360, 360), indent: num(b.indent, -bw, bw), style, spans, nowrap: b.nowrap === true,
         };
       }),
     };
@@ -105,10 +107,19 @@ function fontCss(st) {
 }
 
 function blockHtml(b) {
-  const css = [`left:${pt(b.x)}`, `top:${pt(b.y)}`, `width:${pt(b.w)}`, `font-size:${pt(b.size)}`, `line-height:${pt(b.line)}`, `text-align:${b.align}`,
-    `direction:${b.dir}`, `text-indent:${pt(b.indent)}`, fontCss(b.style)];
-  if (b.rot) css.push(`transform:rotate(${+b.rot.toFixed(4)}deg)`);
-  const spans = b.spans.map(s => (s.style ? `<span style="${attr(fontCss(s.style))}">${esc(s.text)}</span>` : esc(s.text))).join('');
+  // Chromium sets a line's baseline on a whole CSS pixel (0.75 pt), so a block placed at a fraction of one would print up
+  // to that much off. The block goes to the whole pixel and a translation carries the rest, which is not rounded.
+  const at = v => { const px = v / 0.75, whole = Math.floor(px); return [whole, +(px - whole).toFixed(4)]; };
+  const [x, fx] = at(b.x), [y, fy] = at(b.y);
+  const css = [`left:${x}px`, `top:${y}px`, `width:${pt(b.w)}`, `font-size:${pt(b.size)}`, `line-height:${pt(b.line)}`,
+    b.align === 'fill' ? 'text-align:justify;text-align-last:justify' : `text-align:${b.align}`, `direction:${b.dir}`, `text-indent:${pt(b.indent)}`, fontCss(b.style),
+    `transform:translate(${fx}px,${fy}px)${b.rot ? ` rotate(${+b.rot.toFixed(4)}deg)` : ''}`];
+  if (b.nowrap) css.push('white-space:nowrap');
+  const spans = b.spans.map(s => {
+    const box = s.w === null ? [] : ['display:inline-block', `width:${pt(s.w)}`, 'text-indent:0', 'text-align:left', 'text-align-last:auto', 'white-space:nowrap'];
+    const style = [...box, ...(s.style ? [fontCss(s.style)] : [])];
+    return style.length ? `<span style="${attr(style.join(';'))}">${esc(s.text)}</span>` : esc(s.text);
+  }).join('');
   return `<div class="b" style="${attr(css.join(';'))}">${spans}</div>`;
 }
 

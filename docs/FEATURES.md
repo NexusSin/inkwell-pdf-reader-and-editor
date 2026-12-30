@@ -117,10 +117,15 @@ Acrobat Reader cannot change a PDF's own text; that is an Acrobat Pro tool. Inkw
   Translate all pages, a selection, Copy and Save as text. Offline, with Mozilla's Firefox Translations models: 57
   languages to and from English, and between them through English. Each language is downloaded once, when first
   needed and only after you agree; Preferences lists them, with Remove. The PDF is not changed.
-- **Save translated copy (desktop app):** a new PDF in the chosen language, laid out as the original: each paragraph,
-  heading, table cell, list item, caption, header and footer in its place, size, colour and alignment, with its bold
-  and italic words; made smaller when the translation does not fit, then given the free room below it. The document's
-  own font is used where it has every letter needed, otherwise the same family from this computer or a similar style.
-  Pictures, drawings, links and form fields stay; scanned pages are kept and listed. Right to left, joined scripts
-  and Asian line breaking are handled, and the text stays selectable. The title and bookmarks are translated too.
+- **Save translated copy (desktop app):** a new PDF in the chosen language whose text keeps every property of the
+  original's: the same fonts (the document's own, or the same font installed on this computer, found by its
+  PostScript name; the summary names any font that had to be replaced, and what replaced it), the same size (never
+  made smaller), colour, bold and italic words, alignment (justified text stays justified), first-line and hanging
+  indents, line spacing and space between paragraphs. When the translation is longer, the text flows on, column to
+  column, onto new pages of the same size and margins; the summary says how many pages there were and are. Formulas,
+  equations, code and algorithms stay exactly as drawn; tables keep their columns, with cells growing to fit;
+  figures move whole; running heads and footers repeat, with page numbers counted again; footnotes, links, internal
+  references and bookmarks follow their text. Forms, slides and posters keep their pages. Scanned pages are kept and
+  listed. Right to left, joined scripts and Asian line breaking are handled, and the text stays selectable. The title
+  and bookmarks are translated too.
 - **Export pages as images:** PNG or JPEG at 96, 150 or 300 dpi; several pages come as one ZIP.
