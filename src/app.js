@@ -3341,6 +3341,7 @@ async function showPreferences() {
   const ask = h('input', { type: 'checkbox' }); ask.checked = !lsGet('inkwell.overwriteOk');
   const row = (label, ctl) => [h('span', { text: label }), ctl];
   const voiceRows = voicePrefRows(), ocrRows = ocrPrefRows();   // the natural voice and text recognition (their own sections)
+  const updateRows = updatePrefRows();   // the desktop app's startup check ("updates")
   const v = await dialog({
     title: 'Preferences', size: '', body: h('div', { class: 'formgrid' },
       h('div', { class: 'label', text: 'Comments' }), ...row('Your name', name),
@@ -3350,11 +3351,12 @@ async function showPreferences() {
       h('div', { class: 'label', text: 'Read aloud' }), ...voiceRows.nodes, ...row('Voice', voice), ...row('Speed', rate), ...ocrRows.nodes,
       h('div', { class: 'label', text: 'Forms and saving' }),
       h('label', { class: 'check', style: { gridColumn: '1 / -1' } }, fields, 'Highlight form fields'),
-      h('label', { class: 'check', style: { gridColumn: '1 / -1' } }, ask, 'Ask before saving over the original file')),
+      h('label', { class: 'check', style: { gridColumn: '1 / -1' } }, ask, 'Ask before saving over the original file'),
+      ...updateRows.nodes),
     buttons: [{ label: 'Cancel', value: null }, { label: 'Save', value: 'ok', primary: true }],
   });
   if (v !== 'ok') return;
-  voiceRows.save(); ocrRows.save();
+  voiceRows.save(); ocrRows.save(); updateRows.save();
   const r = parseFloat(ratio.value);
   lsSet('inkwell.prefs', { theme: theme.value, pageColors: colors.value, zoom: zoom.value, unit: unit.value, ratio: r > 0 && isFinite(r) ? r : 1, voice: voice.value, rate: +rate.value });
   if (name.value.trim()) { lsSet('inkwell.author', name.value.trim().slice(0, 80)); $('#commentAuthor').textContent = authorName(); }
@@ -3465,6 +3467,194 @@ if (ownTitleBar) {
   }).catch(() => { bar.hidden = true; });
   syncTitleBar();
   matchMedia('(prefers-color-scheme: dark)').addEventListener('change', syncTitleBar);
+}
+
+/* ================= updates (desktop app) ================= */
+// A newer release on GitHub is offered in a pop-up a few seconds after Inkwell opens (once a session, and only with
+// Preferences > "Check for updates when Inkwell opens" on) and in File > Check for Updates. The main process asks
+// GitHub, downloads and checks the file and installs it (electron/updater.js); this part only shows the steps.
+// The web edition has no bridge for it and shows none of it.
+const canUpdate = typeof native?.checkUpdate === 'function';
+const updatesOnStart = () => lsGet('inkwell.checkUpdates') !== false;
+let updSheet = null;   // the open Updates card
+// Preferences rows (showPreferences): the startup check, in the desktop app only.
+function updatePrefRows() {
+  if (!canUpdate) return { nodes: [], save() {} };
+  const box = h('input', { type: 'checkbox' }); box.checked = updatesOnStart();
+  return {
+    nodes: [h('div', { class: 'label', text: 'Updates' }),
+      h('label', { class: 'check', style: { gridColumn: '1 / -1' } }, box, 'Check for updates when Inkwell opens'),
+      h('span', { class: 'note', style: { gridColumn: '1 / -1' }, text: 'Inkwell asks GitHub whether there is a newer version. Nothing about you or your documents is sent.' })],
+    save: () => lsSet('inkwell.checkUpdates', box.checked),
+  };
+}
+const fmtMB = n => `${(n / 1048576).toFixed(n < 10 * 1048576 ? 1 : 0)} MB`;
+const fmtDay = iso => { const d = new Date(iso); return iso && !isNaN(d) ? d.toLocaleDateString(undefined, { year: 'numeric', month: 'long', day: 'numeric' }) : ''; };
+const UPD_HOW = {
+  deb: 'Your system asks for your password to install the package. Inkwell starts again when it is done.',
+  appimage: 'The app file is replaced. Inkwell starts again when it is done.',
+  windows: 'The installer opens and Inkwell closes. When the installer finishes, it starts the new version.',
+};
+// The Updates card: one dialog whose contents follow the steps. info is a check's answer; with it the card opens on
+// "available" (the pop-up when Inkwell opens), without it on "checking" (File > Check for Updates).
+function openUpdates(info = null) {
+  if (!canUpdate || updSheet) return;
+  const tid = nid('ut');
+  const title = h('h2', { id: tid });
+  const x = h('button', { class: 'btn icon', type: 'button', 'aria-label': 'Close', title: 'Close' }, icon('close'));
+  const body = h('div', { class: 'upd-body' }), foot = h('div', { class: 'sheet-foot' });
+  const live = h('div', { class: 'upd-live', role: 'status' });   // read out on each step; the progress itself is not
+  const sheet = h('div', { class: 'sheet upd', role: 'dialog', 'aria-modal': 'true', 'aria-labelledby': tid }, h('div', { class: 'sheet-head' }, title, x), body, foot, live);
+  const m = h('div', { class: 'modal' }, sheet);
+  const me = updSheet = { state: '', info, closed: false };
+  const busy = () => ['installing', 'done'].includes(me.state);
+  // Escape, the backdrop, X, Later and Cancel all end here. A download stops; an install can't be called off, so its card stays.
+  const onCancel = () => {
+    if (busy()) { openModal(m, onCancel); return; }
+    if (['downloading', 'verifying'].includes(me.state)) native.cancelUpdate();
+    me.closed = true; updSheet = null; m.remove();
+  };
+  const shut = () => closeModal(m);
+  m.addEventListener('pointerdown', e => { if (e.target === m) shut(); });
+  x.addEventListener('click', shut);
+  const btn = (label, primary, onclick) => h('button', { class: 'btn ' + (primary ? 'primary' : 'outline'), type: 'button', text: label, onclick });
+  const bar = pct => {
+    const fill = h('div', { class: 'upd-fill' });
+    const b = h('div', { class: 'upd-bar' + (pct == null ? ' indet' : ''), role: 'progressbar', 'aria-valuemin': '0', 'aria-valuemax': '100', 'aria-labelledby': tid }, fill);
+    if (pct != null) { fill.style.width = pct + '%'; b.setAttribute('aria-valuenow', String(pct)); }
+    return b;
+  };
+  me.render = (state, o = {}) => {
+    me.state = state;
+    const i = me.info || {};
+    let head = '', said = '', kids = [], buttons = [];
+    if (state === 'checking') {
+      head = 'Checking for updates'; said = head;
+      kids = [h('p', { text: 'Asking GitHub for the newest version of Inkwell PDF…' }), bar(null)];
+      buttons = [btn('Cancel', false, shut)];
+    } else if (state === 'current') {
+      head = "You're up to date"; said = `${head}. Inkwell PDF ${i.current} is the newest version.`;
+      kids = [h('p', { text: `Inkwell PDF ${i.current} is the newest version.` })];
+      buttons = [btn('Close', true, shut)];
+    } else if (state === 'available') {
+      head = `Inkwell PDF ${i.latest} is available`; said = head;
+      const day = fmtDay(i.publishedAt);
+      kids = [
+        h('div', { class: 'upd-versions' },
+          h('div', {}, h('span', { class: 'label', text: 'Current version' }), h('span', { class: 'v', text: i.current })),
+          h('div', { class: 'new' }, h('span', { class: 'label', text: 'New version' }), h('span', { class: 'v', text: i.latest }), day ? h('span', { class: 'when', text: day }) : null)),
+        i.notes ? h('div', { class: 'label', text: "What's new" }) : null,
+        i.notes ? h('div', { class: 'upd-notes', tabindex: '0', 'aria-label': 'Release notes', text: i.notes }) : null,
+        o.note ? h('p', { class: 'upd-note', text: o.note }) : null,
+        i.canInstall ? null : h('p', { text: i.manual || 'This copy of Inkwell can’t update itself. Download the new version from GitHub.' }),
+      ];
+      buttons = [btn('Later', false, shut), i.canInstall ? btn('Update now', true, () => updDownload(me))
+        : btn('Open the download page', true, () => { window.open(i.url, '_blank', 'noopener,noreferrer'); shut(); })];
+    } else if (state === 'downloading') {
+      head = `Downloading Inkwell PDF ${i.latest}`; said = head;
+      me.pct = h('span', { text: 'Starting…' }); me.mb = h('span', {});
+      me.bar = bar(null);
+      kids = [me.bar, h('div', { class: 'upd-meta' }, me.pct, me.mb)];
+      buttons = [btn('Cancel', false, shut)];
+    } else if (state === 'verifying') {
+      head = 'Checking the download'; said = head;
+      kids = [bar(null), h('p', { text: 'Comparing it with the checksum published with the release…' })];
+      buttons = [btn('Cancel', false, shut)];
+    } else if (state === 'installing') {
+      head = `Installing Inkwell PDF ${i.latest}`; said = head;
+      me.how = h('p', { text: o.waiting ? 'Waiting for your other windows: answer their question about unsaved changes.' : UPD_HOW[i.install] || '' });
+      kids = [bar(null), me.how];
+    } else if (state === 'done') {
+      const win = o.how === 'windows';
+      head = win ? 'The installer is running' : 'Update installed — restarting'; said = head;
+      kids = [bar(100), h('div', { class: 'upd-meta' }, h('span', { class: 'upd-ok', text: win ? 'Downloaded and checked' : 'Update completed!' }), h('span', { text: '100%' })),
+        h('p', { text: win ? 'Inkwell closes now. Follow the installer; it opens Inkwell PDF ' + i.latest + ' when it finishes.' : `Inkwell PDF ${i.latest} is installed. Inkwell starts again in a moment.` })];
+    } else if (state === 'error') {
+      head = { check: "Couldn't check for updates", download: "Couldn't download the update", install: "Couldn't install the update" }[o.step] || "Couldn't update";
+      said = `${head}. ${o.message || ''}`;
+      kids = [h('p', { class: 'upd-err', text: o.message || 'Something went wrong. Try again later.' })];
+      const again = { check: () => updCheck(me), download: () => updDownload(me), install: () => updInstall(me) }[o.step] || (() => updCheck(me));
+      buttons = [btn('Close', false, shut), btn('Try again', true, again)];
+    }
+    title.textContent = head; live.textContent = said;
+    x.hidden = busy();
+    body.replaceChildren(...kids.filter(Boolean));
+    foot.replaceChildren(h('div', { class: 'spacer' }), ...buttons);
+    foot.hidden = !buttons.length;
+    // the element that had focus may be gone: focus moves to this step's main button, or to the card
+    if (!sheet.contains(document.activeElement) || document.activeElement === sheet) ($('.btn.primary', foot) || $('.btn', foot) || (x.hidden ? null : x))?.focus();
+    if (!sheet.contains(document.activeElement)) { sheet.tabIndex = -1; sheet.focus(); }
+  };
+  me.progress = p => {
+    if (me.closed || !p) return;
+    if (me.state === 'downloading' && p.phase === 'download') {
+      const pct = p.total ? Math.min(100, Math.floor(p.received / p.total * 100)) : null;
+      if (pct != null) {
+        me.bar.classList.remove('indet'); me.bar.firstChild.style.width = pct + '%'; me.bar.setAttribute('aria-valuenow', String(pct));
+        me.pct.textContent = pct + '%';
+      }
+      me.mb.textContent = p.total ? `${fmtMB(p.received)} of ${fmtMB(p.total)}` : fmtMB(p.received);
+    } else if (me.state === 'downloading' && p.phase === 'verify') me.render('verifying');
+    else if (me.state === 'installing' && me.how) {
+      me.how.textContent = p.phase === 'waiting' ? 'Waiting for your other windows: answer their question about unsaved changes.' : UPD_HOW[me.info?.install] || '';
+    }
+  };
+  document.body.append(m);
+  openModal(m, onCancel);
+  if (info) me.render('available'); else updCheck(me);
+}
+async function updCheck(me) {
+  me.render('checking');
+  let info;
+  try { info = await native.checkUpdate(); } catch (e) { info = { error: e?.message || String(e) }; }
+  if (me.closed) return;
+  if (!info || info.error) { me.render('error', { step: 'check', message: info?.error }); return; }
+  me.info = info;
+  me.render(info.available ? 'available' : 'current');
+}
+async function updDownload(me) {
+  me.render('downloading');
+  let r;
+  try { r = await native.downloadUpdate(); } catch (e) { r = { ok: false, reason: e?.message || String(e) }; }
+  if (me.closed || r?.canceled) return;
+  if (!r?.ok) { me.render('error', { step: 'download', message: r?.reason }); return; }
+  await updInstall(me);
+}
+async function updInstall(me) {
+  // This window's own unsaved changes first, with the question it asks when it closes: Inkwell restarts.
+  if (S.dirty && !S.isSample) {
+    const v = await dialog({
+      title: `Save changes to ${S.fileName}?`, body: "Inkwell closes to install the update. If you don't save, your changes are lost.",
+      buttons: [{ label: "Don't save", value: 'discard', danger: true }, { label: 'Cancel', value: null }, { label: 'Save', value: 'save', primary: true }],
+    });
+    if (me.closed) return;
+    if (!v || (v === 'save' && !(await savePdf()))) { me.render('available', { note: 'The update is downloaded. It installs when you choose Update now.' }); return; }
+  }
+  me.render('installing');
+  let r;
+  try { r = await native.installUpdate(); } catch (e) { r = { ok: false, reason: e?.message || String(e) }; }
+  if (me.closed) return;
+  if (r?.ok) me.render('done', { how: r.how });
+  else if (r?.canceled) me.render('available', { note: r.reason });
+  else me.render('error', { step: 'install', message: r?.reason });
+}
+// When Inkwell opens: quietly, so an error or "up to date" shows nothing. The card waits until nothing else is open.
+async function updStartup() {
+  let info;
+  try { info = await native.checkUpdate({ startup: true }); } catch { return; }
+  if (!info?.available || info.skipped) return;
+  const t = setInterval(() => {
+    if (modalStack.length || S.present || document.querySelector('.menu')) return;
+    clearInterval(t);
+    openUpdates(info);
+  }, 500);
+}
+if (canUpdate) {
+  native.onUpdateProgress(p => updSheet?.progress(p));
+  // Another window is installing an update: this one closes the way it always does, asking about unsaved changes;
+  // on Cancel it stays, and the update waits (main.js ignores this after a close).
+  native.onCloseForUpdate?.(async () => { await requestClose(); native.keepOpenForUpdate?.(); });
+  if (updatesOnStart()) setTimeout(updStartup, 3000);
 }
 
 /* ================= page rail ================= */
@@ -4579,13 +4769,14 @@ const COMMANDS = {
   'comments-panel': () => setCommentsOpen(!commentsOpen),
   preferences: () => showPreferences(), 'read-aloud': () => speech.on ? stopReading() : readAloud(false),
   properties: () => showProperties(), 'export-text': () => exportText(), 'export-images': () => exportImages(), 'save-flattened': () => saveFlattened(), shortcuts: () => showShortcuts(), about: () => showAbout(),
+  'check-updates': () => openUpdates(),
 };
 function runCommand(cmd) {
   if (typeof cmd !== 'string' || modalStack.length) return;
   if (cmd.startsWith('recent:')) { if (native) openRecent(cmd.slice(7)); return; }
   const fn = COMMANDS[cmd];
   if (!fn) { console.warn('unknown command', cmd); return; }
-  if (!S.pages.length && !['open', 'close', 'clear-recent', 'preferences', 'shortcuts', 'about'].includes(cmd)) return;
+  if (!S.pages.length && !['open', 'close', 'clear-recent', 'preferences', 'shortcuts', 'about', 'check-updates'].includes(cmd)) return;
   if (S.present && cmd !== 'full-screen') exitFullScreen();
   try { const r = fn(); if (r?.catch) r.catch(e => console.error(cmd, e)); } catch (e) { console.error(cmd, e); }
 }
