@@ -8,6 +8,13 @@ import { PAGE_HELPERS } from './30-comments.mjs';
 export async function run(b, t) {
   const { ev, waitFor, open } = b;
   await b.send('Emulation.setDeviceMetricsOverride', { width: 1280, height: 860, deviceScaleFactor: 1, mobile: false });
+  // with no document open there are no tools to show; they come with the document
+  await open('app/index.html', { before: desktopBridge({ ready: [], recent: [] }) + PAGE_HELPERS });
+  await waitFor(`!!document.querySelector('.empty.home')`);
+  t.ok('round3: the home screen shows no tools, options or tools panel', await ev(`['.toolbar', '#opts', '#toolsPanel'].every(q => getComputedStyle(document.querySelector(q)).display === 'none')`));
+  await ev(`[...document.querySelectorAll('.empty.home .btn')].find(x => x.textContent === 'Try the sample').click()`);
+  await waitFor(`document.querySelectorAll('#pages .page').length > 0`);
+  t.ok('round3: they appear when a document opens', await ev(`getComputedStyle(document.querySelector('.toolbar')).display !== 'none'`));
   await open('app/index.html', { before: desktopBridge({ ready: ['basic'] }) + PAGE_HELPERS });
   await waitFor(`document.querySelectorAll('#pages .page .textLayer span').length > 3`);
   await ev(`T.settle(0)`);

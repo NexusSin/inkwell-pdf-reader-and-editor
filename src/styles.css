@@ -565,3 +565,4 @@ rect.cmp-add{fill:rgb(29 122 70 / .28);stroke:rgb(29 122 70 / .7);stroke-width:1
 .home-logo svg{width:100%;height:100%}
 .empty.home h2{font-size:34px}
 #tools #btnMoreTools[aria-expanded="true"]{background:var(--ink-soft);color:var(--ink)}
+.no-doc .toolbar,.no-doc #opts,.no-doc #toolsPanel{display:none!important}   /* no document open: no tools */

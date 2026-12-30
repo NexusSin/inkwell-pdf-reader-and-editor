@@ -343,7 +343,10 @@ function syncPagesDom() {
   });
   updateSpread();
 }
+// The tools, their options and the All tools panel belong to a document: with none open they are not shown.
+function syncDocChrome() { document.documentElement.classList.toggle('no-doc', !S.pages.length); }
 function refreshAll() {
+  syncDocChrome();
   syncToolTiles();   // the tools panel's tiles work once there are pages
   if (S.selected && !selAnnot()) S.selected = null;
   syncPagesDom();
@@ -5670,6 +5673,7 @@ function runCommand(cmd) {
 
 /* ================= start ================= */
 function showEmpty(msg) {
+  syncDocChrome();
   pagesEl.replaceChildren(h('div', { class: 'empty', id: 'emptyState' },
     h('h2', { text: 'Open a PDF' }),
     h('p', { text: msg || 'Read it, fill in its forms, mark it up and sign it. Your files stay in your browser.' }),
@@ -5681,6 +5685,7 @@ async function openSample() {
 }
 // The desktop app's home screen: open a file, reopen a recent one, or try the sample.
 async function showHome() {
+  syncDocChrome();
   let recent = [];
   try { recent = await native.recent.list(); } catch (e) { console.warn('recent files', e); }
   const list = h('ul', { class: 'recent', 'aria-label': 'Recent files' }, ...recent.map(r => h('li', {},
