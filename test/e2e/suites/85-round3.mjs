@@ -31,7 +31,7 @@ export async function run(b, t) {
   t.ok('round3: tool options are a row of their own, not part of the tools', await ev(`!document.querySelector('.toolbar #opts') && document.querySelector('#opts').previousElementSibling.classList.contains('toolbar')`));
   await ev(`T.tool('shape')`);
   t.ok('round3: with Shapes on, the tools row does not scroll sideways', await ev(`(() => { const tb = document.querySelector('.toolbar'); return tb.scrollWidth <= tb.clientWidth + 1 && !document.querySelector('#opts').hidden && document.querySelector('#optTitle').textContent === 'Shape'; })()`));
-  await ev(`document.querySelector('#btnMoreTools').click()`);
+  await ev(`document.querySelector('#toolsPanel').hidden && document.querySelector('#btnMoreTools').click()`);   // it remembers being open
   await waitFor(`!document.querySelector('#toolsPanel').hidden`);
   t.ok("round3: All tools offers Measure and today's date among the tools", await ev(`(() => { const l = [...document.querySelectorAll('.tools-panel .tool-tile span')].map(x => x.textContent); return l.includes('Measure') && l.includes('Today’s date') && l.length >= 19; })()`));
   await ev(`document.querySelector('.tools-panel').dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))`);
