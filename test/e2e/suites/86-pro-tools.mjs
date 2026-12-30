@@ -48,7 +48,7 @@ export async function run(b, t) {
   await ev(`T.settle(0)`);
   await ev(`document.querySelector('#toolsPanel').hidden && document.querySelector('#btnMoreTools').click()`);   // it may be open already: it remembers
   await waitFor(`!document.querySelector('#toolsPanel').hidden`);
-  t.ok('pro: All tools lists every tool, grouped', await ev(`document.querySelectorAll('.tools-panel .tool-tile').length === 19 && document.querySelectorAll('.tools-panel .tools-sec').length === 7`));
+  t.ok('pro: All tools lists every tool, grouped', await ev(`document.querySelectorAll('.tools-panel .tool-tile').length === 20 && document.querySelectorAll('.tools-panel .tools-sec').length === 7`));
 
   // ---- header, footer and page numbers; Bates numbers; a watermark
   await tool('header-footer'); await dialogUp('Header, footer');

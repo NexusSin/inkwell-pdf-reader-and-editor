@@ -11,7 +11,9 @@ const HOST = 'inkwell';
 const ORIGIN = `${SCHEME}://${HOST}`;
 const SRC_ROOT = path.join(__dirname, '..', 'src');
 
-// docs/ARCHITECTURE.md, "Content Security Policy". Sent on every response, the 404s included.
+// docs/ARCHITECTURE.md, "Content Security Policy". Sent on every response, the 404s included. 'wasm-unsafe-eval' lets
+// the page and its workers compile WebAssembly (the read-aloud voice, text recognition and the translation engine) and
+// nothing else: there is no 'unsafe-eval'. Translation's models reach the page through the bridge, not connect-src.
 const CSP = [
   "default-src 'none'",
   "script-src 'self' 'wasm-unsafe-eval'",

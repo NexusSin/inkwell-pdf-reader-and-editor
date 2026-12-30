@@ -1,7 +1,8 @@
 'use strict';
 // Smoke test for the desktop shell (INKWELL_SMOKE_TEST=1 or --smoke-test; `npm run smoke`). It never shows a
 // window: it loads the page hidden, waits for the sample document to render, then checks the app:// protocol,
-// the CSP, the read-aloud voice and text recognition, the bridge, the save path and updates. main.js points userData at a temp folder first. Exit code 0 or 1.
+// the CSP, the read-aloud voice, text recognition and translation, the bridge, the save path and updates. main.js points
+// userData at a temp folder first. Exit code 0 or 1.
 const { app, net } = require('electron');
 const crypto = require('node:crypto');
 const fs = require('node:fs');
@@ -10,6 +11,7 @@ const path = require('node:path');
 const appProtocol = require('./protocol');
 const appMenu = require('./menu');
 const updater = require('./updater');
+const translation = require('./translation');
 
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 const CANVAS_JS = "document.querySelectorAll('#pages .page canvas').length > 0";
@@ -59,6 +61,7 @@ const INJECT = `(() => {
 const BRIDGE_FUNCTIONS = ['ready', 'onOpenFiles', 'openDialog', 'openInNewWindow', 'setHasDocument', 'fileIdForDrop', 'save', 'exportFile',
   'setDirty', 'onCloseRequested', 'close', 'print', 'onMenu', 'printers', 'printTo', 'menuModel', 'menuPick', 'titleBar',
   'checkUpdate', 'downloadUpdate', 'cancelUpdate', 'installUpdate', 'onUpdateProgress', 'onCloseForUpdate', 'keepOpenForUpdate'];
+const TRANSLATION_FUNCTIONS = ['list', 'download', 'cancel', 'onProgress', 'model', 'remove'];
 
 // Paths that must not get out of src/. Chromium folds plain "..", so these use encoded separators.
 const ESCAPES = ['/..%2fpackage.json', '/vendor/..%2f..%2fpackage.json', '/%2e%2e%2fpackage.json', '/vendor%2f..%2f..%2fpackage.json',
@@ -116,9 +119,11 @@ async function run({ win, fixtures, internals, timeoutMs = 180000 }) {
       return { exists: true, ready: typeof n.ready, platform: n.platform, version: n.version,
         fns: ${JSON.stringify(BRIDGE_FUNCTIONS)}.filter(k => typeof n[k] !== 'function'),
         recent: ['list', 'open', 'clear'].filter(k => typeof n.recent?.[k] !== 'function'),
+        translation: ${JSON.stringify(TRANSLATION_FUNCTIONS)}.filter(k => typeof n.translation?.[k] !== 'function'),
         node: [typeof require, typeof process, typeof module, typeof Buffer].filter(t => t !== 'undefined').length };`);
     ok("typeof window.inkwellNative.ready === 'function'", shape.exists && shape.ready === 'function', JSON.stringify(shape));
-    ok('bridge has every contract method', shape.exists && !shape.fns.length && !shape.recent.length, `missing: ${[...(shape.fns || []), ...(shape.recent || [])].join(', ')}`);
+    ok('bridge has every contract method', shape.exists && !shape.fns.length && !shape.recent.length && !shape.translation.length,
+      `missing: ${[...(shape.fns || []), ...(shape.recent || []), ...(shape.translation || []).map(k => `translation.${k}`)].join(', ')}`);
     ok('bridge platform and version', shape.platform === process.platform && shape.version === app.getVersion(), `${shape.platform} ${shape.version}`);
     ok('page has no Node globals', shape.node === 0);
 
@@ -198,6 +203,10 @@ async function run({ win, fixtures, internals, timeoutMs = 180000 }) {
       try { const { data } = await w.recognize(await new Promise(r => c.toBlob(r, 'image/png'))); return { text: data.text.trim(), ms: Math.round(performance.now() - t0) }; }
       finally { await w.terminate(); }`).catch(err => ({ error: err.message }));
     ok('text recognition reads a line offline (tesseract.js)', ocr.text === 'Inkwell reads scanned pages', JSON.stringify(ocr));
+
+    // 4c. Translation: the engine ships with the app and starts under the CSP; the models it needs are downloaded by the
+    // main process, checked, and handed over through the bridge (translation.js).
+    await translationChecks({ ok, page, iso });
 
     // 5. window.open never opens a window; http: and file: links aren't even offered to the browser.
     const before = internals.wins.size;
@@ -307,6 +316,108 @@ async function run({ win, fixtures, internals, timeoutMs = 180000 }) {
   const failed = results.filter(r => !r.pass).length;
   console.log(`\n${results.length - failed}/${results.length} passed (${app.isPackaged ? 'packaged' : 'unpackaged'}, Electron ${process.versions.electron})`);
   return failed ? 1 : 0;
+}
+
+// The worker the page uses (src/translate-worker.js), driven the same way: start, load a model's files, translate.
+const WORKER = `const w = new Worker('./translate-worker.js', { name: 'translate' });
+  let seq = 0; const pend = new Map();
+  w.onmessage = ({ data }) => { const p = pend.get(data.id); pend.delete(data.id); if (data.type === 'error') p.rej(new Error(data.message)); else p.res(data); };
+  w.onerror = e => { for (const p of pend.values()) p.rej(new Error('worker: ' + e.message)); };
+  const call = (m, tr = []) => new Promise((res, rej) => { const id = ++seq; pend.set(id, { res, rej }); w.postMessage({ ...m, id }, tr); });`;
+
+// Translation. The engine runs in the packaged app too. In a development copy (a packaged app ignores
+// INKWELL_TRANSLATION_URL) the French to English model is served on 127.0.0.1 from the model cache, downloaded through
+// the bridge as the page does it, checked, and used for a real translation; then a damaged file, a redirect and Cancel.
+// Nothing reaches the internet, unless the model cache does not hold that model yet (scripts/translation.mjs).
+async function translationChecks({ ok, page, iso }) {
+  const M = translation.MANIFEST;
+  ok('translation: the engine ships with the app', iso.models?.translate?.engine === 'bergamot', JSON.stringify(iso.models?.translate));
+  const engine = await page(`${WORKER}
+    try { const t0 = performance.now(); await call({ type: 'start' }); return { ms: Math.round(performance.now() - t0), type: (await fetch('/vendor/bergamot/bergamot-translator.wasm', { method: 'HEAD' })).headers.get('content-type') }; }
+    catch (e) { return { error: e.message }; } finally { w.terminate(); }`);
+  ok('translation: the engine starts in its worker under the CSP (Bergamot WebAssembly)', !engine.error && engine.type === 'application/wasm', JSON.stringify(engine));
+
+  const pairs = Object.keys(M.pairs).length;
+  const first = await page(`const n = window.inkwellNative.translation, l = await n.list();
+    const refused = async f => { try { await f(); return 'resolved'; } catch (e) { return e.message; } };
+    return { count: l.length, here: l.filter(p => p.downloaded || p.onDisk).length, fr: l.find(p => p.from === 'fr' && p.to === 'en'),
+      bad: [await refused(() => n.download([{ from: 'xx', to: 'en' }])), await refused(() => n.download([{ from: 'fr', to: 'en' }, { from: 'de', to: 'en' }, { from: 'es', to: 'en' }])),
+        await refused(() => n.download('fr_en')), await refused(() => n.model({ from: '../../etc', to: 'en' })), await refused(() => n.model({ from: 'fr', to: 'de' })),
+        await refused(() => n.remove('en')), await refused(() => n.remove('../fr'))],
+      missing: await refused(() => n.model({ from: 'fr', to: 'en' })) };`);
+  ok('translation: list() has every pinned model, none downloaded yet', first.count === pairs && pairs > 100 && first.here === 0 && first.fr?.size === M.pairs.fr_en.files.reduce((s, f) => s + f.size, 0), JSON.stringify({ ...first, bad: undefined }));
+  ok('translation: requests for anything but a pinned pair or language are refused', first.bad.every(m => m === 'Bad translation request.'), JSON.stringify(first.bad));
+  ok("translation: a model that isn't downloaded is not handed over", /not downloaded/.test(first.missing), first.missing);
+
+  const H = translation.HOST, P = 'main-workspace/translations-models-v2/';
+  const urls = [[`https://${H}/${P}3a84a714-bfc7-4e52-81a1-b08d5d9421d2.zst`, true], [`http://${H}/${P}x.zst`, false], [`https://${H}:8443/${P}x.zst`, false],
+    [`https://${H}/${P}x.zst?a=1`, false], [`https://${H}/main-workspace/translations-wasm/x.wasm`, false], [`https://${H}.evil.example/${P}x.zst`, false],
+    [`https://u:p@${H}/${P}x.zst`, false], [`https://${H}/${P}../../x.zst`, false]].filter(([u, want]) => translation.allowedUrl(u, null) !== want);
+  ok("translation: downloads go to Mozilla's CDN over HTTPS only, to the models' own folder", !urls.length, JSON.stringify(urls));
+  if (app.isPackaged) return;
+
+  // the model cache, filled once like the voice model's
+  const { fetchModelPair, MODEL_CACHE } = await import(require('node:url').pathToFileURL(path.join(__dirname, '..', 'scripts', 'translation.mjs')).href);
+  await fetchModelPair({ from: 'fr', to: 'en' }, MODEL_CACHE, () => {});
+  const files = new Map(Object.values(M.pairs).flatMap(p => p.files).map(f => [`/${f.path}`, f]));
+  let base = '', held = null;
+  const server = http.createServer((req, res) => {
+    const f = files.get(req.url);
+    if (!f) { res.writeHead(404); res.end(); return; }
+    const cached = path.join(MODEL_CACHE, f.sha256);
+    if (req.url.includes(M.pairs.es_en.files[0].path)) { res.writeHead(302, { location: `${base.replace('127.0.0.1', 'localhost')}${req.url}` }); res.end(); return; }
+    if (req.url.includes(M.pairs.de_en.files[0].path)) { res.writeHead(200, { 'content-length': String(f.size) }); res.write(crypto.randomBytes(256 * 1024)); held = res; return; }   // stalls
+    const body = fs.existsSync(cached) ? fs.readFileSync(cached) : crypto.randomBytes(f.size);   // not in the cache: the right size, the wrong bytes
+    res.writeHead(200, { 'content-length': String(body.length) });
+    res.end(body);
+  });
+  await new Promise(r => server.listen(0, '127.0.0.1', r));
+  base = `http://127.0.0.1:${server.address().port}`;
+  process.env.INKWELL_TRANSLATION_URL = `${base}/`;
+  const root = translation.cacheRoot();
+  const leftovers = () => (fs.existsSync(root) ? fs.readdirSync(root).filter(n => n.startsWith('.')) : []);
+  try {
+    const got = await page(`const n = window.inkwellNative.translation, seen = [];
+      const off = n.onProgress(p => seen.push(p));
+      const r = await n.download([{ from: 'fr', to: 'en' }]);
+      off();
+      const fr = (await n.list()).find(p => p.from === 'fr' && p.to === 'en');
+      return { r, fr, events: seen.length, last: seen.at(-1) };`);
+    const size = M.pairs.fr_en.files.reduce((s, f) => s + f.size, 0), raw = M.pairs.fr_en.files.reduce((s, f) => s + f.rawSize, 0);
+    ok('translation: download() fetches, checks and unpacks a model, with progress', got.r?.ok === true && got.fr?.downloaded === true && got.fr.onDisk > raw && got.events >= 2
+      && got.last?.received === size && got.last?.total === size, JSON.stringify(got));
+    ok('translation: it is kept in userData/translation-models, whole, with nothing left over', fs.existsSync(path.join(root, 'fr_en', 'pair.json'))
+      && fs.readdirSync(path.join(root, 'fr_en')).sort().join() === 'lex.bin,model.bin,pair.json,vocab.bin' && !leftovers().length, fs.existsSync(root) ? fs.readdirSync(root).join() : 'no folder');
+    const translated = await page(`${WORKER}
+      try {
+        const m = await window.inkwellNative.translation.model({ from: 'fr', to: 'en' });
+        const files = { model: m.model.buffer, lex: m.lex.buffer, vocab: m.vocab.map(v => v.buffer) };
+        await call({ type: 'load', key: 'fr_en', from: 'fr', to: 'en', files, precision: m.precision }, [files.model, files.lex, ...files.vocab]);
+        return (await call({ type: 'translate', keys: ['fr_en'], texts: ['Le rapport annuel est prêt.', ''] })).texts;
+      } catch (e) { return { error: e.message }; } finally { w.terminate(); }`);
+    ok('translation: the downloaded model translates a sentence, offline, in the app', Array.isArray(translated) && translated[0] === 'The annual report is ready.' && translated[1] === '', JSON.stringify(translated));
+
+    const bad = await page(`return window.inkwellNative.translation.download([{ from: 'en', to: 'fr' }])`);
+    ok('translation: a file whose checksum differs is refused and deleted', bad?.ok === false && /checksum/.test(bad.reason) && !fs.existsSync(path.join(root, 'en_fr')) && !leftovers().length, JSON.stringify(bad));
+    const away = await page(`return window.inkwellNative.translation.download([{ from: 'es', to: 'en' }])`);
+    ok('translation: a redirect is refused', away?.ok === false && /somewhere else/.test(away.reason) && !fs.existsSync(path.join(root, 'es_en')) && !leftovers().length, JSON.stringify(away));
+    const stopped = await page(`const n = window.inkwellNative.translation;
+      const off = n.onProgress(p => { if (p.received > 0) { off(); n.cancel(); } });
+      return n.download([{ from: 'de', to: 'en' }]);`);
+    held?.destroy();
+    ok('translation: Cancel stops a download and leaves nothing behind', stopped?.ok === false && stopped.canceled === true && !fs.existsSync(path.join(root, 'de_en')) && !leftovers().length, JSON.stringify(stopped));
+
+    fs.writeFileSync(path.join(root, 'fr_en', 'lex.bin'), 'damaged');
+    const damaged = await page(`try { await window.inkwellNative.translation.model({ from: 'fr', to: 'en' }); return 'resolved'; } catch (e) { return e.message; }`);
+    ok('translation: a damaged model is not handed over, and is removed', /damaged/.test(damaged) && !fs.existsSync(path.join(root, 'fr_en')), damaged);
+    const again = await page(`return window.inkwellNative.translation.download([{ from: 'fr', to: 'en' }])`);
+    const removed = await page(`const n = window.inkwellNative.translation; await n.remove('fr'); return (await n.list()).filter(p => p.from === 'fr' || p.to === 'fr').map(p => p.downloaded || p.onDisk > 0);`);
+    ok('translation: remove() takes a language off the computer', again?.ok === true && removed.length === 2 && removed.every(x => x === false) && !fs.existsSync(path.join(root, 'fr_en')), JSON.stringify({ again, removed }));
+  } finally {
+    delete process.env.INKWELL_TRANSLATION_URL;
+    held?.destroy();
+    server.close();
+  }
 }
 
 // Updates. The pure parts are checked directly. Then, in a development copy (a packaged app ignores

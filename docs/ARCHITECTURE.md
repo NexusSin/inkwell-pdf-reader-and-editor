@@ -10,14 +10,16 @@ Inkwell is one web app (`src/`) that runs in three hosts:
 
 ```
 src/            the app: index.html, styles.css, app.js (one ES module), voice-worker.js (the read-aloud voice),
-                vendor/ (generated, not committed)
-electron/       main.js (main process), preload.js (the bridge below), updater.js (updates from GitHub Releases)
+                translate-worker.js (translation), vendor/ (generated, not committed)
+electron/       main.js (main process), preload.js (the bridge below), updater.js (updates from GitHub Releases),
+                translation.js and translation-models.json (the translation models, downloaded when first needed)
 build/          icons and installer resources used by electron-builder
 installer/      install wizards: linux/install.sh (with wizard.py, its setup window, and inkwell-pdf.thumbnailer),
                 windows/install.ps1
 native/         windows-thumbnails: the File Explorer thumbnail handler (a COM DLL, built with MSVC)
-scripts/        vendor.mjs (copies pdf.js, pdf-lib, fonts, the voice and text recognition into src/vendor; the voice
-                model comes from kokoro-model.mjs), build-web.mjs (single-file web edition)
+scripts/        vendor.mjs (copies pdf.js, pdf-lib, fonts, the voice, text recognition and the translation engine into
+                src/vendor; the voice model comes from kokoro-model.mjs, the engine from translation.mjs, which also
+                rebuilds electron/translation-models.json), build-web.mjs (single-file web edition)
 test/e2e/       headless-Chrome tests for the app
 ```
 
@@ -40,6 +42,9 @@ type UpdateInfo = {                                 // what checkUpdate answers;
   error?: string; skipped?: true;                   // error: a sentence to show; skipped: the startup check already ran
 };
 type UpdateResult = { ok: true; version?: string; how?: 'windows' | 'deb' | 'appimage' } | { ok: false; canceled?: boolean; reason: string };
+type LanguagePair = { from: string; to: string };   // language codes from translation-models.json: 'fr', 'en', 'zh-Hans'
+type TranslationModel = { from: string; to: string; size: number; downloaded: boolean; onDisk: number };   // size: the download,
+                                                    // in bytes; onDisk: what this pair's folder holds now
 
 interface InkwellNative {
   platform: 'linux' | 'win32' | 'darwin';
@@ -96,6 +101,20 @@ interface InkwellNative {
   onUpdateProgress(cb: (p: { phase: 'download' | 'verify' | 'waiting' | 'install'; received: number; total: number }) => void): () => void;
   onCloseForUpdate(cb: () => void): () => void;       // another window installs an update: ask as on closing, then close()
   keepOpenForUpdate(): void;                          // ...or this, when the person chose Cancel
+
+  // Translation models ("Translation" below). The page names language pairs; main knows the files and addresses.
+  translation: {
+    list(): Promise<TranslationModel[]>;              // every pair the pinned list has, with English on one side
+    download(pairs: LanguagePair[]): Promise<{ ok: true } | { ok: false; canceled?: boolean; reason: string }>;
+                                                      // one pair, or two for a translation through English; only after
+                                                      // the person agreed in the page's dialog. One download at a time
+    cancel(): void;                                   // stops this window's download
+    onProgress(cb: (p: { received: number; total: number }) => void): () => void;   // bytes of the whole download
+    model(pair: LanguagePair): Promise<{ model: Uint8Array; lex: Uint8Array | null; vocab: Uint8Array[]; precision: string }>;
+                                                      // a downloaded model's files, checked again; vocab: one, or the
+                                                      // source and target vocabularies; rejects if it is not downloaded
+    remove(lang: string): Promise<void>;              // every pair to or from this language (not 'en')
+  };
 }
 ```
 
@@ -115,7 +134,7 @@ Packaged builds have no Reload or Developer Tools items.
 `go-to-page`, `prev-view`, `next-view`, `read-aloud`, `shortcuts`, `about`, `check-updates`.
 The Tools menu (the page's All tools panel runs the same ones): `combine`, `split`, `crop`, `header-footer`, `bates`,
 `watermark`, `link`, `protect`, `redact`, `prepare-form`, `autofill`, `make-searchable`, `export-word`, `compress`,
-`compare`, `accessibility`, `reflow`.
+`compare`, `accessibility`, `reflow`, `translate`.
 
 `recent:<fileId>` reopens a recent file (the File > Open Recent submenu); `clear-recent` empties the list.
 
@@ -131,9 +150,12 @@ font-src 'self' data:; connect-src 'self' data: blob:; object-src 'none'; base-u
 `src/` therefore has no inline `<style>` or `style="..."` markup; scripts set styles through the CSSOM. The e2e tests
 serve `src/` with the same header.
 
-The read-aloud voice and text recognition need nothing more: their workers are plain `app://` scripts (worker-src
-'self'; tesseract.js is told not to use `blob:` workers), their WebAssembly is compiled under `'wasm-unsafe-eval'`,
-and their models are fetched from `app://` (connect-src 'self').
+The read-aloud voice, text recognition and translation need nothing more: their workers are plain `app://` scripts
+(worker-src 'self'; tesseract.js is told not to use `blob:` workers), their WebAssembly is compiled under
+`'wasm-unsafe-eval'` (the only thing WebAssembly needs; there is no `'unsafe-eval'`, and the translation engine is a
+build without `eval` or `new Function`), and their files are fetched from `app://` (connect-src 'self'). Translation's
+models are not fetched by the page at all: the main process downloads them and hands them over through the bridge, so
+connect-src stays `'self'`.
 
 ### Cross-origin isolation
 
@@ -199,7 +221,8 @@ step and never touches the network itself, so the CSP stays as it is.
 Both run on the computer, from files `scripts/vendor.mjs` puts in `src/vendor`, with no network access at run time
 (the windows' session refuses everything that is not `app://`, `data:` or `blob:` anyway).
 `vendor/models.json` says what a build carries; the page reads it to decide what to offer. The web edition
-(`build-web.mjs`) carries neither and never asks.
+(`build-web.mjs`) carries neither and never asks. Translation, below, also runs on the computer but downloads its
+models when they are first needed.
 
 - **The natural voice** is [Kokoro-82M](https://huggingface.co/onnx-community/Kokoro-82M-v1.0-ONNX) (8-bit ONNX
   model, the 28 English voices) through kokoro-js and transformers.js, in module workers (`src/voice-worker.js`;
@@ -216,6 +239,43 @@ Both run on the computer, from files `scripts/vendor.mjs` puts in `src/vendor`, 
 
 In the desktop app the model files sit inside `app.asar` and the protocol handler reads them from there; nothing
 needs to be unpacked.
+
+## Translation
+
+Translate (the All tools tile, Tools > Translate, or Translate on the selection pop-up) opens a panel on the right that
+shows the current page's text in another language and follows the page being read. It shares that side with the
+comments list and All tools, one at a time. The PDF is never changed.
+
+- **The engine** is Bergamot, Mozilla's port of the Marian translation engine to WebAssembly, as Firefox Translations
+  runs it: the JavaScript glue from Firefox's source tree (`mozilla-firefox/firefox` at a fixed commit) and the `.wasm`
+  Firefox downloads from Mozilla's Remote Settings (bergamot-translator v0.6.0), both checked against SHA-256 by
+  `scripts/translation.mjs` and copied into `src/vendor/bergamot` (about 5 MB). It runs in a classic worker,
+  `src/translate-worker.js`, with Firefox's settings; a pair without English (French to Japanese) goes through English
+  with two models. `vendor/models.json` says the build has it; the web edition does not, and shows no Translate.
+- **The models** are the Firefox Translations models (MPL-2.0): 57 languages to and from English, 13 to 46 MB to
+  download each way. They are never bundled. `electron/translation-models.json` pins every file Inkwell may download, with its size
+  and SHA-256 as downloaded and as unpacked. It is the list Firefox reads (Remote Settings, `translations-models-v2`,
+  the records a desktop release of Firefox accepts) and is rebuilt with `node scripts/translation.mjs --update`.
+- **Downloading.** The first time a language is needed, the page asks ("French translation needs a one-time download
+  of about 24 MB. Download?") and shows a progress bar with Cancel. `electron/translation.js` downloads the files from
+  `https://firefox-settings-attachments.cdn.mozilla.net/main-workspace/translations-models-v2/` only, the addresses in
+  the pinned list, through Electron's `net` in a session of its own (`inkwell-translation`, in memory, no cookies or
+  cache, permissions refused, a fixed user agent and language, redirects refused). A file must have the listed size and
+  SHA-256; it is unpacked (Zstandard) and checked again. A pair is written into a new folder and renamed into place, so
+  `userData/translation-models/<from>_<to>` always holds a whole model, with `pair.json` written last. A download stops
+  when no data comes for 60 seconds. The windows' session still refuses everything but `app://`.
+- **Using them.** `translation.model()` reads a pair's files, checks their SHA-256 again (a damaged pair is removed)
+  and hands them to the page, which passes them to the worker. Nothing else is fetched, so translation works offline,
+  and the text being translated never leaves the computer.
+- **Preferences** lists the downloaded languages with the room they take, and Remove for each.
+- **The page.** "translate" in `src/app.js`: language detection (scripts, then frequent short words), the pickers
+  (the To language is kept in `inkwell.translateTo`), the paragraphs from `pageParagraphs()`, a cache of translated
+  paragraphs, Translate all pages with Stop, Copy, and Save as text. A page without text offers Make searchable.
+- **Tests.** `INKWELL_TRANSLATION_URL` replaces Mozilla's address in a development copy only. The smoke test serves the
+  French to English model on 127.0.0.1 from the model cache, downloads it through the bridge and translates a sentence
+  with it, then checks a damaged file, a redirect and Cancel. The e2e tests (`87-translate`) use the mock bridge, with
+  the real model from the same cache, so their translations come from the real engine. `scripts/translation.mjs`
+  fetches that model into the cache (`node_modules/.cache/inkwell`, or `INKWELL_MODEL_CACHE`) the first time.
 
 ## Saved annotations
 

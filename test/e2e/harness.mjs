@@ -5,6 +5,7 @@ import { createServer } from 'node:http';
 import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, extname, join, normalize, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { MODEL_CACHE, readManifest, unzstd } from '../../scripts/translation.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
 export const ROOT = join(here, '..', '..');
@@ -18,12 +19,30 @@ export const ISOLATION = { 'cross-origin-opener-policy': 'same-origin', 'cross-o
 // Every page the tests open counts as having answered the first-run name question, and records CSP violations.
 const WATCH_CSP = "try { localStorage.setItem('inkwell.askedName', 'true'); } catch {} window.__csp = []; document.addEventListener('securitypolicyviolation', e => window.__csp.push(e.violatedDirective + ' ' + (e.blockedURI || '') + ' ' + (e.sourceFile || '') + ':' + (e.lineNumber || '')));";
 
-// /app/* is src/, /fixtures/* is test/e2e/fixtures/. Requests cannot leave those folders.
+// A translation model's file as the desktop app keeps it, unpacked, from the copy Mozilla serves in the model cache
+// (scripts/translation.mjs, fetchModelPair). null when the cache does not hold it.
+const unpacked = new Map();
+function modelFile(pair, type) {
+  const f = readManifest().pairs[pair]?.files.find(x => x.type === type);
+  const file = f && join(MODEL_CACHE, f.sha256);
+  if (!file || !existsSync(file)) return null;
+  if (!unpacked.has(file)) unpacked.set(file, unzstd(readFileSync(file)));
+  return unpacked.get(file);
+}
+
+// /app/* is src/, /fixtures/* is test/e2e/fixtures/, /models/<pair>/<type> a translation model's file (modelFile).
+// Requests cannot leave those folders.
 function serve(port) {
   const roots = { app: join(ROOT, 'src'), fixtures: join(here, 'fixtures') };
   const server = createServer((req, res) => {
     const url = new URL(req.url, 'http://x');
     const [, top, ...rest] = url.pathname.split('/');
+    if (top === 'models') {
+      const body = rest.length === 2 ? modelFile(decodeURIComponent(rest[0]), rest[1]) : null;
+      res.writeHead(body ? 200 : 404, body ? { 'content-type': 'application/octet-stream', 'cache-control': 'no-store' } : {});
+      res.end(body || undefined);
+      return;
+    }
     const base = roots[top];
     const file = base && normalize(join(base, ...rest.map(decodeURIComponent)));
     if (!file || !file.startsWith(base + sep) || !existsSync(file) || !statSync(file).isFile()) { res.writeHead(404); res.end(); return; }

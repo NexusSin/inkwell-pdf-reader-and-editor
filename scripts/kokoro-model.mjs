@@ -53,13 +53,14 @@ export const KOKORO_FILES = {
   ...Object.fromEntries(Object.entries(KOKORO_VOICES).map(([v, sha]) => [`voices/${v}.bin`, [522240, sha]])),
 };
 
-async function sha256Of(file) {
+// sha256Of and download are shared with scripts/translation.mjs, which pins the translation engine the same way.
+export async function sha256Of(file) {
   const h = createHash('sha256');
   await pipeline(createReadStream(file), h);
   return h.digest('hex');
 }
 
-async function download(url, to, size, sha) {
+export async function download(url, to, size, sha) {
   const part = `${to}.${process.pid}.part`;
   let last;
   for (let attempt = 1; attempt <= 3; attempt++) {

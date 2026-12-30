@@ -264,7 +264,7 @@ async function openDocument(bytes, name, opts = {}) {
     $('#emptyState')?.remove();
     S.scale = fitScale(S.fit);
     if (S.pane !== 'pages') loadPane(S.pane);
-    refreshAll(); viewer.scrollTop = 0; viewer.scrollLeft = 0; updateTitle(); updateZoomUI(); updateUndo();
+    refreshAll(); viewer.scrollTop = 0; viewer.scrollLeft = 0; updateTitle(); updateZoomUI(); updateUndo(); trDocument();
     return true;
   } finally { setBusy(false); }
 }
@@ -989,6 +989,7 @@ function refreshComments() {
 }
 function setCommentsOpen(on) {
   if (on && toolsOpen) setToolsOpen(false, false);   // one panel on the right at a time
+  if (on && translateOpen) setTranslateOpen(false);
   commentsOpen = on; $('#commentsPanel').hidden = !on; $('#btnComments').setAttribute('aria-pressed', String(on));
   if (on) { $('#commentAuthor').textContent = authorName(); renderComments(); }
 }
@@ -2523,6 +2524,7 @@ selMenu.addEventListener('pointerdown', e => e.preventDefault());
 selMenu.addEventListener('click', e => {
   const b = e.target.closest('[data-mark]'); if (!b) return;
   const kind = b.dataset.mark;
+  if (kind === 'translate') { trSelection(); return; }
   if (kind === 'copy') {
     const text = getSelection().toString();
     const fallback = () => { try { if (document.execCommand('copy')) { toast('Copied.'); return; } } catch { /* ignore */ } toast('Press Ctrl+C to copy the selected text.'); };
@@ -2618,6 +2620,7 @@ $('#btnSearch').addEventListener('click', () => $('#searchbar').hidden ? openSea
 
 /* ================= navigation & zoom ================= */
 function updateNav() {
+  trFollow();   // the Translate panel shows the current page
   $('#pageNum').value = S.pages.length ? S.cur + 1 : 0;
   $('#pageCount').textContent = S.pages.length;
   const sp = spreadOf(S.cur);
@@ -3073,7 +3076,7 @@ function showAbout() {
   dialog({ title: 'Inkwell PDF', body: h('div', { class: 'stack' },
     h('p', { text: `Version ${native?.version || 'web'}${native ? ' for ' + ({ linux: 'Linux', win32: 'Windows', darwin: 'macOS' }[native.platform] || native.platform) : ''}. Read PDFs, fill in forms, comment, mark up and sign them. Your files stay on this computer.` }),
     h('p', { text: 'Free software under the MIT License. Built with pdf.js (Apache 2.0) and pdf-lib (MIT); typefaces under the SIL Open Font License and Apache 2.0.' }),
-    h('p', { text: 'The desktop app also includes the Kokoro voice (Apache 2.0) with eSpeak NG (GNU GPL 3.0 or later) for read aloud, and Tesseract (Apache 2.0) for recognising text on scanned pages. Their licences are listed in THIRD_PARTY_NOTICES.md.' }),
+    h('p', { text: 'The desktop app also includes the Kokoro voice (Apache 2.0) with eSpeak NG (GNU GPL 3.0 or later) for read aloud, Tesseract (Apache 2.0) for recognising text on scanned pages, and Mozilla\u2019s Bergamot engine (MPL 2.0) for translation, with the Firefox Translations models (MPL 2.0) it downloads when a language is first needed. Their licences are listed in THIRD_PARTY_NOTICES.md.' }),
     link), buttons: [{ label: 'Close', value: true, primary: true }] });
 }
 EXTRA_MENU.push(() => [
@@ -3136,11 +3139,12 @@ function stripComments(doc) {
 // use the system's speechSynthesis voices. Their Pause stops the sentence and says it again on Resume, because
 // speech-dispatcher on Linux ignores speechSynthesis.pause().
 const speech = { on: false, paused: false, token: 0, toEnd: false, end: 0, marks: [], sources: new Set(), shown: -1, tick: null, utter: false, cut: false };
-// vendor/models.json lists what this build carries: the voice model and the text recognition languages (scripts/vendor.mjs).
+// vendor/models.json lists what this build carries: the voice model, the text recognition languages and the translation
+// engine (scripts/vendor.mjs).
 const LOCAL_MODELS_URL = new URL('./vendor/models.json', import.meta.url).href;   // build-web.mjs: null (no local models)
-const localModels = { voice: null, ocr: null };
+const localModels = { voice: null, ocr: null, translate: null };
 const localModelsP = (LOCAL_MODELS_URL ? fetch(LOCAL_MODELS_URL).then(r => (r.ok ? r.json() : null)) : Promise.resolve(null))
-  .then(m => { if (m && typeof m === 'object') { localModels.voice = Array.isArray(m.voice?.voices) && m.voice.voices.length ? m.voice : null; localModels.ocr = Array.isArray(m.ocr?.langs) && m.ocr.langs.length ? m.ocr : null; } })
+  .then(m => { if (m && typeof m === 'object') { localModels.voice = Array.isArray(m.voice?.voices) && m.voice.voices.length ? m.voice : null; localModels.ocr = Array.isArray(m.ocr?.langs) && m.ocr.langs.length ? m.ocr : null; localModels.translate = m.translate?.engine === 'bergamot' ? m.translate : null; } })
   .catch(() => { /* no local models: the system voices only */ });
 const AudioCtx = window.AudioContext || window.webkitAudioContext;
 const naturalVoiceOk = () => !!localModels.voice && typeof Worker === 'function' && typeof AudioCtx === 'function' && typeof WebAssembly === 'object';
@@ -3432,13 +3436,14 @@ async function showPreferences() {
   const row = (label, ctl) => [h('span', { text: label }), ctl];
   const voiceRows = voicePrefRows(), ocrRows = ocrPrefRows();   // the natural voice and text recognition (their own sections)
   const updateRows = updatePrefRows();   // the desktop app's startup check ("updates")
+  const translateRows = translatePrefRows();   // the languages downloaded for translation ("translate")
   const v = await dialog({
     title: 'Preferences', size: '', body: h('div', { class: 'formgrid' },
       h('div', { class: 'label', text: 'Comments' }), ...row('Your name', name),
       h('div', { class: 'label', text: 'Appearance' }), ...row('Theme', theme), ...row('Page colours', colors),
       h('div', { class: 'label', text: 'Opening documents' }), ...row('Page layout', layout), ...row('Zoom', zoom),
       h('div', { class: 'label', text: 'Measuring' }), ...row('Units', unit), ...row('Scale', h('div', { class: 'inline' }, h('span', { text: '1 on the page =' }), ratio, h('span', { text: 'in reality' }))),
-      h('div', { class: 'label', text: 'Read aloud' }), ...voiceRows.nodes, ...row('Voice', voice), ...row('Speed', rate), ...ocrRows.nodes,
+      h('div', { class: 'label', text: 'Read aloud' }), ...voiceRows.nodes, ...row('Voice', voice), ...row('Speed', rate), ...ocrRows.nodes, ...translateRows.nodes,
       h('div', { class: 'label', text: 'Forms and saving' }),
       h('label', { class: 'check', style: { gridColumn: '1 / -1' } }, fields, 'Highlight form fields'),
       h('label', { class: 'check', style: { gridColumn: '1 / -1' } }, ask, 'Ask before saving over the original file'),
@@ -5412,6 +5417,459 @@ async function listChanges() {
   await dialog({ title: `Differences from ${c.name}`, size: '', body: h('div', { class: 'stack' }, h('p', { class: 'tool-note', text: 'This document compared with the other one: words added here are shaded green on the pages.' }), list), buttons: [{ label: 'Close', value: true, primary: true }] });
 }
 
+/* ---------- translate: the text of the pages in another language, worked out on this computer ---------- */
+// Bergamot, the engine of Firefox Translations, runs in a worker (src/translate-worker.js, vendor/bergamot), so the page
+// never waits for it. Each language's model is downloaded by the desktop app the first time it is needed, once the
+// person agrees, and kept on this computer (electron/translation.js); a pair without English goes through English. The
+// panel on the right shows the current page's paragraphs (pageParagraphs, as for Word and the reflow view) in the
+// chosen language and follows the page being read. The document itself is never changed. The web edition has neither
+// the engine nor the downloads, so it shows none of this.
+const TR_NAMES = {
+  af: 'Afrikaans', ar: 'Arabic', az: 'Azerbaijani', be: 'Belarusian', bg: 'Bulgarian', bn: 'Bengali', bs: 'Bosnian', ca: 'Catalan', cs: 'Czech',
+  da: 'Danish', de: 'German', el: 'Greek', en: 'English', es: 'Spanish', et: 'Estonian', eu: 'Basque', fa: 'Persian', fi: 'Finnish', fr: 'French',
+  gl: 'Galician', gu: 'Gujarati', he: 'Hebrew', hi: 'Hindi', hr: 'Croatian', hu: 'Hungarian', id: 'Indonesian', is: 'Icelandic', it: 'Italian',
+  ja: 'Japanese', kn: 'Kannada', ko: 'Korean', lt: 'Lithuanian', lv: 'Latvian', ml: 'Malayalam', mr: 'Marathi', ms: 'Malay', nb: 'Norwegian Bokmål',
+  nl: 'Dutch', pl: 'Polish', pt: 'Portuguese', ro: 'Romanian', ru: 'Russian', sk: 'Slovak', sl: 'Slovenian', sq: 'Albanian', sr: 'Serbian',
+  sv: 'Swedish', ta: 'Tamil', te: 'Telugu', th: 'Thai', tl: 'Tagalog', tr: 'Turkish', ug: 'Uyghur', uk: 'Ukrainian', ur: 'Urdu', vi: 'Vietnamese',
+  'zh-Hans': 'Chinese (Simplified)', 'zh-Hant': 'Chinese (Traditional)',
+};
+// The languages most people ask for, listed first in the pickers.
+const TR_MAIN = ['en', 'es', 'fr', 'de', 'it', 'pt', 'nl', 'pl', 'ru', 'uk', 'tr', 'ar', 'zh-Hans', 'ja', 'ko', 'hi'];
+var translateOpen = false;   // var: the other panels ask about it before this line has run
+const tr = {
+  list: null, listP: null,             // what the desktop app can download: "fr_en" -> { from, to, size, downloaded, onDisk }
+  from: 'auto', to: 'en', detected: null,
+  worker: null, pending: new Map(), seq: 0, loaded: [], idle: null, queue: Promise.resolve(),
+  cache: new Map(),                    // translated paragraphs, by languages and text
+  token: 0, shown: -1, current: null, follow: 0, sel: null, all: null, asking: null, declined: new Set(),
+};
+const translateOk = () => !!localModels.translate && typeof native?.translation?.list === 'function' && typeof Worker === 'function' && typeof WebAssembly === 'object';
+const trName = c => TR_NAMES[c] || c;
+const trKey = (from, to) => `${from}_${to}`;
+// The models a translation needs: one, or two through English.
+const trChain = (from, to) => from === 'en' || to === 'en' ? [[from, to]] : [[from, 'en'], ['en', to]];
+const trChainKey = (from, to) => trChain(from, to).map(([a, b]) => trKey(a, b)).join('+');
+
+// Which language a page is in. Most scripts belong to one or two languages; text in Latin letters is told by its most
+// frequent short words, as for read aloud (STOPWORDS), with more languages. 'und' when it is too little to tell.
+const TR_STOPWORDS = {
+  pl: 'w z na do że nie się jest to od jak po co ale są dla przez oraz tak jego',
+  tr: 've bir bu için ile olarak çok daha gibi ama kadar sonra olan olduğu değil var',
+  cs: 'je se v na že to s z do jako by ale jsou pro jeho které který',
+  sv: 'och att det som en är på för med av till inte har om jag',
+  da: 'og at det som en er på for med af til ikke har den de',
+  nb: 'og at det som en er på for med av til ikke har den jeg',
+  fi: 'ja on ei se että oli hän mutta tai kun myös ovat joka',
+  hu: 'az és hogy nem is egy meg van csak már még volt ez',
+  ro: 'și în la cu pe care din este nu că mai sau sunt pentru',
+  id: 'dan yang di ini itu dengan untuk tidak dari dalam akan pada juga ke adalah',
+  vi: 'và của là có không được trong cho những một các với này đã người',
+  ca: 'el la de que els les amb per una són del al però més és',
+};
+const TR_STOPSETS = { ...STOPSETS, ...Object.fromEntries(Object.entries(TR_STOPWORDS).map(([k, v]) => [k, new Set(v.split(' '))])) };
+// Characters written differently in traditional and simplified Chinese.
+const HANT = /[這們個來說國會為與對時學後經發動點關開實體現長間種樣還進機當應總頭東車書業電話處從麼]/gu;
+const HANS = /[这们个来说国会为与对时学后经发动点关开实体现长间种样还进机当应总头东车书业电话处从么]/gu;
+function trDetect(text) {
+  const sample = String(text).slice(0, 6000), letters = sample.match(/\p{L}/gu) || [];
+  if (letters.length < 2) return 'und';
+  const count = re => (sample.match(re) || []).length, share = re => count(re) / letters.length;
+  if (share(/[\p{Script=Hiragana}\p{Script=Katakana}]/gu) > 0.05) return 'ja';
+  if (share(/\p{Script=Hangul}/gu) > 0.3) return 'ko';
+  if (share(/\p{Script=Han}/gu) > 0.3) return count(HANT) > count(HANS) ? 'zh-Hant' : 'zh-Hans';
+  if (share(/\p{Script=Cyrillic}/gu) > 0.3) {
+    if (/[іїєґ]/iu.test(sample)) return 'uk';
+    if (/ў/iu.test(sample)) return 'be';
+    if (/[ђћџљњј]/iu.test(sample)) return 'sr';
+    return count(/ъ/giu) > letters.length * 0.01 && !/[ыэ]/iu.test(sample) ? 'bg' : 'ru';
+  }
+  if (share(/\p{Script=Arabic}/gu) > 0.3) return /[ےںٹڈڑ]/u.test(sample) ? 'ur' : /[ېۆۇۈ]/u.test(sample) ? 'ug' : /[پچژگ]/u.test(sample) ? 'fa' : 'ar';
+  for (const [re, lang] of [[/\p{Script=Greek}/gu, 'el'], [/\p{Script=Hebrew}/gu, 'he'], [/\p{Script=Devanagari}/gu, 'hi'], [/\p{Script=Thai}/gu, 'th'],
+    [/\p{Script=Bengali}/gu, 'bn'], [/\p{Script=Tamil}/gu, 'ta'], [/\p{Script=Telugu}/gu, 'te'], [/\p{Script=Kannada}/gu, 'kn'],
+    [/\p{Script=Malayalam}/gu, 'ml'], [/\p{Script=Gujarati}/gu, 'gu']]) if (share(re) > 0.3) return lang;
+  if (share(/\p{Script=Latin}/gu) < 0.5) return 'und';
+  const score = {};
+  for (const w of sample.toLowerCase().match(/\p{L}+/gu) || []) for (const [k, set] of Object.entries(TR_STOPSETS)) if (set.has(w)) score[k] = (score[k] || 0) + 1;
+  const best = Object.entries(score).sort((a, b) => b[1] - a[1])[0];
+  if (!best || best[1] < 2) return 'und';
+  return (score.en || 0) >= best[1] * 0.8 ? 'en' : best[0];
+}
+
+// The list of models the desktop app knows, and which of them are here.
+function trLoadList(fresh = false) {
+  if (tr.list && !fresh) return Promise.resolve(tr.list);
+  tr.listP ??= native.translation.list().then(l => { tr.list = new Map(l.map(p => [trKey(p.from, p.to), p])); return tr.list; }).finally(() => { tr.listP = null; });
+  return tr.listP;
+}
+function trLangs() {
+  const set = new Set(['en']);
+  for (const p of tr.list?.values() || []) { set.add(p.from); set.add(p.to); }
+  return [...set];
+}
+// The language to translate into: the last one chosen, else the system's, else English.
+function trDefaultTo() {
+  const langs = trLangs(), saved = lsGet('inkwell.translateTo');
+  if (typeof saved === 'string' && langs.includes(saved)) return saved;
+  const [l, ...rest] = String(navigator.language || 'en').toLowerCase().split('-');
+  const sys = l === 'zh' ? (rest.some(x => ['tw', 'hk', 'mo', 'hant'].includes(x)) ? 'zh-Hant' : 'zh-Hans') : l === 'no' || l === 'nn' ? 'nb' : l;
+  return langs.includes(sys) ? sys : 'en';
+}
+function trFillPickers() {
+  const langs = trLangs(), main = TR_MAIN.filter(l => langs.includes(l));
+  const more = langs.filter(l => !main.includes(l)).sort((a, b) => trName(a).localeCompare(trName(b)));
+  const groups = () => [h('optgroup', { label: 'Most used' }, ...main.map(l => h('option', { value: l, text: trName(l) }))),
+    more.length ? h('optgroup', { label: 'More languages' }, ...more.map(l => h('option', { value: l, text: trName(l) }))) : null];
+  $('#trFrom').replaceChildren(h('option', { value: 'auto', text: 'Detect the language' }), ...groups());
+  $('#trTo').replaceChildren(...groups());
+  if (tr.from !== 'auto' && !langs.includes(tr.from)) tr.from = 'auto';
+  tr.to = trDefaultTo();
+  $('#trFrom').value = tr.from; $('#trTo').value = tr.to;
+  trDetectedLabel();
+}
+function trDetectedLabel() {
+  const o = $('#trFrom option[value="auto"]');
+  if (o) o.textContent = tr.detected && tr.detected !== 'und' ? `Detected: ${trName(tr.detected)}` : 'Detect the language';
+}
+
+// The download a pair of languages still needs: the models, their languages and their size.
+function trMissing(from, to) {
+  return trChain(from, to).filter(([a, b]) => !tr.list?.get(trKey(a, b))?.downloaded);
+}
+function trNeeds(missing) {
+  const langs = [...new Set(missing.flat().filter(c => c !== 'en'))].map(trName);
+  const bytes = missing.reduce((s, [a, b]) => s + (tr.list?.get(trKey(a, b))?.size || 0), 0);
+  return { what: langs.join(' and '), n: langs.length, mb: Math.max(1, Math.round(bytes / 1048576)), how: missing.map(([a, b]) => `${trName(a)} to ${trName(b)}`).join(' and ') };
+}
+// 'ok' once the models are here; 'declined' or 'missing' (when it may not ask) otherwise.
+async function trReady(from, to, ask) {
+  await trLoadList();
+  let missing = trMissing(from, to);
+  if (!missing.length) return 'ok';
+  if (missing.some(([a, b]) => !tr.list.has(trKey(a, b)))) return 'unsupported';
+  const key = trChainKey(from, to);
+  if (!ask || (ask === 'auto' && tr.declined.has(key))) return 'missing';
+  const got = await trAskDownload(missing);
+  missing = trMissing(from, to);
+  if (got && !missing.length) { tr.declined.delete(key); return 'ok'; }
+  tr.declined.add(key);
+  return 'declined';
+}
+// The download question, then its progress, in one card. Resolves true once the models are on this computer.
+function trAskDownload(missing) {
+  tr.asking ??= new Promise(resolve => {
+    const need = trNeeds(missing), tid = nid('tt');
+    const title = h('h2', { id: tid }), x = h('button', { class: 'btn icon', type: 'button', 'aria-label': 'Close', title: 'Close' }, icon('close'));
+    const body = h('div', { class: 'upd-body' }), foot = h('div', { class: 'sheet-foot' }), live = h('div', { class: 'upd-live', role: 'status' });
+    const sheet = h('div', { class: 'sheet small upd tr-dl', role: 'dialog', 'aria-modal': 'true', 'aria-labelledby': tid }, h('div', { class: 'sheet-head' }, title, x), body, foot, live);
+    const m = h('div', { class: 'modal' }, sheet);
+    let state = '', off = null, settled = false, bar = null, pct = null, mb = null;
+    const end = ok => { if (settled) return; settled = true; off?.(); m.remove(); resolve(ok); };
+    // Escape, the backdrop, X and Cancel end here; a download under way stops.
+    const onCancel = () => { if (state === 'downloading') native.translation.cancel(); end(false); };
+    const shut = () => closeModal(m);
+    m.addEventListener('pointerdown', e => { if (e.target === m) shut(); });
+    x.addEventListener('click', shut);
+    const btn = (label, primary, onclick) => h('button', { class: 'btn ' + (primary ? 'primary' : 'outline'), type: 'button', text: label, onclick });
+    const render = (s, o = {}) => {
+      state = s;
+      let kids = [], buttons = [];
+      if (s === 'ask') {
+        title.textContent = `Download ${need.what}?`;
+        kids = [h('p', { text: `${need.what} translation needs a one-time download of about ${need.mb} MB. Download?` }),
+          h('p', { class: 'tool-note', text: `For translating ${need.how}. The model comes from Mozilla (Firefox Translations) and stays on this computer, so translating works offline from then on. Your text is never sent anywhere.` })];
+        buttons = [btn('Cancel', false, shut), btn('Download', true, download)];
+      } else if (s === 'downloading') {
+        title.textContent = `Downloading ${need.what}`;
+        bar = h('div', { class: 'upd-bar indet', role: 'progressbar', 'aria-valuemin': '0', 'aria-valuemax': '100', 'aria-labelledby': tid }, h('div', { class: 'upd-fill' }));
+        pct = h('span', { text: 'Starting…' }); mb = h('span', {});
+        kids = [bar, h('div', { class: 'upd-meta' }, pct, mb)];
+        buttons = [btn('Cancel', false, shut)];
+      } else {
+        title.textContent = `Couldn't download ${need.what}`;
+        kids = [h('p', { class: 'upd-err', text: o.message || 'Something went wrong. Try again later.' })];
+        buttons = [btn('Close', false, shut), btn('Try again', true, download)];
+      }
+      live.textContent = title.textContent;
+      body.replaceChildren(...kids);
+      foot.replaceChildren(h('div', { class: 'spacer' }), ...buttons);
+      if (!sheet.contains(document.activeElement) || document.activeElement === sheet) ($('.btn.primary', foot) || $('.btn', foot))?.focus();
+    };
+    async function download() {
+      render('downloading');
+      off ??= native.translation.onProgress(p => {
+        if (state !== 'downloading' || !p?.total) return;
+        const n = Math.min(100, Math.floor(p.received / p.total * 100));
+        bar.classList.remove('indet'); bar.firstChild.style.width = n + '%'; bar.setAttribute('aria-valuenow', String(n));
+        pct.textContent = n + '%'; mb.textContent = `${fmtMB(p.received)} of ${fmtMB(p.total)}`;
+      });
+      let r;
+      try { r = await native.translation.download(missing.map(([from, to]) => ({ from, to }))); } catch (e) { r = { ok: false, reason: e?.message || String(e) }; }
+      if (settled) return;
+      await trLoadList(true).catch(() => {});
+      if (r?.ok) { closeModal(m, true); end(true); toast(`${need.what} ${need.n > 1 ? 'are' : 'is'} downloaded.`); }
+      else if (!r?.canceled) render('error', { message: r?.reason });
+    }
+    document.body.append(m);
+    openModal(m, onCancel);
+    render('ask');
+  }).finally(() => { tr.asking = null; });
+  return tr.asking;
+}
+
+// The worker, started when first needed and ended after a few idle minutes, which frees the models' memory.
+function trWorker() {
+  clearTimeout(tr.idle); tr.idle = null;
+  if (!tr.worker) {
+    const w = tr.worker = new Worker(new URL('./translate-worker.js', import.meta.url), { name: 'translate' });
+    tr.loaded = [];
+    w.onmessage = ({ data: m }) => { const p = tr.pending.get(m?.id); if (!p) return; tr.pending.delete(m.id); if (m.type === 'error') p.rej(new Error(m.message)); else p.res(m); };
+    w.onerror = e => { e.preventDefault?.(); trStop(e.message || 'The translation engine stopped.'); };
+  }
+  return tr.worker;
+}
+function trCall(msg, transfer = []) {
+  const w = trWorker(), id = ++tr.seq;
+  return new Promise((res, rej) => { tr.pending.set(id, { res, rej }); w.postMessage({ ...msg, id }, transfer); });
+}
+function trStop(reason = 'Stopped.') {
+  clearTimeout(tr.idle); tr.idle = null;
+  tr.worker?.terminate(); tr.worker = null; tr.loaded = [];
+  for (const p of tr.pending.values()) p.rej(new Error(reason));
+  tr.pending.clear();
+}
+function trIdle() { clearTimeout(tr.idle); if (tr.worker) tr.idle = setTimeout(() => trStop(), 180000); }
+// Translations run one after another, so a model is never loaded twice.
+function trSerial(fn) { const run = tr.queue.then(fn, fn); tr.queue = run.catch(() => {}); return run; }
+async function trLoadModels(chain) {
+  for (const [from, to] of chain) {
+    const key = trKey(from, to);
+    if (tr.loaded.includes(key)) continue;
+    const m = await native.translation.model({ from, to });
+    // the worker takes the bytes over, so each file needs a buffer of its own
+    const own = u => (u.byteOffset === 0 && u.byteLength === u.buffer.byteLength ? u : u.slice()).buffer;
+    const files = { model: own(m.model), lex: m.lex ? own(m.lex) : null, vocab: m.vocab.map(own) };
+    await trCall({ type: 'load', key, from, to, files, precision: m.precision }, [files.model, ...(files.lex ? [files.lex] : []), ...files.vocab]);
+    tr.loaded.push(key);
+  }
+  // the models in use, and the last other one, so switching back and forth between two languages does not reload
+  const using = chain.map(([a, b]) => trKey(a, b)), keep = [...using, ...tr.loaded.filter(k => !using.includes(k)).slice(-1)];
+  if (keep.length < tr.loaded.length) { await trCall({ type: 'keep', keys: keep }); tr.loaded = tr.loaded.filter(k => keep.includes(k)); }
+}
+function trTranslate(from, to, texts) {
+  const chain = trChain(from, to), tag = trChainKey(from, to) + '\n';
+  return trSerial(async () => {
+    const out = texts.map(t => tr.cache.get(tag + t)), todo = out.flatMap((t, i) => t == null ? [i] : []);
+    if (todo.length) {
+      await trLoadModels(chain);
+      const r = await trCall({ type: 'translate', keys: chain.map(([a, b]) => trKey(a, b)), texts: todo.map(i => texts[i]) });
+      todo.forEach((i, j) => { out[i] = r.texts[j]; tr.cache.set(tag + texts[i], r.texts[j]); });
+      while (tr.cache.size > 4000) tr.cache.delete(tr.cache.keys().next().value);   // the oldest first
+    }
+    if (!translateOpen && !tr.all) trIdle();
+    return out;
+  });
+}
+
+// One page in the chosen languages. state: 'done', 'empty' (no text), 'same' (already in that language), 'unknown',
+// 'missing' or 'declined' (the model is not downloaded), 'unsupported' or 'error'. onFrom hears the page's language
+// as soon as it is known, before any download question.
+async function trPage(p, ask, onFrom = null) {
+  const paras = p.doc === null ? [] : await pageParagraphs(S.docs[p.doc].pdf, p.index + 1);
+  if (!paras.length) return { state: 'empty' };
+  const from = tr.from === 'auto' ? trDetect(paras.map(x => x.text).join('\n')) : tr.from, to = tr.to;
+  onFrom?.(from);
+  if (from === 'und') return { state: 'unknown', from, to, paras };
+  if (from === to) return { state: 'same', from, to, paras };
+  const ready = await trReady(from, to, ask);
+  if (ready !== 'ok') return { state: ready, from, to, paras };
+  try { return { state: 'done', from, to, paras, texts: await trTranslate(from, to, paras.map(x => x.text)) }; }
+  catch (e) { console.error('translate', e); trLoadList(true).catch(() => {}); return { state: 'error', from, to, paras, message: e?.message || '' }; }
+}
+function trRender(i, r) {
+  const nodes = [h('div', { class: 'tr-page', text: r.state === 'done' ? `Page ${i + 1} · ${trName(r.from)} to ${trName(r.to)}` : `Page ${i + 1}` })];
+  const msg = (text, cls = '') => h('p', { class: 'tr-msg' + cls, text });
+  if (r.state === 'busy') nodes.push(h('div', { class: 'upd-bar indet tr-busy', role: 'progressbar', 'aria-label': 'Translating' }, h('div', { class: 'upd-fill' })));
+  else if (r.state === 'done') {
+    const body = median(r.paras.map(p => p.h));
+    r.texts.forEach((t, j) => { if (t) nodes.push(h(headingLevel(r.paras[j], body) ? 'h3' : 'p', { class: 'tr-para', text: t })); });
+  } else if (r.state === 'empty') {
+    nodes.push(msg(ocrOk() ? 'This page has no text to translate. If it is a scan, Make searchable can recognise its text first.' : 'This page has no text to translate.'));
+    if (ocrOk()) nodes.push(h('button', { class: 'btn sm outline', type: 'button', text: 'Make searchable', onclick: () => makeSearchable() }));
+  } else if (r.state === 'same') nodes.push(msg(`This page is already in ${trName(r.to)}.`));
+  else if (r.state === 'unknown') nodes.push(msg('Inkwell could not tell which language this page is in. Choose it under From.'));
+  else if (r.state === 'missing' || r.state === 'declined') {
+    const need = trNeeds(trMissing(r.from, r.to));
+    nodes.push(msg(`${need.what} translation needs a one-time download of about ${need.mb} MB.`),
+      h('button', { class: 'btn sm primary', type: 'button', text: 'Download…', onclick: () => { tr.declined.delete(trChainKey(r.from, r.to)); trShowPage(); } }));
+  } else if (r.state === 'unsupported') nodes.push(msg(`Inkwell has no model to translate ${trName(r.from)} to ${trName(r.to)}.`));
+  else nodes.push(msg(`Couldn't translate this page. ${r.message || ''}`.trim(), ' tr-err'), h('button', { class: 'btn sm outline', type: 'button', text: 'Try again', onclick: () => trShowPage() }));
+  $('#trBody').replaceChildren(...nodes);
+}
+async function trShowPage() {
+  if (!translateOpen || !S.pages.length) return;
+  const i = S.cur, p = S.pages[i], token = ++tr.token;
+  tr.shown = i;
+  trRender(i, { state: 'busy' });
+  const heard = from => { if (token === tr.token && tr.from === 'auto') { tr.detected = from; trDetectedLabel(); } };
+  let r;
+  try { r = await trPage(p, 'auto', heard); } catch (e) { r = { state: 'error', message: e?.message || '' }; }
+  if (token !== tr.token || !translateOpen) return;
+  if (r.state === 'empty' && tr.from === 'auto') { tr.detected = null; trDetectedLabel(); }
+  tr.current = r;
+  trRender(i, r);
+}
+// Called whenever the current page changes (updateNav): the panel follows, once scrolling settles.
+function trFollow() {
+  if (!translateOpen) return;
+  clearTimeout(tr.follow);
+  tr.follow = setTimeout(() => { if (S.cur !== tr.shown) trShowPage(); }, 200);
+}
+// A new document (or the same one rebuilt, as by Make searchable): its own languages, from its own first page.
+function trDocument() {
+  if (tr.all) tr.all.stop = true;
+  tr.from = 'auto'; tr.detected = null; tr.sel = null; tr.current = null; tr.shown = -1;
+  if (!translateOpen) return;
+  $('#trFrom').value = 'auto'; trDetectedLabel(); trRenderSel(); trShowPage();
+}
+
+// The selected text, translated in a card above the page's translation.
+function trRenderSel() {
+  const box = $('#trSel'), s = tr.sel;
+  box.hidden = !s;
+  if (!s) { box.replaceChildren(); return; }
+  const head = s.state === 'done' ? `Selected text · ${trName(s.from)} to ${trName(s.to)}` : 'Selected text';
+  const kids = [h('div', { class: 'tr-sel-head' }, h('span', { text: head }),
+    s.state === 'done' ? h('button', { class: 'btn icon sm', type: 'button', 'aria-label': 'Copy the translated selection', title: 'Copy', onclick: () => copyText(s.text) }, icon('copy')) : null,
+    h('button', { class: 'btn icon sm', type: 'button', 'aria-label': 'Close the selected text', title: 'Close', onclick: () => { tr.sel = null; trRenderSel(); } }, icon('close'))),
+  h('p', { class: 'tr-sel-src', text: s.src })];
+  if (s.state === 'busy') kids.push(h('div', { class: 'upd-bar indet tr-busy', role: 'progressbar', 'aria-label': 'Translating' }, h('div', { class: 'upd-fill' })));
+  else if (s.state === 'done') kids.push(h('p', { class: 'tr-para', text: s.text }));
+  else kids.push(h('p', { class: 'tr-msg', text: s.message }));
+  box.replaceChildren(h('section', { class: 'tr-sel', 'aria-label': 'Selected text' }, ...kids));
+}
+async function trSelection() {
+  const src = getSelection().toString().replace(/\s+/g, ' ').trim().slice(0, 5000);
+  hideSelMenu();
+  if (!src) return;
+  if (!translateOpen) setTranslateOpen(true);
+  if (!translateOpen) return;
+  const me = tr.sel = { src, state: 'busy' };
+  trRenderSel();
+  await trLoadList().catch(() => {});
+  // a few words say little about their language: the page's language decides then
+  let from = tr.from;
+  if (from === 'auto') { from = trDetect(src); if (from === 'und' || src.length < 40) from = tr.current?.from && tr.current.from !== 'und' ? tr.current.from : from; }
+  const to = tr.to, done = o => { if (tr.sel === me) { Object.assign(me, o); trRenderSel(); } };
+  if (from === 'und') return done({ state: 'msg', message: 'Inkwell could not tell which language this is in. Choose it under From.' });
+  if (from === to) return done({ state: 'msg', message: `This is already in ${trName(to)}.` });
+  if (await trReady(from, to, true) !== 'ok') return done({ state: 'msg', message: `${trNeeds(trMissing(from, to)).what} translation is not downloaded yet.` });
+  try { done({ state: 'done', from, to, text: (await trTranslate(from, to, [src]))[0] }); }
+  catch (e) { console.error('translate', e); done({ state: 'msg', message: `Couldn't translate it. ${e?.message || ''}`.trim() }); }
+}
+
+// Every page, one after another, with a progress bar and Stop. Resolves true when all of them are done.
+async function trAllPages() {
+  if (tr.all) return false;
+  const run = tr.all = { stop: false }, n = S.pages.length;
+  const bar = $('#trBar'), text = $('#trProgressText');
+  const show = i => { const pct = Math.round(i / n * 100); bar.firstChild.style.width = pct + '%'; bar.setAttribute('aria-valuenow', String(pct)); text.textContent = `Translating page ${Math.min(i + 1, n)} of ${n}`; };
+  $('#trAll').hidden = true; $('#trProgress').hidden = false; $('#trSave').disabled = true; $('#trStop').disabled = false;
+  let ok = true, problem = null;
+  try {
+    for (let i = 0; i < n; i++) {
+      if (run.stop || !S.pages[i]) { ok = false; break; }
+      show(i);
+      const r = await trPage(S.pages[i], true);
+      if (['declined', 'missing', 'unsupported', 'error'].includes(r.state)) { ok = false; problem = r; break; }
+    }
+  } catch (e) { ok = false; problem = { state: 'error', message: e?.message }; }
+  finally {
+    tr.all = null;
+    $('#trAll').hidden = false; $('#trProgress').hidden = true; $('#trSave').disabled = false;
+  }
+  if (problem?.state === 'error') toast(`Couldn't translate every page. ${problem.message || ''}`.trim(), 'error');
+  else if (ok) toast(`Translated ${n} page${n === 1 ? '' : 's'}.`);
+  if (translateOpen && S.cur !== tr.shown) trShowPage();
+  return ok;
+}
+function trStopAll() { if (tr.all) { tr.all.stop = true; $('#trProgressText').textContent = 'Stopping…'; $('#trStop').disabled = true; } }
+// A page's translation as plain text: what is shown in the panel, paragraphs apart.
+function trPageText(r) {
+  if (r.state === 'done') return r.texts.filter(Boolean).join('\n\n');
+  if (r.state === 'same') return r.paras.map(p => p.text).join('\n\n');
+  if (r.state === 'empty') return '(No text on this page.)';
+  return '(Not translated.)';
+}
+function copyText(text) {
+  if (!text) return;
+  if (navigator.clipboard?.writeText) navigator.clipboard.writeText(text).then(() => toast('Copied.'), () => toast("Couldn't copy the text. Select it and press Ctrl+C.", 'error'));
+  else toast("Couldn't copy the text. Select it and press Ctrl+C.", 'error');
+}
+function trCopy() {
+  const r = tr.current;
+  if (!r || !['done', 'same'].includes(r.state)) { toast('There is no translation of this page to copy yet.'); return; }
+  copyText(trPageText(r));
+}
+async function trSaveText() {
+  if (!S.pages.length || tr.all) return;
+  if (!(await trAllPages())) return;
+  const to = tr.to, parts = [];
+  setBusy(true, 'Writing the translation…');
+  try {
+    for (const [i, p] of S.pages.entries()) parts.push(`[Page ${i + 1}]\n${trPageText(await trPage(p, false))}`);
+  } finally { setBusy(false); }
+  await offerFile(new TextEncoder().encode(parts.join('\n\n') + '\n'), `${baseName()} (${trName(to)}).txt`, 'text/plain');
+}
+
+function setTranslateOpen(on) {
+  if (on && !translateOk()) { toast(LOCAL_MODELS_URL ? 'This copy of Inkwell has no translation engine.' : 'Translation is part of the Inkwell desktop app.', 'error'); return; }
+  if (on && !S.pages.length) return;
+  if (on) { if (toolsOpen) setToolsOpen(false, false); if (commentsOpen) setCommentsOpen(false); }   // one panel on the right at a time
+  translateOpen = on; $('#translatePanel').hidden = !on;
+  if (!on) { tr.token++; if (tr.all) trStopAll(); if (!tr.all) trIdle(); return; }
+  tr.shown = -1;
+  $('#trBody').replaceChildren(h('div', { class: 'upd-bar indet tr-busy', role: 'progressbar', 'aria-label': 'Loading' }, h('div', { class: 'upd-fill' })));
+  trRenderSel();
+  trLoadList().then(() => { if (translateOpen) { trFillPickers(); trShowPage(); } })
+    .catch(e => { if (translateOpen) $('#trBody').replaceChildren(h('p', { class: 'tr-msg tr-err', text: `Couldn't read the list of languages. ${e?.message || ''}`.trim() })); });
+}
+$('#translateClose').addEventListener('click', () => setTranslateOpen(false));
+$('#translatePanel').addEventListener('keydown', e => { if (e.key === 'Escape' && !e.target.closest('select')) { e.preventDefault(); e.stopPropagation(); setTranslateOpen(false); } });
+$('#trFrom').addEventListener('change', e => { tr.from = e.target.value; if (tr.from !== 'auto') tr.detected = null; trDetectedLabel(); trShowPage(); });
+$('#trTo').addEventListener('change', e => { tr.to = e.target.value; lsSet('inkwell.translateTo', tr.to); trShowPage(); });
+$('#trCopy').addEventListener('click', trCopy);
+$('#trSave').addEventListener('click', () => trSaveText());
+$('#trAll').addEventListener('click', () => trAllPages());
+$('#trStop').addEventListener('click', trStopAll);
+// Preferences rows: the languages downloaded for translation, each with the room it takes and a Remove button.
+function translatePrefRows() {
+  if (!translateOk()) return { nodes: [], save() {} };
+  const box = h('div', { class: 'tr-models', role: 'list', 'aria-label': 'Downloaded translation languages' }, h('span', { class: 'note', text: 'Looking…' }));
+  const fill = async () => {
+    let list;
+    try { list = await trLoadList(true); } catch { box.replaceChildren(h('span', { class: 'note', text: "Couldn't read the list of downloaded languages." })); return; }
+    const by = new Map();
+    for (const p of list.values()) if (p.onDisk > 0) for (const l of [p.from, p.to]) if (l !== 'en') by.set(l, (by.get(l) || 0) + p.onDisk);
+    const rows = [...by].sort((a, b) => trName(a[0]).localeCompare(trName(b[0]))).map(([l, bytes]) => h('div', { class: 'tr-model', role: 'listitem' },
+      h('span', { class: 'name', text: trName(l) }), h('span', { class: 'size', text: fmtMB(bytes) }),
+      h('button', { class: 'btn sm outline', type: 'button', text: 'Remove', 'aria-label': `Remove ${trName(l)}`, onclick: async e => {
+        e.currentTarget.disabled = true;
+        trStop();   // the worker may hold that model
+        try { await native.translation.remove(l); toast(`Removed ${trName(l)}.`); } catch (err) { toast(`Couldn't remove ${trName(l)}. ${err?.message || ''}`.trim(), 'error'); }
+        await fill();
+        if (translateOpen) trShowPage();
+      } })));
+    box.replaceChildren(...(rows.length ? rows : [h('span', { class: 'note', text: 'None yet. Translate downloads each language the first time it is needed.' })]));
+  };
+  fill();
+  return { nodes: [h('div', { class: 'label', text: 'Translation' }), h('span', { text: 'Downloaded languages' }), box], save() {} };
+}
+// The engine's presence is known once vendor/models.json has been read.
+localModelsP.then(() => {
+  $('#selMenu [data-mark="translate"]').hidden = !translateOk();
+  if (toolsOpen) renderToolsPanel();
+});
+
 /* ---------- All tools: one panel with every tool, grouped ---------- */
 const ALL_TOOLS = [
   ['Organise', [['combine', 'Combine files', 'combine'], ['split', 'Split or extract pages', 'split'], ['crop', 'Crop pages', 'crop']]],
@@ -5419,7 +5877,7 @@ const ALL_TOOLS = [
   ['Protect', [['protect', 'Protect with a password', 'lock'], ['redact', 'Redact', 'redact']]],
   ['Forms', [['prepare-form', 'Prepare a form', 'form'], ['autofill', 'Your details (autofill)', 'autofill']]],
   ['Scan and convert', [['make-searchable', 'Make searchable', 'scan'], ['export-word', 'Export to Word', 'word'], ['compress', 'Reduce file size', 'compress']]],
-  ['Review', [['compare', 'Compare files', 'compare'], ['accessibility', 'Accessibility check', 'access'], ['reflow', 'Reflow view', 'reflow']]],
+  ['Review', [['compare', 'Compare files', 'compare'], ['accessibility', 'Accessibility check', 'access'], ['reflow', 'Reflow view', 'reflow'], ['translate', 'Translate', 'translate']]],
   ['Measure and date', [['measure', 'Measure', 'ruler'], ['date', 'Today’s date', 'date']]],
 ];
 const MODE_TOOLS = { crop: 'crop', link: 'link', redact: 'redact', 'prepare-form': 'field', measure: 'measure' };
@@ -5429,6 +5887,7 @@ const TOOL_COMMANDS = {
   watermark: () => addWatermark(), link: () => toggleTool('link'), protect: () => protectPdf(), redact: () => toggleTool('redact'), 'prepare-form': () => toggleTool('field'),
   autofill: () => editAutofill(), 'make-searchable': () => makeSearchable(), 'export-word': () => exportWord(), compress: () => compressPdf(),
   compare: () => compareFiles(), accessibility: () => accessibilityCheck(), reflow: () => showReflow(), measure: () => toggleTool('measure'), date: () => $('#btnDate').click(),
+  translate: () => setTranslateOpen(!translateOpen),
 };
 const NEEDS_DOC = new Set(Object.keys(TOOL_COMMANDS).filter(k => k !== 'combine' && k !== 'autofill'));
 // All tools: a panel docked on the right, as in the big PDF editors. It shares that side with the comments list (one
@@ -5437,7 +5896,7 @@ const NEEDS_DOC = new Set(Object.keys(TOOL_COMMANDS).filter(k => k !== 'combine'
 var toolsOpen = false;   // var: setTool may ask about it before this line has run
 function renderToolsPanel() {
   $('#toolsBody').replaceChildren(...ALL_TOOLS.map(([title, list]) => h('section', { class: 'tools-sec' }, h('h3', { text: title }),
-    h('div', { class: 'tools-grid' }, ...list.map(([cmd, label, ic]) => h('button', { class: 'tool-tile', type: 'button', 'data-cmd': cmd, onclick: () => TOOL_COMMANDS[cmd]() }, icon(ic), h('span', { text: label })))))));
+    h('div', { class: 'tools-grid' }, ...list.filter(([cmd]) => cmd !== 'translate' || translateOk()).map(([cmd, label, ic]) => h('button', { class: 'tool-tile', type: 'button', 'data-cmd': cmd, onclick: () => TOOL_COMMANDS[cmd]() }, icon(ic), h('span', { text: label })))))));
   syncToolTiles();
 }
 // which tiles work (most need a document) and which tool is on, without rebuilding them (that would lose focus)
@@ -5450,7 +5909,7 @@ function syncToolTiles() {
 }
 function setToolsOpen(on, remember = true) {
   toolsOpen = on; $('#toolsPanel').hidden = !on; $('#btnMoreTools').setAttribute('aria-expanded', String(on));
-  if (on) { if (commentsOpen) setCommentsOpen(false); renderToolsPanel(); }
+  if (on) { if (commentsOpen) setCommentsOpen(false); if (translateOpen) setTranslateOpen(false); renderToolsPanel(); }
   if (remember) lsSet('inkwell.toolsPanel', on);
 }
 function openAllTools() { setToolsOpen(!toolsOpen); if (toolsOpen) $('#toolsBody .tool-tile:not(:disabled)')?.focus(); }

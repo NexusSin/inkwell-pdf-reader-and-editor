@@ -147,11 +147,13 @@ sha256sum --ignore-missing -c SHA256SUMS        # Linux, in the folder with the 
 ## Building the packages
 
 ```sh
-npm ci                  # also fills src/vendor: pdf.js, pdf-lib, fonts, text recognition and the voice model
+npm ci                  # also fills src/vendor: pdf.js, pdf-lib, fonts, text recognition, the voice model and the
+                        # translation engine (its language models are downloaded by the app when first needed)
 npm run dist:linux      # dist/: the AppImage, the .deb and Inkwell-PDF-Setup-x86_64.run
 npm run dist:win        # dist/Inkwell-PDF-Setup.exe (on Windows; on Linux electron-builder needs Wine)
 npm run dist            # the packages for the system you're on
-npm run smoke           # starts the app hidden and checks the protocol, CSP, voice, text recognition and bridge
+npm run smoke           # starts the app hidden and checks the protocol, CSP, voice, text recognition, translation
+                        # and bridge
 ```
 
 On Windows, build the File Explorer thumbnail handler before `npm run dist:win`, with Visual Studio's C++ tools and

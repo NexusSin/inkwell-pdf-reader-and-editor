@@ -113,4 +113,8 @@ Acrobat Reader cannot change a PDF's own text; that is an Acrobat Pro tool. Inkw
 - **Whiteout.**
 - **Save a flattened copy:** comments and form fields become part of the pages.
 - **Export the text:** writes the document's text, page by page, to a text file.
+- **Translate (desktop app):** a panel shows the current page in another language and follows the page being read;
+  Translate all pages, a selection, Copy and Save as text. Offline, with Mozilla's Firefox Translations models: 57
+  languages to and from English, and between them through English. Each language is downloaded once, when first
+  needed and only after you agree; Preferences lists them, with Remove. The PDF is not changed.
 - **Export pages as images:** PNG or JPEG at 96, 150 or 300 dpi; several pages come as one ZIP.

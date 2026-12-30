@@ -11,6 +11,7 @@ const { fileURLToPath } = require('node:url');
 const appProtocol = require('./protocol');
 const appMenu = require('./menu');
 const updater = require('./updater');
+const translation = require('./translation');
 
 const SMOKE = process.env.INKWELL_SMOKE_TEST === '1' || process.argv.includes('--smoke-test');
 const APP_ID = 'io.github.nexussin.inkwell';
@@ -370,7 +371,7 @@ function createWindow({ files = [], parent = null } = {}) {
     win.show();
   });
   win.on('close', e => onClose(win, e));
-  win.on('closed', () => { wins.delete(id); scheduleMenu(); });
+  win.on('closed', () => { wins.delete(id); translation.cancel(id); scheduleMenu(); });   // a model download it started stops
 
   win.loadURL(`${appProtocol.ORIGIN}/index.html`);
   scheduleMenu();
@@ -692,6 +693,14 @@ async function installUpdate(st) {
   }
 }
 
+// ---------- translation models (translation.js; docs/ARCHITECTURE.md, "Translation") ----------
+
+function sendTranslationProgress(win, p) {
+  if (win.isDestroyed()) return;
+  const n = v => (Number.isSafeInteger(v) && v >= 0 ? v : 0);
+  win.webContents.send('inkwell:translation-progress', { received: n(p?.received), total: n(p?.total) });
+}
+
 // ---------- IPC ----------
 
 // Every message must come from the main frame of one of our windows, showing a page from app://inkwell/.
@@ -863,6 +872,18 @@ function registerIpc() {
   });
   // A window asked to close for an update stays open: the person chose Cancel in its unsaved-changes question.
   on('inkwell:update-keep-open', (_win, st) => { if (!st.forceClose) st.keepOpen?.(); });
+
+  // Translation models: the page names language pairs from the pinned list, never a file or an address, and only
+  // downloads after the person agreed in its dialog. translation.js checks every file against the list.
+  const noExtra = extra => { if (extra.some(a => a !== undefined)) throw new Error('Bad translation request.'); };
+  handle('inkwell:translation-list', (_win, _st, ...extra) => { noExtra(extra); return translation.list(); });
+  handle('inkwell:translation-download', (win, _st, pairs, ...extra) => {
+    noExtra(extra);
+    return translation.download(translation.checkPairs(pairs), p => sendTranslationProgress(win, p), win.id);
+  });
+  on('inkwell:translation-cancel', win => translation.cancel(win.id));
+  handle('inkwell:translation-model', (_win, _st, pair, ...extra) => { noExtra(extra); return translation.model(translation.checkPair(pair)); });
+  handle('inkwell:translation-remove', (_win, _st, lang, ...extra) => { noExtra(extra); return translation.remove(translation.checkLang(lang)); });
 }
 
 // ---------- menu ----------

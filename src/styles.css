@@ -569,5 +569,31 @@ rect.cmp-add{fill:rgb(29 122 70 / .28);stroke:rgb(29 122 70 / .7);stroke-width:1
 .home-logo svg{width:100%;height:100%}
 .empty.home h2{font-size:34px}
 #tools #btnMoreTools[aria-expanded="true"]{background:var(--ink-soft);color:var(--ink)}
-.no-doc .toolbar,.no-doc #opts,.no-doc #toolsPanel{display:none!important}   /* no document open: no tools */
+.no-doc .toolbar,.no-doc #opts,.no-doc #toolsPanel,.no-doc #translatePanel{display:none!important}   /* no document open: no tools */
 .no-doc #btnSave,.no-doc #btnUndo,.no-doc #btnRedo,.no-doc #btnSearch,.no-doc #btnComments{display:none!important}   /* nothing to save, undo, find or comment on yet */
+
+/* ---------- Translate: a panel on the right, like the comments list ---------- */
+.tr-langs{display:grid;grid-template-columns:max-content minmax(0,1fr);align-items:center;gap:6px 10px;padding:0 12px 10px;border-bottom:1px solid var(--line)}
+.tr-langs label{font-size:12.5px;color:var(--muted);font-weight:500}
+.tr-langs select{height:32px;width:100%;min-width:0;border:1px solid var(--line);border-radius:8px;background:var(--chrome-2);color:var(--text);padding:0 8px;font:inherit}
+.tr-scroll{flex:1 1 auto;overflow:auto;padding:2px 14px 16px}
+.tr-page{font-size:12px;color:var(--muted);font-weight:600;margin:12px 0 8px}
+.tr-para{margin:0 0 .8em;line-height:1.55;overflow-wrap:anywhere;white-space:pre-wrap}
+h3.tr-para{font-size:15px;font-weight:600;line-height:1.3;margin:.3em 0 .6em}
+.tr-msg{margin:4px 0 10px;color:var(--muted)}
+.tr-msg.tr-err{color:var(--danger)}
+.tr-busy{margin:10px 0}
+.tr-sel{border:1px solid var(--line);border-radius:10px;background:var(--chrome-2);padding:6px 6px 4px 10px;margin:10px 0 4px}
+.tr-sel-head{display:flex;align-items:center;gap:2px;font-size:12px;font-weight:600;color:var(--muted)}
+.tr-sel-head span{flex:1;min-width:0}
+.tr-sel-src{margin:2px 0 6px;font-size:12.5px;font-style:italic;color:var(--muted);overflow:hidden;display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical}
+.tr-sel .tr-para{margin-bottom:6px}
+.tr-foot{display:grid;gap:8px;padding:10px 12px 12px;border-top:1px solid var(--line)}
+.tr-actions{display:flex;gap:6px}
+.tr-actions .btn{flex:1 1 0}
+.tr-progress{display:grid;gap:6px}
+.tr-credit{margin:0;font-size:11.5px;color:var(--muted)}
+.tr-models{display:grid;gap:4px;min-width:0}
+.tr-model{display:flex;align-items:center;gap:10px}
+.tr-model .name{flex:1;min-width:0}
+.tr-model .size{color:var(--muted);font-variant-numeric:tabular-nums}

@@ -92,6 +92,7 @@
   <symbol id="i-compare" viewBox="0 0 24 24"><rect x="3.5" y="4" width="7.5" height="16" rx="1.5"/><rect x="13" y="4" width="7.5" height="16" rx="1.5"/><path d="M6 9h2.5M15.5 9h2.5M6 13h2.5M15.5 13h2.5" /></symbol>
   <symbol id="i-access" viewBox="0 0 24 24"><circle cx="12" cy="4.8" r="1.8"/><path d="M5 9l7 1.5L19 9M12 10.5V15l-3 5.5M12 15l3 5.5"/></symbol>
   <symbol id="i-reflow" viewBox="0 0 24 24"><path d="M4 6h16M4 10h16M4 14h11M4 18h7"/></symbol>
+  <symbol id="i-translate" viewBox="0 0 24 24"><path d="M3.5 5.5h9M8 3.5v2M10.5 5.5c-.8 3.6-3.2 6.4-6.5 8M6 8.5c1.2 2.2 3 3.8 5 4.7M12.5 20.5l4-10 4 10M14 17h5"/></symbol>
 </svg>
 
 <div class="app" id="app">
@@ -251,6 +252,32 @@
       </div>
       <div class="cp-list" id="commentList"></div>
     </aside>
+    <aside class="cpanel trpanel" id="translatePanel" aria-label="Translate" hidden>
+      <div class="side-head">
+        <h2>Translate</h2>
+        <button class="btn icon sm" id="translateClose" type="button" aria-label="Close the translate panel" title="Close"><svg class="i"><use href="#i-close"/></svg></button>
+      </div>
+      <div class="tr-langs">
+        <label for="trFrom">From</label><select id="trFrom"></select>
+        <label for="trTo">To</label><select id="trTo"></select>
+      </div>
+      <div class="tr-scroll">
+        <div id="trSel" hidden></div>
+        <div id="trBody"></div>
+      </div>
+      <div class="tr-foot">
+        <div class="tr-actions">
+          <button class="btn sm outline" id="trCopy" type="button" title="Copy this page's translation">Copy</button>
+          <button class="btn sm outline" id="trSave" type="button" title="Save the translation of every page as a text file">Save as text…</button>
+        </div>
+        <button class="btn sm primary" id="trAll" type="button">Translate all pages</button>
+        <div class="tr-progress" id="trProgress" hidden>
+          <div class="upd-bar" id="trBar" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-label="Translating every page"><div class="upd-fill"></div></div>
+          <div class="upd-meta"><span id="trProgressText" role="status"></span><button class="linkbtn" id="trStop" type="button">Stop</button></div>
+        </div>
+        <p class="tr-credit">Translated on this computer with the Firefox Translations models from Mozilla. The PDF itself is not changed.</p>
+      </div>
+    </aside>
   </div>
 </div>
 
@@ -268,6 +295,7 @@
   <button class="btn sm" type="button" data-mark="squiggly" aria-label="Squiggly underline" title="Squiggly underline"><svg class="i"><use href="#i-squiggly"/></svg></button>
   <button class="btn sm" type="button" data-mark="comment" aria-label="Highlight and comment" title="Highlight and add a comment"><svg class="i"><use href="#i-note"/></svg></button>
   <button class="btn sm" type="button" data-mark="copy" aria-label="Copy text" title="Copy"><svg class="i"><use href="#i-copy"/></svg></button>
+  <button class="btn sm" type="button" data-mark="translate" aria-label="Translate" title="Translate the selected text" hidden><svg class="i"><use href="#i-translate"/></svg></button>
 </div>
 
 <div class="toasts" id="toasts" aria-live="polite"></div>

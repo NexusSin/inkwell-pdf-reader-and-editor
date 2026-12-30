@@ -1,10 +1,12 @@
-// Copies the third-party files the app loads (pdf.js, pdf-lib, fonts, the read-aloud voice and text recognition) from
-// node_modules into src/vendor, so the desktop app works offline. The voice model itself comes from Hugging Face
-// (scripts/kokoro-model.mjs). Runs after `npm install`; src/vendor is not committed.
+// Copies the third-party files the app loads (pdf.js, pdf-lib, fonts, the read-aloud voice, text recognition and the
+// translation engine) from node_modules into src/vendor, so the desktop app works offline. The voice model itself comes
+// from Hugging Face (scripts/kokoro-model.mjs), the translation engine from Mozilla (scripts/translation.mjs); the
+// translation models are not bundled. Runs after `npm install`; src/vendor is not committed.
 import { cpSync, mkdirSync, readFileSync, rmSync, writeFileSync, existsSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { fetchKokoro, KOKORO_REPO, KOKORO_REVISION, KOKORO_VOICES } from './kokoro-model.mjs';
+import { BERGAMOT_VERSION, FIREFOX_REVISION, fetchBergamot } from './translation.mjs';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 const nm = join(root, 'node_modules');
@@ -113,6 +115,23 @@ Language data (lang/): the tessdata_best models of the Tesseract project, Apache
 as packaged in @tesseract.js-data 1.0.0 (MIT), https://github.com/naptha/tessdata
 `);
 
+// Translation: Bergamot (Marian in WebAssembly) as Firefox ships it, run by src/translate-worker.js. Only the engine is
+// copied here; the desktop app downloads each language's model when it is first needed (electron/translation.js).
+const berg = join(out, 'bergamot');
+const engine = await fetchBergamot(berg, process.env.INKWELL_MODEL_CACHE || join(nm, '.cache', 'inkwell'));
+cpSync(need(join(root, 'licenses', 'MPL-2.0.txt')), join(berg, 'LICENSE'));
+writeFileSync(join(berg, 'NOTICE'), `bergamot-translator ${BERGAMOT_VERSION} (bergamot-translator.js and bergamot-translator.wasm): Mozilla Public License 2.0 (LICENSE).
+The engine of Firefox Translations, built by Mozilla from https://github.com/mozilla/translations (inference/).
+bergamot-translator.js is Firefox's copy, toolkit/components/translations/bergamot-translator at
+https://github.com/mozilla-firefox/firefox/tree/${FIREFOX_REVISION}; the .wasm is the build Firefox downloads from
+Mozilla's Remote Settings (translations-wasm). Their source code: https://github.com/mozilla/translations
+The WebAssembly includes Marian NMT (MIT License, Copyright (c) 2016 Marcin Junczys-Dowmunt, the University of
+Edinburgh, Adam Mickiewicz University), SentencePiece (Apache-2.0, Google), intgemm (MIT), ssplit-cpp (Apache-2.0),
+yaml-cpp (MIT), CLI11 (BSD-3-Clause), spdlog (MIT) and zlib (zlib License), and Emscripten's runtime (MIT).
+The language models are downloaded by the app when first needed, from Mozilla's Remote Settings CDN: the Firefox
+Translations models, Mozilla Public License 2.0, https://github.com/mozilla/firefox-translations-models
+`);
+
 // What the page may use, so it can tell a full desktop build from the web edition or a partial copy.
-writeFileSync(join(out, 'models.json'), JSON.stringify({ voice: { model: 'kokoro', dtype: 'q8', voices: Object.keys(KOKORO_VOICES) }, ocr: { langs: OCR_LANGS } }, null, 2) + '\n');
-console.log(`vendor: copied pdf.js, pdf-lib, fonts, the Kokoro voice (${model.files} model files, ${model.fetched} downloaded) and tesseract.js into src/vendor`);
+writeFileSync(join(out, 'models.json'), JSON.stringify({ voice: { model: 'kokoro', dtype: 'q8', voices: Object.keys(KOKORO_VOICES) }, ocr: { langs: OCR_LANGS }, translate: { engine: 'bergamot', version: BERGAMOT_VERSION } }, null, 2) + '\n');
+console.log(`vendor: copied pdf.js, pdf-lib, fonts, the Kokoro voice (${model.files} model files, ${model.fetched} downloaded), tesseract.js and the Bergamot translation engine (${engine.fetched} of ${engine.files} files downloaded) into src/vendor`);

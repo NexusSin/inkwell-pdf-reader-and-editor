@@ -47,7 +47,7 @@ export async function run(b, t) {
   await ev(`document.querySelector('#btnMoreTools').click()`);
   t.ok('round3: pressing the button again closes the panel', await ev(`document.querySelector('#toolsPanel').hidden && document.querySelector('#btnMoreTools').getAttribute('aria-expanded') === 'false'`));
   await ev(`document.querySelector('#btnMoreTools').click()`); await waitFor(`!document.querySelector('#toolsPanel').hidden`);
-  t.ok('round3: All tools is docked on the right of the pages', await ev(`(() => { const el = document.querySelector('#toolsPanel'), p = el.getBoundingClientRect(), v = document.querySelector('#viewer').getBoundingClientRect(); return getComputedStyle(el).position === 'static' && p.left >= v.right - 1 && p.right <= innerWidth + 1 && el.querySelectorAll('.tool-tile').length === 19; })()`));
+  t.ok('round3: All tools is docked on the right of the pages', await ev(`(() => { const el = document.querySelector('#toolsPanel'), p = el.getBoundingClientRect(), v = document.querySelector('#viewer').getBoundingClientRect(); return getComputedStyle(el).position === 'static' && p.left >= v.right - 1 && p.right <= innerWidth + 1 && el.querySelectorAll('.tool-tile').length === 20; })()`));
   await ev(`document.querySelector('#btnComments').click()`);
   t.ok('round3: the comments list takes its place on the right', await ev(`document.querySelector('#toolsPanel').hidden && !document.querySelector('#commentsPanel').hidden`));
   await ev(`document.querySelector('#btnComments').click()`);

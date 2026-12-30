@@ -50,6 +50,23 @@ is in this repository as `licenses/GPL-3.0.txt`. The source code of eSpeak NG is
 <https://github.com/espeak-ng/espeak-ng>, and the source and build scripts of the WebAssembly build used here are
 in the phonemizer repository, <https://github.com/xenova/phonemizer.js> (version 1.2.1).
 
+## Translation (the desktop app; not in the web edition)
+
+The engine is copied into `src/vendor/bergamot` by `scripts/vendor.mjs`, next to its license and a `NOTICE` file. The
+language models are not part of Inkwell: the desktop app downloads each one from Mozilla the first time it is needed,
+if the person agrees, and keeps it in its own folder (`translation-models` in the app's user data).
+
+| Component | Version | License | Copyright | License text |
+|---|---|---|---|---|
+| [bergamot-translator](https://github.com/mozilla/translations) (`bergamot-translator.js` and `bergamot-translator.wasm`, the engine of Firefox Translations, as Firefox ships it) | v0.6.0 (Firefox's copy at commit `48d55cf7ec80093903e2ef7f58b61a84a22ef716`; the `.wasm` built from mozilla/translations `1de4a085d3a7afb625c51a60aabb5ad298e4059f`) | MPL-2.0 | Mozilla Foundation and contributors | `src/vendor/bergamot/LICENSE` (also `licenses/MPL-2.0.txt`) |
+| [Marian NMT](https://github.com/marian-nmt/marian-dev) (compiled into the `.wasm`) | as built into bergamot-translator v0.6.0 | MIT | 2016 Marcin Junczys-Dowmunt, the University of Edinburgh, Adam Mickiewicz University | `src/vendor/bergamot/NOTICE` |
+| [SentencePiece](https://github.com/google/sentencepiece), [ssplit-cpp](https://github.com/browsermt/ssplit-cpp) (compiled into the `.wasm`) | as built into bergamot-translator v0.6.0 | Apache-2.0 | Google; the Bergamot project | `src/vendor/bergamot/NOTICE` |
+| intgemm, yaml-cpp, spdlog, CLI11, zlib, the Emscripten runtime (compiled into the `.wasm`) | as built into bergamot-translator v0.6.0 | MIT; MIT; MIT; BSD-3-Clause; zlib; MIT | their authors | `src/vendor/bergamot/NOTICE` |
+| [Firefox Translations models](https://github.com/mozilla/firefox-translations-models) (downloaded when first needed, never bundled; listed in `electron/translation-models.json`) | Remote Settings `translations-models-v2`, versions 3.0 and 3.1 | MPL-2.0 | Mozilla Foundation and contributors | `licenses/MPL-2.0.txt` |
+
+The engine and the models are covered by the Mozilla Public License 2.0, a file-level copyleft license. Inkwell uses
+them unmodified, and Inkwell's own code stays under the MIT License. Their source code: <https://github.com/mozilla/translations>.
+
 ## In the desktop app (Linux and Windows)
 
 | Component | Version | License | License text |

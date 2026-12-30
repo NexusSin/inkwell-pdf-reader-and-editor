@@ -1,4 +1,10 @@
 // Stand-ins for the hosts Inkwell can run in, injected before the page's own scripts.
+import { readFileSync } from 'node:fs';
+import { MODELS_FILE } from '../../scripts/translation.mjs';
+
+// The translation models the desktop app knows (electron/translation-models.json), as its list() gives them.
+const MODEL_LIST = Object.entries(JSON.parse(readFileSync(MODELS_FILE, 'utf8')).pairs)
+  .map(([key, p]) => { const [from, to] = key.split('_'); return { from, to, size: p.files.reduce((s, f) => s + f.size, 0), raw: p.files.reduce((s, f) => s + f.rawSize, 0) }; });
 
 // The Claude desktop app's installed-app window: install state, icon, window options and a print() that stays
 // "open" until the test resolves it. window.__printMode = 'busy' makes the next print refuse with EBUSY.
@@ -25,10 +31,13 @@ window.claude = { use: async (n) => {
 // update: what checkUpdate answers ('available', 'current' or 'error'; null leaves the update functions out). A test
 // changes window.__native.upd: mode, delay (ms before checkUpdate answers), hold (a download stops at 40% until
 // upd.release()), install (what installUpdate answers).
-export function desktopBridge({ ready = [], recent = ['basic', 'second'], pick = ['second'], update = 'current' } = {}) {
+// models: the translation models already downloaded ("fr_en"); null leaves translation out. The models' bytes come
+// from the test server's /models/<pair>/<type>, which serves the real ones from the model cache (harness.mjs). A test
+// changes window.__native.tr: hold (a download stops at 40% until tr.release()), fail (a download fails with it).
+export function desktopBridge({ ready = [], recent = ['basic', 'second'], pick = ['second'], update = 'current', models = [] } = {}) {
   return `
 (() => {
-  const N = window.__native = { calls: [], saves: [], handlers: { open: [], menu: [], close: [], progress: [], closeForUpdate: [] }, dirty: null, hasDoc: null };
+  const N = window.__native = { calls: [], saves: [], handlers: { open: [], menu: [], close: [], progress: [], closeForUpdate: [], trProgress: [] }, dirty: null, hasDoc: null };
   const read = async id => ({ fileId: 'id-' + id, name: id + '.pdf', bytes: new Uint8Array(await (await fetch('/fixtures/' + id + '.pdf')).arrayBuffer()) });
   const idName = fileId => String(fileId).replace(/^id-/, '');
   N.fire = (ev, ...args) => N.handlers[ev].forEach(cb => cb(...args));
@@ -76,8 +85,43 @@ export function desktopBridge({ ready = [], recent = ['basic', 'second'], pick =
     onCloseForUpdate: on('closeForUpdate'),
     keepOpenForUpdate: () => { N.calls.push(['keepOpenForUpdate']); },
   };
+  N.tr = { have: new Set(${JSON.stringify(models || [])}), hold: false, release: null, cancel: null, fail: null };
+  const LIST = ${JSON.stringify(models ? MODEL_LIST : [])};
+  const key = p => p.from + '_' + p.to;
+  const translation = Object.freeze({
+    list: async () => { N.calls.push(['translation.list']); return LIST.map(p => ({ from: p.from, to: p.to, size: p.size, downloaded: N.tr.have.has(key(p)), onDisk: N.tr.have.has(key(p)) ? p.raw : 0 })); },
+    download: pairs => new Promise(res => {
+      N.calls.push(['translation.download', pairs.map(key)]);
+      const todo = pairs.filter(p => !N.tr.have.has(key(p))), total = todo.reduce((s, p) => s + LIST.find(x => key(x) === key(p)).size, 0);
+      let got = 0, stopped = false;
+      N.tr.cancel = () => { stopped = true; res({ ok: false, canceled: true, reason: 'Stopped.' }); };
+      const step = () => {
+        if (stopped) return;
+        if (N.tr.fail) { res({ ok: false, reason: N.tr.fail }); return; }
+        if (N.tr.hold && got >= total * 0.4) { N.tr.release = () => { N.tr.hold = false; step(); }; return; }
+        got = Math.min(total, got + total * 0.2);
+        N.fire('trProgress', { received: Math.round(got), total });
+        if (got < total) { setTimeout(step, 50); return; }
+        todo.forEach(p => N.tr.have.add(key(p)));
+        setTimeout(() => res({ ok: true }), 30);
+      };
+      N.fire('trProgress', { received: 0, total });
+      setTimeout(step, 50);
+    }),
+    cancel: () => { N.calls.push(['translation.cancel']); N.tr.cancel?.(); },
+    onProgress: on('trProgress'),
+    model: async p => {
+      N.calls.push(['translation.model', key(p)]);
+      if (!N.tr.have.has(key(p))) throw new Error('This model is not downloaded.');
+      const get = async type => { const r = await fetch('/models/' + key(p) + '/' + type); if (!r.ok) throw new Error('No ' + type + ' for ' + key(p) + ' in the model cache'); return new Uint8Array(await r.arrayBuffer()); };
+      const model = await get('model'), lex = await get('lex'), vocab = await get('vocab').then(v => [v], () => Promise.all([get('srcvocab'), get('trgvocab')]));
+      return { model, lex, vocab, precision: 'int8shiftAlphaAll' };
+    },
+    remove: async lang => { N.calls.push(['translation.remove', lang]); for (const k of [...N.tr.have]) if (k.split('_').includes(lang)) N.tr.have.delete(k); },
+  });
   window.inkwellNative = Object.freeze({
     ...(N.upd.mode ? updates : {}),
+    ...(${JSON.stringify(!!models)} ? { translation } : {}),
     platform: 'linux', version: '1.0.0-test',
     ready: async () => { N.calls.push(['ready']); return Promise.all(${JSON.stringify(ready)}.map(read)); },
     onOpenFiles: on('open'),

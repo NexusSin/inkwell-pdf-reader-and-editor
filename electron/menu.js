@@ -15,7 +15,7 @@ const COMMANDS = [
 
 // The Tools menu's commands (the page's All tools panel has the same ones).
 const TOOL_COMMANDS = ['combine', 'split', 'crop', 'header-footer', 'bates', 'watermark', 'link', 'protect', 'redact', 'prepare-form', 'autofill',
-  'make-searchable', 'export-word', 'compress', 'compare', 'accessibility', 'reflow'];
+  'make-searchable', 'export-word', 'compress', 'compare', 'accessibility', 'reflow', 'translate'];
 COMMANDS.push(...TOOL_COMMANDS);
 
 // "&" marks the mnemonic in menu labels on Linux and Windows, so a literal one is doubled.
@@ -164,6 +164,7 @@ function buildTemplate({ isPackaged, platform, recent, windows, send, focusWindo
         cmd('Co&mpare Files…', 'compare'),
         cmd('&Accessibility Check…', 'accessibility'),
         cmd('Re&flow View', 'reflow'),
+        cmd('&Translate', 'translate'),
       ],
     },
     {

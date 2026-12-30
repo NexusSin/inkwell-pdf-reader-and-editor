@@ -16,6 +16,9 @@ function call(channel, ...args) {
   });
 }
 
+// Only the two codes travel: anything else the page put on the object stays behind.
+const pairOf = p => ({ from: String(p?.from ?? ''), to: String(p?.to ?? '') });
+
 function listen(channel, cb) {
   if (typeof cb !== 'function') throw new TypeError('Expected a function');
   const handler = (_event, payload) => { cb(payload); };
@@ -69,6 +72,16 @@ const api = {
   onUpdateProgress: cb => listen('inkwell:update-progress', p => cb(p)),
   onCloseForUpdate: cb => listen('inkwell:close-for-update', () => cb()),
   keepOpenForUpdate: () => { ipcRenderer.send('inkwell:update-keep-open'); },
+
+  // translation models, downloaded by the main process (translation.js); a pair is { from, to }, as language codes
+  translation: {
+    list: () => call('inkwell:translation-list'),
+    download: pairs => call('inkwell:translation-download', Array.isArray(pairs) ? pairs.slice(0, 3).map(pairOf) : null),
+    cancel: () => { ipcRenderer.send('inkwell:translation-cancel'); },
+    onProgress: cb => listen('inkwell:translation-progress', p => cb(p)),
+    model: pair => call('inkwell:translation-model', pairOf(pair)),
+    remove: lang => call('inkwell:translation-remove', String(lang ?? '')),
+  },
 };
 
 // Only the app's own page gets the bridge (navigation away from it is blocked anyway).
