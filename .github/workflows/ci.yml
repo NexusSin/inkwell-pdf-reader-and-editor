@@ -29,6 +29,7 @@ jobs:
           bash -n installer/linux/install.sh
           bash -n scripts/make-linux-setup.sh
           shellcheck installer/linux/install.sh scripts/make-linux-setup.sh
+          python3 -m py_compile installer/linux/wizard.py
       - name: Build the Linux packages
         run: npm run dist:linux
       - name: Keep the test output when something fails

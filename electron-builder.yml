@@ -70,6 +70,11 @@ deb:
   artifactName: inkwell-pdf_${version}_amd64.deb
   packageName: inkwell-pdf
   priority: optional
+  # Previews of PDFs in file managers: the thumbnailer runs pdftoppm (poppler-utils), and is skipped where that is
+  # missing, so it is recommended rather than required. libappindicator3-1 is electron-builder's default.
+  recommends: [libappindicator3-1, poppler-utils]
+  fpm:
+    - installer/linux/inkwell-pdf.thumbnailer=/usr/share/thumbnailers/inkwell-pdf.thumbnailer
 
 win:
   target:
