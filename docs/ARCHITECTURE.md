@@ -11,7 +11,7 @@ Inkwell is one web app (`src/`) that runs in three hosts:
 ```
 src/            the app: index.html, styles.css, app.js (one ES module), voice-worker.js (the read-aloud voice),
                 vendor/ (generated, not committed)
-electron/       main.js (main process) and preload.js (the bridge below)
+electron/       main.js (main process), preload.js (the bridge below), updater.js (updates from GitHub Releases)
 build/          icons and installer resources used by electron-builder
 installer/      install wizards: linux/install.sh, windows/install.ps1
 scripts/        vendor.mjs (copies pdf.js, pdf-lib, fonts, the voice and text recognition into src/vendor; the voice
@@ -31,6 +31,13 @@ and calls `openInNewWindow`; fileIds are valid in every window of the running ap
 interface OpenedFile { fileId: string; name: string; bytes: Uint8Array }
 interface RecentItem { fileId: string; name: string; folder: string }    // folder: for display only
 type SaveResult = { status: 'saved'; fileId: string; name: string } | { status: 'canceled' } | { status: 'error'; message: string };
+type UpdateInfo = {                                 // what checkUpdate answers; error and skipped come alone
+  available: boolean; current: string; latest: string; notes: string;   // notes: plain text, at most 8000 characters
+  url: string; publishedAt: string;                 // the release's page on GitHub; an ISO date or ''
+  canInstall: boolean; install: 'windows' | 'deb' | 'appimage' | null; manual?: string;   // manual: why it can't, and what to do
+  error?: string; skipped?: true;                   // error: a sentence to show; skipped: the startup check already ran
+};
+type UpdateResult = { ok: true; version?: string; how?: 'windows' | 'deb' | 'appimage' } | { ok: false; canceled?: boolean; reason: string };
 
 interface InkwellNative {
   platform: 'linux' | 'win32' | 'darwin';
@@ -76,6 +83,17 @@ interface InkwellNative {
 
   // Menu
   onMenu(cb: (command: string) => void): () => void;  // native menu picks, as command strings (below)
+
+  // Updates ("Updates" below). The page asks and shows the steps; it never names a URL or a file.
+  checkUpdate(opts?: { startup?: boolean }): Promise<UpdateInfo>;   // startup: the quiet check when Inkwell opens,
+                                                      // answered once a session; later windows get { skipped: true }
+  downloadUpdate(): Promise<UpdateResult>;            // this install's file from the release the last check found
+  cancelUpdate(): void;                               // stops a download
+  installUpdate(): Promise<UpdateResult>;             // after the other windows close (each asks about unsaved changes);
+                                                      // on ok Inkwell restarts, or quits for the Windows installer
+  onUpdateProgress(cb: (p: { phase: 'download' | 'verify' | 'waiting' | 'install'; received: number; total: number }) => void): () => void;
+  onCloseForUpdate(cb: () => void): () => void;       // another window installs an update: ask as on closing, then close()
+  keepOpenForUpdate(): void;                          // ...or this, when the person chose Cancel
 }
 ```
 
@@ -92,7 +110,7 @@ Packaged builds have no Reload or Developer Tools items.
 `find`, `undo`, `redo`, `zoom-in`, `zoom-out`, `actual-size`, `fit-page`, `fit-width`, `rotate-view-cw`,
 `rotate-view-ccw`, `layout-single`, `layout-continuous`, `layout-two`, `layout-two-continuous`, `cover-page`,
 `full-screen`, `read-mode`, `toggle-sidebar`, `comments-panel`, `first-page`, `prev-page`, `next-page`, `last-page`,
-`go-to-page`, `prev-view`, `next-view`, `read-aloud`, `shortcuts`, `about`.
+`go-to-page`, `prev-view`, `next-view`, `read-aloud`, `shortcuts`, `about`, `check-updates`.
 
 `recent:<fileId>` reopens a recent file (the File > Open Recent submenu); `clear-recent` empties the list.
 
@@ -126,10 +144,55 @@ voice's WebAssembly runtime needs to use several threads. Everything the page lo
 `blob:`, so `require-corp` blocks nothing; links to the web open in the system browser, never in a window of the
 app. The e2e tests send the same two headers, and the smoke test checks `crossOriginIsolated`.
 
+## Updates
+
+A GitHub release whose tag is a higher version than the app (`v1.4.0` over 1.3.0, compared as semantic versions) is
+an update. `electron/updater.js` does the work; the page (the "updates" section of `src/app.js`) shows a card for each
+step and never touches the network itself, so the CSP stays as it is.
+
+- **Asking.** A few seconds after a window opens, if Preferences > "Check for updates when Inkwell opens" is on (it is
+  by default; the setting is `inkwell.checkUpdates` in the page's storage), the page calls `checkUpdate({ startup:
+  true })`. Only the first window of a session gets an answer. A newer version shows the pop-up; errors and "up to
+  date" show nothing. File > Check for Updates asks at any time and shows every outcome. With the setting off, nothing
+  reaches the network unless the person picks Check for Updates. The web edition has no bridge, so none of this.
+- **The network.** `GET https://api.github.com/repos/NexusSin/inkwell-pdf-reader-and-editor/releases/latest` through
+  Electron's `net` in a session of its own (`inkwell-updates`, in memory, no cookies or cache, permissions refused, a
+  fixed user agent and language). The windows' session still refuses everything but `app://`. Requests go to
+  `api.github.com`, release files only from that release's own downloads
+  (`github.com/NexusSin/inkwell-pdf-reader-and-editor/releases/download/<tag>/<name>`), and redirects only to GitHub's
+  file hosts (`objects.githubusercontent.com`, `release-assets.githubusercontent.com`), all over HTTPS. The release
+  answer is capped at 2 MB and 20 seconds; a download stops when no data comes for 60 seconds or when it is larger
+  than the release says. A check's answer is reused for a minute, so a page cannot make Inkwell ask GitHub over and
+  over.
+- **Which file.** By how this copy was installed: Windows with the NSIS uninstaller next to the program,
+  `Inkwell-PDF-Setup.exe`; Linux from the `.deb` (`/opt/Inkwell PDF`, listed by dpkg), `inkwell-pdf_<version>_amd64.deb`;
+  a mounted AppImage (`APPIMAGE`, trusted only while the program runs inside `APPDIR`), `Inkwell-PDF-x86_64.AppImage`.
+  Anything else (a source folder, the installer's unpacked AppImage, a copy unpacked by hand) gets "download it from
+  the Releases page" instead.
+- **Checking.** The file is streamed into a new folder in the temp folder (mode 0700) and hashed on the way; it is kept
+  only if its SHA-256 matches the line for it in the release's `SHA256SUMS`, and hashed again right before it is
+  installed, after the other windows have closed. A release without `SHA256SUMS` is not downloaded. The checksum and
+  the file come from the same release, so this protects against damaged or swapped downloads, not against a
+  compromised GitHub account; the installers are not signed yet.
+- **Unsaved changes.** Before installing, the page asks about its own document as it does on closing (Save, Don't save,
+  Cancel). Main then closes the other windows one by one: a clean one closes, one with unsaved changes gets
+  `onCloseForUpdate` and asks the same question. Cancel anywhere means nothing is installed.
+- **Installing.** Windows: the installer runs with `--updated` (electron-builder skips its licence and folder pages and
+  keeps the install folder) plus `/currentuser` or `/allusers`, read from where Inkwell runs; it is not silent, because
+  it is not code-signed, an install for everyone needs the person to approve the admin prompt, and a silent failure
+  would leave no message. Inkwell quits and the installer's finish page starts the new version. The `.deb`:
+  `pkexec apt-get install -y --no-remove <file>`; polkit asks for the person's own password in the system's dialog,
+  and Inkwell never sees it. Then Inkwell restarts. After an install that failed at that point, the next try waits a
+  few seconds. The AppImage: the new file is copied next to the old one, checked again, made executable and renamed
+  over it (not in a folder other people can write to), then Inkwell restarts from it.
+- **Tests.** `INKWELL_UPDATE_URL` replaces the releases URL in a development copy only (a packaged app ignores it);
+  its origin is then allowed for every request. The smoke test serves a release on 127.0.0.1 with it and installs an
+  AppImage over a file in its own folder; the e2e tests use the mock bridge in `test/e2e/mocks.mjs`.
+
 ## Read aloud and text recognition
 
 Both run on the computer, from files `scripts/vendor.mjs` puts in `src/vendor`, with no network access at run time
-(the desktop app's session refuses everything that is not `app://`, `data:` or `blob:` anyway).
+(the windows' session refuses everything that is not `app://`, `data:` or `blob:` anyway).
 `vendor/models.json` says what a build carries; the page reads it to decide what to offer. The web edition
 (`build-web.mjs`) carries neither and never asks.
 
