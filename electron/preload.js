@@ -60,6 +60,15 @@ const api = {
   printTo: req => call('inkwell:print-to', { deviceName: String(req?.deviceName ?? ''), copies: Number(req?.copies) || 1 }),
 
   onMenu: cb => listen('inkwell:menu', command => cb(command)),
+
+  // updates from GitHub Releases (main.js and updater.js do the network and the installing)
+  checkUpdate: opts => call('inkwell:update-check', opts?.startup === true ? { startup: true } : {}),
+  downloadUpdate: () => call('inkwell:update-download'),
+  cancelUpdate: () => { ipcRenderer.send('inkwell:update-cancel'); },
+  installUpdate: () => call('inkwell:update-install'),
+  onUpdateProgress: cb => listen('inkwell:update-progress', p => cb(p)),
+  onCloseForUpdate: cb => listen('inkwell:close-for-update', () => cb()),
+  keepOpenForUpdate: () => { ipcRenderer.send('inkwell:update-keep-open'); },
 };
 
 // Only the app's own page gets the bridge (navigation away from it is blocked anyway).

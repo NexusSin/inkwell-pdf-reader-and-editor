@@ -22,16 +22,62 @@ window.claude = { use: async (n) => {
 
 // The desktop app's bridge (window.inkwellNative, docs/ARCHITECTURE.md), backed by the test fixtures.
 // Every call is logged in window.__native.calls; window.__native.fire(event, ...args) plays the main process.
-export function desktopBridge({ ready = [], recent = ['basic', 'second'], pick = ['second'] } = {}) {
+// update: what checkUpdate answers ('available', 'current' or 'error'; null leaves the update functions out). A test
+// changes window.__native.upd: mode, delay (ms before checkUpdate answers), hold (a download stops at 40% until
+// upd.release()), install (what installUpdate answers).
+export function desktopBridge({ ready = [], recent = ['basic', 'second'], pick = ['second'], update = 'current' } = {}) {
   return `
 (() => {
-  const N = window.__native = { calls: [], saves: [], handlers: { open: [], menu: [], close: [] }, dirty: null, hasDoc: null };
+  const N = window.__native = { calls: [], saves: [], handlers: { open: [], menu: [], close: [], progress: [], closeForUpdate: [] }, dirty: null, hasDoc: null };
   const read = async id => ({ fileId: 'id-' + id, name: id + '.pdf', bytes: new Uint8Array(await (await fetch('/fixtures/' + id + '.pdf')).arrayBuffer()) });
   const idName = fileId => String(fileId).replace(/^id-/, '');
   N.fire = (ev, ...args) => N.handlers[ev].forEach(cb => cb(...args));
   N.saveResult = null;   // set by a test to force { status: 'canceled' } or an error
   const on = ev => cb => { N.handlers[ev].push(cb); return () => { N.handlers[ev] = N.handlers[ev].filter(x => x !== cb); }; };
+  const wait = ms => new Promise(r => setTimeout(r, ms));
+  const REL = { current: '1.0.0-test', latest: '1.4.0', url: 'https://github.com/NexusSin/inkwell-pdf-reader-and-editor/releases/tag/v1.4.0', publishedAt: '2026-12-01T10:00:00Z',
+    notes: "What's new\\n\\u2022 Updates from inside the app\\n\\u2022 <b>Not bold</b>: release notes are plain text", canInstall: true, install: 'deb' };
+  N.upd = { mode: ${JSON.stringify(update)}, delay: 50, hold: false, release: null, cancel: null, install: { ok: true, how: 'deb' } };
+  const updates = {
+    checkUpdate: async o => {
+      N.calls.push(['checkUpdate', o ?? null]);
+      await wait(N.upd.delay);
+      if (N.upd.mode === 'error') return { available: false, current: REL.current, error: "Inkwell couldn't reach GitHub. Check the internet connection and try again." };
+      if (N.upd.mode === 'current') return { ...REL, available: false, latest: REL.current, notes: '' };
+      return { ...REL, available: true };
+    },
+    downloadUpdate: () => new Promise(res => {
+      N.calls.push(['downloadUpdate']);
+      const total = 50 * 1048576;
+      let got = 0, stopped = false;
+      N.upd.cancel = () => { stopped = true; res({ ok: false, canceled: true, reason: 'Stopped.' }); };
+      const step = () => {
+        if (stopped) return;
+        if (N.upd.hold && got >= total * 0.4) { N.upd.release = () => { N.upd.hold = false; step(); }; return; }
+        got = Math.min(total, got + total * 0.2);
+        N.fire('progress', { phase: 'download', received: got, total });
+        if (got < total) { setTimeout(step, 60); return; }
+        N.fire('progress', { phase: 'verify', received: 0, total: 0 });
+        setTimeout(() => res({ ok: true, version: REL.latest }), 80);
+      };
+      N.fire('progress', { phase: 'download', received: 0, total });
+      setTimeout(step, 60);
+    }),
+    cancelUpdate: () => { N.calls.push(['cancelUpdate']); N.upd.cancel?.(); },
+    installUpdate: async () => {
+      N.calls.push(['installUpdate']);
+      N.fire('progress', { phase: 'verify', received: 0, total: 0 });
+      await wait(60);
+      N.fire('progress', { phase: 'install', received: 0, total: 0 });
+      await wait(60);
+      return N.upd.install;
+    },
+    onUpdateProgress: on('progress'),
+    onCloseForUpdate: on('closeForUpdate'),
+    keepOpenForUpdate: () => { N.calls.push(['keepOpenForUpdate']); },
+  };
   window.inkwellNative = Object.freeze({
+    ...(N.upd.mode ? updates : {}),
     platform: 'linux', version: '1.0.0-test',
     ready: async () => { N.calls.push(['ready']); return Promise.all(${JSON.stringify(ready)}.map(read)); },
     onOpenFiles: on('open'),

@@ -10,6 +10,7 @@ const path = require('node:path');
 const { fileURLToPath } = require('node:url');
 const appProtocol = require('./protocol');
 const appMenu = require('./menu');
+const updater = require('./updater');
 
 const SMOKE = process.env.INKWELL_SMOKE_TEST === '1' || process.argv.includes('--smoke-test');
 const APP_ID = 'io.github.nexussin.inkwell';
@@ -620,6 +621,77 @@ async function exportFile(win, st, req) {
   return { status: 'saved', fileId: fileIdFor(target), name: path.basename(target) };
 }
 
+// ---------- updates (updater.js; docs/ARCHITECTURE.md, "Updates") ----------
+
+let startupChecked = false;
+let installingUpdate = false;
+// A page taken over by a hostile PDF could ask again and again: a check's answer is reused for a minute, and after an
+// install that failed at the installer (a refused password, say) the next try waits a few seconds.
+let lastCheck = null;
+let installFailedAt = 0;
+// How this copy was installed, and what happens once an update is in. The smoke test swaps in its own of each.
+let detectUpdateInstall = () => updater.detectInstall();
+let finishUpdate = relaunch => {
+  if (relaunch) app.relaunch(relaunch);
+  for (const s of wins.values()) s.forceClose = true;   // each document's question was already answered
+  app.quit();
+};
+
+function sendUpdateProgress(win, p) {
+  if (win.isDestroyed()) return;
+  const n = v => (Number.isSafeInteger(v) && v >= 0 ? v : 0);
+  win.webContents.send('inkwell:update-progress', { phase: String(p?.phase ?? ''), received: n(p?.received), total: n(p?.total) });
+}
+
+// Asks one other window to close before an update installs. A window without unsaved changes just closes; one with
+// them asks the person, through its page's usual Save / Don't save / Cancel question. Resolves false on Cancel.
+function closeForUpdate(s, requester) {
+  return new Promise(resolve => {
+    const { win } = s;
+    if (win.isDestroyed()) { resolve(true); return; }
+    const done = closed => { win.removeListener('closed', onClosed); s.keepOpen = null; resolve(closed); };
+    const onClosed = () => done(true);
+    win.on('closed', onClosed);
+    if (!s.dirty || win.webContents.isCrashed()) { s.forceClose = true; win.close(); return; }
+    s.keepOpen = () => done(false);
+    sendUpdateProgress(requester.win, { phase: 'waiting' });
+    bringToFront(win);
+    win.webContents.send('inkwell:close-for-update');
+  });
+}
+
+async function closeOtherWindows(requester) {
+  for (const s of [...wins.values()]) {
+    if (s === requester || s.win.isDestroyed()) continue;
+    if (!(await closeForUpdate(s, requester))) { bringToFront(requester.win); return false; }
+  }
+  return true;
+}
+
+// The page asked about its own unsaved changes before it called installUpdate (src/app.js, "updates"), so its window
+// closes without asking again once the update is in.
+async function installUpdate(st) {
+  if (installingUpdate) return { ok: false, reason: 'An update is already being installed.' };
+  if (Date.now() - installFailedAt < 5000) return { ok: false, reason: 'Wait a few seconds, then try again.' };
+  const how = detectUpdateInstall();
+  if (!how.kind) return { ok: false, reason: how.reason };
+  installingUpdate = true;
+  try {
+    const r = await updater.install({ kind: how.kind, target: how.target, prepare: () => closeOtherWindows(st), onProgress: p => sendUpdateProgress(st.win, p) });
+    if (!r.ok) {
+      if (!r.canceled) installFailedAt = Date.now();
+      return { ok: false, canceled: !!r.canceled, reason: r.reason };
+    }
+    // A moment for the page to show that the update is in, then Inkwell quits (the Windows installer takes over) or
+    // starts again as the new version. Its card covers the page while it installs, so the document can't change after
+    // the page asked about it.
+    setTimeout(() => finishUpdate(r.relaunch), r.how === 'windows' ? 800 : 1500);
+    return { ok: true, how: r.how };
+  } finally {
+    installingUpdate = false;
+  }
+}
+
 // ---------- IPC ----------
 
 // Every message must come from the main frame of one of our windows, showing a page from app://inkwell/.
@@ -765,6 +837,32 @@ function registerIpc() {
       { silent: true, printBackground: true, deviceName: req.deviceName, copies, margins: { marginType: 'none' } },
       (ok, reason) => resolve(ok ? { ok: true } : { ok: false, reason: String(reason || 'The printer did not accept the job.') })));
   });
+
+  // Updates: the page asks and shows the steps; this process talks to GitHub, checks the file and installs it.
+  handle('inkwell:update-check', async (_win, _st, opts) => {
+    const { startup } = updater.checkOptions(opts);
+    // The quiet check when Inkwell opens runs once a session, for the first window, and never in the smoke test.
+    if (startup && (startupChecked || SMOKE)) return { available: false, current: app.getVersion(), skipped: true };
+    if (startup) startupChecked = true;
+    if (lastCheck && Date.now() - lastCheck.at < 60000) return lastCheck.info;
+    const how = detectUpdateInstall();
+    const info = { ...(await updater.check()), canInstall: !!how.kind, install: how.kind, ...(how.kind ? {} : { manual: how.reason }) };
+    lastCheck = info.error ? null : { at: Date.now(), info };   // a failed check can be tried again at once
+    return info;
+  });
+  handle('inkwell:update-download', async (win, _st, ...extra) => {
+    if (extra.some(a => a !== undefined)) throw new Error('Bad update request.');
+    const how = detectUpdateInstall();
+    if (!how.kind) return { ok: false, reason: how.reason };
+    return updater.download({ kind: how.kind, onProgress: p => sendUpdateProgress(win, p) });
+  });
+  on('inkwell:update-cancel', () => updater.cancel());
+  handle('inkwell:update-install', async (_win, st, ...extra) => {
+    if (extra.some(a => a !== undefined)) throw new Error('Bad update request.');
+    return installUpdate(st);
+  });
+  // A window asked to close for an update stays open: the person chose Cancel in its unsaved-changes question.
+  on('inkwell:update-keep-open', (_win, st) => { if (!st.forceClose) st.keepOpen?.(); });
 }
 
 // ---------- menu ----------
@@ -886,9 +984,11 @@ if (!primary) {
     const win = createWindow({ files: [...new Set(paths)].map(fileIdFor) });
     refreshMenu();
     booted = true;
+    if (!SMOKE) setTimeout(() => { updater.sweep().catch(() => {}); }, 15000);   // leftovers of earlier updates
 
     if (smoke) {
-      const internals = { wins, fileIdFor, pathOf, menuOptions, createWindow, setConfirmOverwrite: fn => { confirmOverwrite = fn; } };
+      const internals = { wins, fileIdFor, pathOf, menuOptions, createWindow, setConfirmOverwrite: fn => { confirmOverwrite = fn; },
+        setUpdateInstall: fn => { detectUpdateInstall = fn; }, setFinishUpdate: fn => { finishUpdate = fn; } };
       const code = await smoke.run({ win, fixtures, internals }).catch(err => { console.error(err); return 1; });
       for (const s of wins.values()) if (!s.win.isDestroyed()) s.win.destroy();
       // Quit normally, empty the profile and set the exit code. Whatever Chromium writes after this is removed

@@ -10,7 +10,7 @@ const COMMANDS = [
   'find', 'undo', 'redo', 'zoom-in', 'zoom-out', 'actual-size', 'fit-page', 'fit-width', 'rotate-view-cw',
   'rotate-view-ccw', 'layout-single', 'layout-continuous', 'layout-two', 'layout-two-continuous', 'cover-page',
   'full-screen', 'read-mode', 'toggle-sidebar', 'comments-panel', 'first-page', 'prev-page', 'next-page', 'last-page',
-  'go-to-page', 'prev-view', 'next-view', 'read-aloud', 'shortcuts', 'about',
+  'go-to-page', 'prev-view', 'next-view', 'read-aloud', 'shortcuts', 'about', 'check-updates',
 ];
 
 // The Tools menu's commands (the page's All tools panel has the same ones).
@@ -64,6 +64,8 @@ function buildTemplate({ isPackaged, platform, recent, windows, send, focusWindo
         cmd('Export Pages as &Images…', 'export-images'),
         { type: 'separator' },
         cmd('&Print…', 'print', 'CmdOrCtrl+P'),
+        { type: 'separator' },
+        cmd('Check for &Updates…', 'check-updates'),
         { type: 'separator' },
         cmd('&Close Window', 'close', 'CmdOrCtrl+W'),
         { role: 'quit', label: mac ? undefined : '&Quit' },
