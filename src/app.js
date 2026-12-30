@@ -51,7 +51,12 @@ const WIDTHS = [0.5, 1, 1.5, 2, 3, 4, 6, 8, 12];
 const FONT_CSS = { helv: 'Helvetica, Arial, "Liberation Sans", sans-serif', times: '"Times New Roman", Times, "Liberation Serif", serif', cour: '"Courier New", Courier, "Liberation Mono", monospace' };
 const BASELINE = { helv: 0.947, times: 0.938, cour: 0.867 }; // first baseline below the top of a 1.2 line box, in em
 const ZOOM_STEPS = [0.25, 0.33, 0.5, 0.67, 0.75, 0.8, 0.9, 1, 1.1, 1.25, 1.5, 1.75, 2, 2.5, 3, 4, 5, 6, 8];
-const SIG_FONTS = [{ name: 'Mrs Saint Delafield', k: 1.3 }, { name: 'Homemade Apple', k: 0.62 }, { name: 'Caveat', k: 1 }];
+// Typed signature and initials styles, in the order they are offered (the first three keep their old places, which a
+// saved choice refers to). k evens out their sizes: each face draws a name at about the same height.
+const SIG_FONTS = [{ name: 'Mrs Saint Delafield', k: 1.3 }, { name: 'Homemade Apple', k: 0.62 }, { name: 'Caveat', k: 1 },
+  { name: 'Great Vibes', k: 1 }, { name: 'Allura', k: 1.15 }, { name: 'Pinyon Script', k: 1.1 }, { name: 'Alex Brush', k: 1.05 },
+  { name: 'Herr Von Muellerhoff', k: 1.2 }, { name: 'Sacramento', k: 1.25 }, { name: 'Monsieur La Doulaise', k: 0.82 },
+  { name: 'Dancing Script', k: 0.9 }, { name: 'La Belle Aurore', k: 0.95 }, { name: 'Cedarville Cursive', k: 0.8 }];
 
 const S = {
   docs: [], pages: [], scale: 1, fit: 'auto', cur: 0,
@@ -116,7 +121,7 @@ function toast(msg, kind = '') {
 }
 let busyCount = 0;
 function setBusy(on, msg = '') { busyCount = Math.max(0, busyCount + (on ? 1 : -1)); $('#busyBar').hidden = busyCount === 0; $('#status').textContent = busyCount ? msg : ''; }
-function updateDirty() { $('#dirtyDot').hidden = !S.dirty; syncHost(); }
+function updateDirty() { $('#dirtyDot').hidden = !S.dirty; $('#btnSave').classList.toggle('dirty-now', !!S.dirty); syncHost(); }
 const hasRealDoc = () => S.pages.length > 0 && !S.isSample;
 // the window title and the desktop app's view of this window: unsaved changes, and whether a document is shown
 function syncHost() {
@@ -186,7 +191,20 @@ function askPassword(name, wrong) {
 /* ================= history ================= */
 const snapshot = () => S.pages.map(p => ({ ...p, annots: p.annots.slice() }));
 function pushHistory(snap) { S.history.push(snap); if (S.history.length > 150) S.history.shift(); S.future = []; updateUndo(); }
-function commitAnnots(key, fn) { endTransientEdits(); const p = pageByKey(key); if (!p) return; pushHistory(snapshot()); fn(p); markDirty(); renderOverlays(p); updateOptions(); refreshComments(); }
+// A tool that places an item leaves it selected, with its handles, so it can be sized and styled straight away (the
+// tool stays on for the next one). Freehand strokes, highlights and text are not selected, so work on them goes on.
+const PLACED = a => (a.type === 'box' && !['highlight', 'underline', 'strike'].includes(a.kind)) || a.type === 'image' || a.type === 'line' || a.type === 'poly' || a.type === 'textbox';
+function commitAnnots(key, fn) {
+  endTransientEdits(); const p = pageByKey(key); if (!p) return; pushHistory(snapshot());
+  const had = new Set(p.annots.map(a => a.id)); fn(p);
+  const added = p.annots.filter(a => !had.has(a.id));
+  if (S.tool !== 'select' && added.length === 1) {
+    const prev = S.selected;
+    if (PLACED(added[0])) S.selected = { key, id: added[0].id, placed: true }; else if (prev?.placed) S.selected = null;
+    if (prev && prev.key !== key) { const pp = pageByKey(prev.key); if (pp) renderOverlays(pp); }
+  }
+  markDirty(); renderOverlays(p); updateOptions(); refreshComments();
+}
 function commitStructure(fn) { endTransientEdits(); pushHistory(snapshot()); fn(); markDirty(); refreshAll(); }
 function endTransientEdits() { if (S.editing) finishEdit(S.editing.el); if (S.notePop) closeNote(); }
 function undo() { endTransientEdits(); if (!S.history.length) return; S.future.push(snapshot()); S.pages = S.history.pop(); markDirty(); refreshAll(); updateUndo(); }
@@ -577,6 +595,7 @@ function renderOverlays(p) {
   if (S.editing?.key === p.key) return;
   const vp = pageVP(p), sc = vp.scale;
   v.hl.replaceChildren(); v.sh.replaceChildren(); v.ann.replaceChildren();
+  for (const x of v.pop.querySelectorAll('.sel-bar, .sel-handle')) x.remove();
   for (const a of p.annots) {
     if (a.type === 'box' && a.kind === 'oval') {
       const [l, t, r, b] = boxView(a, vp), sw = a.sw * sc;
@@ -661,14 +680,28 @@ function annotBounds(a, vp, v) {
   const dg = rotDelta(vp, a);
   return boundsOf([[0, 0], [w, 0], [0, hh], [w, hh]].map(([x, y]) => { const [rx, ry] = rotVec(x, y, dg); return [ax + rx, ay + ry]; }));
 }
-function handlePoint(a, vp) {
-  if (a.type === 'box') { const b = boxView(a, vp); return [b[2], b[3]]; }
-  if (a.type === 'image') { const [ax, ay] = vp.toView(a.x, a.y); const [dx, dy] = rotVec(a.w * vp.scale, a.h * vp.scale, rotDelta(vp, a)); return [ax + dx, ay + dy]; }
-  if (a.type === 'textbox') return textboxPoly(a, vp, views.get(S.selected?.key))[2];
-  return null;
+// The handles of a selected item, in view pixels: [which, x, y]. A box's corners and edges pull its sides (a form
+// mark keeps its proportions); a picture keeps its proportions from any corner; a text box grows right and down; a
+// line's ends move on their own; text, ink and polygons scale from their top-left corner.
+function imageCorners(a, vp) {
+  const [ax, ay] = vp.toView(a.x, a.y), dg = rotDelta(vp, a), W = a.w * vp.scale, H = a.h * vp.scale;
+  const at = (x, y) => { const [rx, ry] = rotVec(x, y, dg); return [ax + rx, ay + ry]; };
+  return { nw: at(0, 0), ne: at(W, 0), sw: at(0, H), se: at(W, H) };
+}
+function handlesOf(a, vp, v) {
+  if (a.type === 'box') {
+    const [l, t, r, b] = boxView(a, vp), mx = (l + r) / 2, my = (t + b) / 2, c = [['nw', l, t], ['ne', r, t], ['sw', l, b], ['se', r, b]];
+    return MARKS.has(a.kind) ? c : [...c, ['n', mx, t], ['s', mx, b], ['w', l, my], ['e', r, my]];
+  }
+  if (a.type === 'image') { const q = imageCorners(a, vp); return ['nw', 'ne', 'sw', 'se'].map(k => [k, ...q[k]]); }
+  if (a.type === 'textbox') { const [, p1, p2, p3] = textboxPoly(a, vp); return [['se', ...p2], ['e', (p1[0] + p2[0]) / 2, (p1[1] + p2[1]) / 2], ['s', (p2[0] + p3[0]) / 2, (p2[1] + p3[1]) / 2]]; }
+  if (a.type === 'line' && !a.measure) return a.pts.map(([x, y], i) => ['p' + i, ...vp.toView(x, y)]);
+  if (a.type === 'text' || a.type === 'ink' || (a.type === 'poly' && !a.measure)) { const b = annotBounds(a, vp, v); return [['se', b[2], b[3]]]; }
+  return [];
 }
 function drawSelection(p, v, vp) {
-  if (S.selected?.key !== p.key || S.editing || S.tool !== 'select') return;
+  // with the Select tool; with another tool, the item it just placed, so it can be sized straight away
+  if (S.selected?.key !== p.key || S.editing || (S.tool !== 'select' && !S.selected.placed)) return;
   const a = p.annots.find(x => x.id === S.selected.id); if (!a) return;
   const b = annotBounds(a, vp, v), pad = 4;
   v.ann.append(h('div', { class: 'sel', 'aria-hidden': 'true', style: { left: b[0] - pad + 'px', top: b[1] - pad + 'px', width: b[2] - b[0] + 2 * pad + 'px', height: b[3] - b[1] + 2 * pad + 'px' } }));
@@ -678,9 +711,8 @@ function drawSelection(p, v, vp) {
   else if (isComment(a)) bar.append(h('button', { class: 'btn sm', type: 'button', text: a.comment ? 'Comment \u2022' : 'Comment', title: 'Add or edit a comment on this item', onclick: () => openNote(p.key, a.id) }));
   if (a.type === 'textedit') bar.append(h('button', { class: 'btn sm', type: 'button', text: 'Restore original', title: 'Put the original text back', onclick: () => deleteAnnot(p.key, a.id) }));
   else bar.append(h('button', { class: 'btn sm danger', type: 'button', 'aria-label': 'Delete', title: 'Delete (Del)', onclick: () => deleteAnnot(p.key, a.id) }, icon('trash')));
-  v.ann.append(bar);
-  const hp = handlePoint(a, vp);
-  if (hp) v.ann.append(h('div', { class: 'sel-handle', 'aria-hidden': 'true', title: 'Drag to resize', style: { left: hp[0] + 'px', top: hp[1] + 'px' } }));
+  v.pop.append(bar);   // the bar and the handles sit above the tools' drawing layer
+  for (const [which, x, y] of handlesOf(a, vp, v)) v.pop.append(h('div', { class: 'sel-handle', 'data-h': which, 'aria-hidden': 'true', title: which[0] === 'p' ? 'Drag to move this end' : 'Drag to resize', style: { left: x + 'px', top: y + 'px' } }));
 }
 const selAnnot = () => { if (!S.selected) return null; const p = pageByKey(S.selected.key); return p?.annots.find(a => a.id === S.selected.id) || null; };
 function selectAnnot(key, id) {
@@ -698,28 +730,62 @@ function translateAnnot(a, dx, dy, vp) {
   if (a.type === 'markup') return { ...a, quads: a.quads.map(q => q.map((n, i) => r2(n + (i % 2 ? ddy : ddx)))) };
   return { ...a, x: r2(a.x + ddx), y: r2(a.y + ddy) };
 }
-function resizeAnnot(a, dx, dy, vp) {
-  if (a.type === 'box') { const [l, t, r, b] = boxView(a, vp); return { ...a, ...viewRectToBox(l, t, Math.max(l + 4, r + dx), Math.max(t + 4, b + dy), vp) }; }
-  if (a.type === 'image') {
-    const D = rotVec(a.w * vp.scale, a.h * vp.scale, rotDelta(vp, a));
-    const P = [D[0] + dx, D[1] + dy];
-    const k = Math.max(0.05, (P[0] * D[0] + P[1] * D[1]) / (D[0] * D[0] + D[1] * D[1]));
-    return { ...a, w: r2(a.w * k), h: r2(a.h * k) };
+// The item as it would be after its handle `hd` moved by (dx, dy) view pixels. b0: its bounds when the drag began.
+function resizeAnnot(a, dx, dy, vp, hd = 'se', b0 = null) {
+  if (a.type === 'box') {
+    let [l, t, r, b] = boxView(a, vp);
+    if (MARKS.has(a.kind)) {   // from the opposite corner, keeping the mark's proportions
+      const w0 = r - l, h0 = b - t, ox = hd.includes('w') ? r : l, oy = hd.includes('n') ? b : t;
+      const k = Math.max(6 / Math.min(w0, h0), 1 + ((hd.includes('w') ? -dx : dx) / w0 + (hd.includes('n') ? -dy : dy) / h0) / 2);
+      [l, r] = hd.includes('w') ? [ox - w0 * k, ox] : [ox, ox + w0 * k];
+      [t, b] = hd.includes('n') ? [oy - h0 * k, oy] : [oy, oy + h0 * k];
+    } else {
+      if (hd.includes('w')) l = Math.min(r - 4, l + dx);
+      if (hd.includes('e')) r = Math.max(l + 4, r + dx);
+      if (hd.includes('n')) t = Math.min(b - 4, t + dy);
+      if (hd.includes('s')) b = Math.max(t + 4, b + dy);
+    }
+    return { ...a, ...viewRectToBox(l, t, r, b, vp) };
   }
-  if (a.type === 'textbox') { const [tx, ty] = rotVec(dx, dy, -rotDelta(vp, a)); return { ...a, w: r2(Math.max(24, a.w + tx / vp.scale)), h: r2(Math.max(14, a.h + ty / vp.scale)) }; }
+  if (a.type === 'image') {   // the opposite corner stays put; the picture keeps its proportions
+    const dg = rotDelta(vp, a), W = a.w * vp.scale, H = a.h * vp.scale;
+    const L = { nw: [0, 0], ne: [W, 0], sw: [0, H], se: [W, H] }, opp = { nw: 'se', ne: 'sw', sw: 'ne', se: 'nw' };
+    const c = L[hd] || L.se, o = L[opp[hd] || 'nw'], d = [c[0] - o[0], c[1] - o[1]];
+    const [lx, ly] = rotVec(dx, dy, -dg), e = [d[0] + lx, d[1] + ly], dd = d[0] * d[0] + d[1] * d[1];
+    if (!(dd > 0)) return a;   // a picture with no size has no direction to grow in
+    const k = Math.max(0.05, (e[0] * d[0] + e[1] * d[1]) / dd);
+    const [ax, ay] = vp.toView(a.x, a.y), [rx, ry] = rotVec(o[0] * (1 - k), o[1] * (1 - k), dg), [nx, ny] = vp.toPdf(ax + rx, ay + ry);
+    return { ...a, x: r2(nx), y: r2(ny), w: r2(a.w * k), h: r2(a.h * k) };
+  }
+  if (a.type === 'textbox') { const [tx, ty] = rotVec(dx, dy, -rotDelta(vp, a)); return { ...a, w: r2(Math.max(24, a.w + (hd === 's' ? 0 : tx / vp.scale))), h: r2(Math.max(14, a.h + (hd === 'e' ? 0 : ty / vp.scale))) }; }
+  if (a.type === 'line' && hd[0] === 'p') {
+    const i = +hd.slice(1), [vx, vy] = vp.toView(...a.pts[i]), q = vp.toPdf(vx + dx, vy + dy).map(r2);
+    return { ...a, pts: a.pts.map((pt, j) => j === i ? q : pt) };
+  }
+  if ((a.type === 'text' || a.type === 'ink' || a.type === 'poly') && b0) {
+    const w0 = Math.max(4, b0[2] - b0[0]), h0 = Math.max(4, b0[3] - b0[1]);
+    const k = clamp(((w0 + dx) / w0 + (h0 + dy) / h0) / 2, 0.2, 8);
+    const [ox, oy] = b0;
+    if (a.type === 'text') {   // its anchor scales about the top-left corner, so that corner stays and the handle follows
+      const kk = clamp(a.size * k, 4, 144) / a.size, [vx, vy] = vp.toView(a.x, a.y), [nx, ny] = vp.toPdf(ox + (vx - ox) * kk, oy + (vy - oy) * kk);
+      return { ...a, size: r2(a.size * kk), x: r2(nx), y: r2(ny) };
+    }
+    return { ...a, pts: a.pts.map(([x, y]) => { const [vx, vy] = vp.toView(x, y); return vp.toPdf(ox + (vx - ox) * k, oy + (vy - oy) * k).map(r2); }) };
+  }
   return a;
 }
 function beginAnnotDrag(e, key, id, mode) {
   const p0 = pageByKey(key); const a0 = p0?.annots.find(x => x.id === id); if (!a0) return;
   e.preventDefault();
   const vp = pageVP(p0), sx = e.clientX, sy = e.clientY, before = snapshot();
+  const hd = mode.startsWith('resize') ? mode.slice(7) || 'se' : null, b0 = hd ? annotBounds(a0, vp, views.get(key)) : null;
   let moved = false;
   const onMove = ev => {
     const dx = ev.clientX - sx, dy = ev.clientY - sy;
     if (!moved && Math.hypot(dx, dy) < 3) return;
     moved = true;
     const p = pageByKey(key); if (!p) return;
-    const na = touched(mode === 'move' ? translateAnnot(a0, dx, dy, vp) : resizeAnnot(a0, dx, dy, vp));
+    const na = touched(hd ? resizeAnnot(a0, dx, dy, vp, hd, b0) : translateAnnot(a0, dx, dy, vp));
     p.annots = p.annots.map(x => x.id === id ? na : x);
     renderOverlays(p);
   };
@@ -1006,6 +1072,7 @@ function setTool(t) {
   $('#btnStamp').setAttribute('aria-pressed', String(t === 'place' && S.pending?.label === 'stamp'));
   $('#btnMarquee').setAttribute('aria-pressed', String(t === 'marquee'));
   $('#btnInitials').setAttribute('aria-pressed', String(t === 'place' && S.pending?.label === 'initials'));
+  $('#btnMoreTools').setAttribute('aria-pressed', String(t === 'measure' || (t === 'place' && S.pending?.label === 'date')));
   if (t !== 'select') { deselect(); hideSelMenu(); }
   updateOptions();
 }
@@ -1883,7 +1950,7 @@ function createTextbox(key, start, end, callout) {
 }
 
 /* ---------- form marks: check, cross, dot, circle, line (Fill & Sign) ---------- */
-const MARKS = new Set(['check', 'cross', 'dot', 'circle', 'fsline']);
+const MARKS = new Set(['check', 'cross', 'dot', 'circle', 'fsline', 'star', 'square']);
 // The mark's outline inside the box from tl to br, in a y-down space (view pixels, or page space with y negated).
 function markPath(kind, [l, t], [r, b], sw) {
   const w = r - l, hh = b - t, i = sw / 2 + Math.min(w, hh) * 0.06;
@@ -1892,16 +1959,89 @@ function markPath(kind, [l, t], [r, b], sw) {
     case 'cross': return { d: pathOf([[l + i, t + i], [r - i, b - i]]) + ' ' + pathOf([[r - i, t + i], [l + i, b - i]]) };
     case 'dot': { const cx = l + w / 2, cy = t + hh / 2, rr = Math.min(w, hh) * 0.28; return { d: `M${cx - rr} ${cy} A${rr} ${rr} 0 1 0 ${cx + rr} ${cy} A${rr} ${rr} 0 1 0 ${cx - rr} ${cy} Z`, fill: true }; }
     case 'circle': { const cx = l + w / 2, cy = t + hh / 2, rx = w / 2 - i, ry = hh / 2 - i; return { d: `M${cx - rx} ${cy} A${rx} ${ry} 0 1 0 ${cx + rx} ${cy} A${rx} ${ry} 0 1 0 ${cx - rx} ${cy} Z` }; }
+    case 'star': {
+      const cx = l + w / 2, cy = t + hh / 2, R = Math.min(w, hh) / 2 - sw / 2, pts = [];
+      for (let k = 0; k < 10; k++) { const ang = -Math.PI / 2 + k * Math.PI / 5, rr = k % 2 ? R * 0.45 : R; pts.push([cx + rr * Math.cos(ang), cy + rr * Math.sin(ang)]); }
+      return { d: pathOf(pts, true), fill: true };
+    }
+    case 'square': { const s = Math.min(w, hh) * 0.62, cx = l + w / 2, cy = t + hh / 2; return { d: pathOf([[cx - s / 2, cy - s / 2], [cx + s / 2, cy - s / 2], [cx + s / 2, cy + s / 2], [cx - s / 2, cy + s / 2]], true), fill: true }; }
     default: return { d: pathOf([[l + i, t + hh / 2], [r - i, t + hh / 2]]) };   // line
   }
 }
 function placeMark(key, [x, y]) {
   const p = pageByKey(key); if (!p) return;
   const vp = pageVP(p), sc = vp.scale, kind = S.markKind;
-  const [w, hh] = kind === 'fsline' ? [48, 10] : kind === 'circle' ? [24, 24] : [14, 14];
+  const k = (S.markSize || 14) / 14, [w, hh] = (kind === 'fsline' ? [48, 10] : kind === 'circle' ? [24, 24] : [14, 14]).map(n => n * k);
   const a = makeBox(kind, viewRectToBox(x - w * sc / 2, y - hh * sc / 2, x + w * sc / 2, y + hh * sc / 2, vp));
   commitAnnots(key, pg => { pg.annots = [...pg.annots, a]; });
 }
+
+/* ---------- colours: every hue in six shades, the recent ones, and any colour by its code ---------- */
+// The shades are made in OKLCH, so each step looks as much lighter or darker as the next, in every hue; a shade a
+// screen cannot show loses colourfulness until it can.
+function oklchHex(L, C, H) {
+  const hr = H * Math.PI / 180;
+  const lin = c => {
+    const a = c * Math.cos(hr), b = c * Math.sin(hr);
+    const l = (L + 0.3963377774 * a + 0.2158037573 * b) ** 3, m = (L - 0.1055613458 * a - 0.0638541728 * b) ** 3, s = (L - 0.0894841775 * a - 1.291485548 * b) ** 3;
+    return [4.0767416621 * l - 3.3077115913 * m + 0.2309699292 * s, -1.2684380046 * l + 2.6097574011 * m - 0.3413193965 * s, -0.0041960863 * l - 0.7034186147 * m + 1.707614701 * s];
+  };
+  let c = C, v = lin(c);
+  for (let i = 0; i < 40 && v.some(x => x < -1e-4 || x > 1.0001); i++) { c *= 0.92; v = lin(c); }
+  const enc = x => { x = clamp(x, 0, 1); return x <= 0.0031308 ? 12.92 * x : 1.055 * x ** (1 / 2.4) - 0.055; };
+  return '#' + v.map(x => Math.round(enc(x) * 255).toString(16).padStart(2, '0')).join('').toUpperCase();
+}
+const HUES = [['Red', 27], ['Orange', 55], ['Yellow', 95], ['Green', 145], ['Teal', 190], ['Sky', 230], ['Blue', 264], ['Violet', 295], ['Pink', 350]];
+const SHADES = [['palest', 0.95, 0.05], ['pale', 0.87, 0.1], ['light', 0.76, 0.15], ['bright', 0.64, 0.17], ['dark', 0.5, 0.15], ['deepest', 0.36, 0.11]];
+let colorRows = null;   // [shade][hue] -> [hex, name]; the last column is grey
+function colorGrid() {
+  colorRows ||= SHADES.map(([shade, L, C]) => [...HUES.map(([name, H]) => [oklchHex(L, C, H), `${name}, ${shade}`]), [oklchHex(L, 0.008, 260), `Grey, ${shade}`]]);
+  return colorRows;
+}
+const recentColors = () => { const v = lsGet('inkwell.recentColors'); return Array.isArray(v) ? v.filter(x => typeof x === 'string' && HEX.test(x)).slice(0, 10) : []; };
+let closeColorPicker = null;
+function openColorPicker(anchor, current, onPick) {
+  closeColorPicker?.();
+  const cur = String(current || '').toUpperCase();
+  const close = () => { panel.remove(); document.removeEventListener('pointerdown', outside, true); anchor.setAttribute('aria-expanded', 'false'); if (closeColorPicker === close) closeColorPicker = null; };
+  const outside = e => { if (!panel.contains(e.target) && !anchor.contains(e.target)) close(); };
+  const pick = hex => {
+    hex = hex.toUpperCase(); close();
+    lsSet('inkwell.recentColors', [hex, ...recentColors().filter(x => x.toUpperCase() !== hex)].slice(0, 10));
+    onPick(hex); anchor.focus({ preventScroll: true });
+  };
+  const sw = ([hex, name]) => h('button', { class: 'sw', type: 'button', role: 'radio', 'aria-checked': String(hex.toUpperCase() === cur), 'aria-label': name, title: name, style: { background: hex }, onclick: () => pick(hex) });
+  const code = h('input', { class: 'cpick-code', type: 'text', value: HEX.test(cur) ? cur : '', maxlength: 7, spellcheck: 'false', placeholder: '#2340B0', 'aria-label': 'Color code, such as #2340B0' });
+  const wheel = h('input', { type: 'color', value: HEX.test(cur) ? cur.toLowerCase() : '#2340b0', 'aria-label': 'Choose any color', title: 'Choose any color' });
+  const useCode = () => {
+    const v = code.value.trim(), hex = /^#?[0-9a-f]{6}$/i.test(v) ? (v[0] === '#' ? v : '#' + v) : null;
+    if (hex) pick(hex); else { toast('Type a color code of six digits and letters, such as #2340B0.', 'error'); code.focus(); }
+  };
+  code.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); useCode(); } });
+  wheel.addEventListener('change', () => pick(wheel.value));
+  const rec = recentColors();
+  const panel = h('div', { class: 'cpick', role: 'dialog', 'aria-label': 'Colors' },
+    h('div', { class: 'cpick-grid', role: 'radiogroup', 'aria-label': 'Colors in six shades' }, ...colorGrid().flat().map(sw)),
+    rec.length ? h('div', { class: 'cpick-sec' }, h('span', { class: 'cpick-lbl', text: 'Recent' }), h('div', { class: 'cpick-row' }, ...rec.map(x => sw([x, 'Recent color ' + x.toUpperCase()])))) : null,
+    h('div', { class: 'cpick-sec' }, h('span', { class: 'cpick-lbl', text: 'Any color' }),
+      h('div', { class: 'cpick-row' }, wheel, code, h('button', { class: 'btn outline sm', type: 'button', text: 'Use', onclick: useCode }))));
+  panel.addEventListener('keydown', e => {
+    if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); close(); anchor.focus({ preventScroll: true }); return; }
+    const grid = $$('.cpick-grid .sw', panel), i = grid.indexOf(document.activeElement);
+    if (i < 0 || !['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'].includes(e.key)) return;
+    e.preventDefault();
+    const n = { ArrowLeft: -1, ArrowRight: 1, ArrowUp: -10, ArrowDown: 10 }[e.key];
+    grid[clamp(i + n, 0, grid.length - 1)].focus();
+  });
+  document.body.append(panel);
+  const r = anchor.getBoundingClientRect(), pw = panel.offsetWidth, ph = panel.offsetHeight;
+  Object.assign(panel.style, { left: clamp(r.left, 8, innerWidth - pw - 8) + 'px', top: (r.bottom + 8 + ph > innerHeight - 8 ? Math.max(8, r.top - ph - 8) : r.bottom + 8) + 'px' });
+  anchor.setAttribute('aria-expanded', 'true');
+  document.addEventListener('pointerdown', outside, true);
+  closeColorPicker = close;
+  (panel.querySelector('.cpick-grid .sw[aria-checked="true"]') || panel.querySelector('.cpick-grid .sw')).focus();
+}
+$('#swMore').addEventListener('click', e => { if (optContext()) openColorPicker(e.currentTarget, $('#swatches').dataset.current, hex => applyStyle('color', hex)); });
 
 /* ---------- the hand tool: drag to scroll (or hold Space with any tool) ---------- */
 function beginPan(e) {
@@ -1927,7 +2067,7 @@ const STAMPS = [
   ['Received', 'RECEIVED', '#1F3A93'], ['Expired', 'EXPIRED', '#B3261E'], ['Void', 'VOID', '#B3261E'], ['Revised', 'REVISED', '#C25E00'],
 ];
 // Draws a stamp as a PNG: a rounded frame with the word, and with `who` a second line naming the person and time.
-function stampImage(label, color, who) {
+function stampImage(label, color, who, style = 'outline') {
   const k = 3, size = 26, sub = 10.5, padX = 14, padY = 8;
   const c = document.createElement('canvas'); let g = c.getContext('2d');
   const main = `700 ${size}px ${FONT_CSS.helv}`, small = `500 ${sub}px ${FONT_CSS.helv}`;   // logical sizes: the canvas is scaled by k below
@@ -1935,23 +2075,67 @@ function stampImage(label, color, who) {
   const w = Math.max(mw, sw2) + padX * 2, hh = size + padY * 2 + (who ? sub * 1.5 : 0);
   c.width = Math.ceil(w * k); c.height = Math.ceil(hh * k); g = c.getContext('2d'); g.scale(k, k);
   g.strokeStyle = color; g.fillStyle = color; g.lineWidth = 2.5; g.globalAlpha = 0.9;
-  const r = 7; g.beginPath(); g.roundRect(1.5, 1.5, w - 3, hh - 3, r); g.stroke();
+  const r = 7; g.beginPath(); g.roundRect(1.5, 1.5, w - 3, hh - 3, r);
+  if (style === 'solid') { g.fill(); g.fillStyle = '#FFFFFF'; g.globalAlpha = 1; } else g.stroke();
+  if (style === 'double') { g.lineWidth = 1.2; g.beginPath(); g.roundRect(5.5, 5.5, w - 11, hh - 11, r - 3); g.stroke(); }
   g.font = main; g.textBaseline = 'alphabetic'; g.textAlign = 'center'; g.fillText(label, w / 2, padY + size * 0.86);
   if (who) { g.font = small; g.fillText(who, w / 2, padY + size + sub * 1.15); }
   return { src: c.toDataURL('image/png'), w, h: hh };
+}
+const STAMP_STYLES = [['outline', 'Outline'], ['solid', 'Solid'], ['double', 'Double line']];
+const STAMP_COLORS = [['#B3261E', 'Red'], ['#1D7A46', 'Green'], ['#1F3A93', 'Blue'], ['#C25E00', 'Orange'], ['#6B2FA3', 'Purple'], ['#1B1F2A', 'Black']];
+// The stamps you made, kept on this device: [{ text, color, style }].
+function myStamps() {
+  const v = lsGet('inkwell.stamps');
+  return Array.isArray(v) ? v.filter(s => s && typeof s.text === 'string' && s.text.trim() && s.text.length <= 40 && HEX.test(s.color) && STAMP_STYLES.some(([k]) => k === s.style)).slice(0, 24) : [];
 }
 async function openStamps() {
   if (!S.pages.length) return;
   endTransientEdits();
   const dyn = h('input', { type: 'checkbox' });
   const when = () => new Date().toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' });
-  const grid = h('div', { class: 'stamp-grid', role: 'list' });
-  const draw = () => grid.replaceChildren(...STAMPS.map(([name, label, color]) => {
-    const im = stampImage(label, color, dyn.checked ? `${authorName()}, ${when()}` : '');
-    return h('button', { type: 'button', role: 'listitem', 'aria-label': label.toLowerCase() + ' stamp', title: label, onclick: () => pick(name, im) }, h('img', { src: im.src, alt: '' }));
-  }));
+  const who = () => dyn.checked ? `${authorName()}, ${when()}` : '';
+  const stampBtn = (label, im, onclick, cls) => h('button', { class: cls || null, type: 'button', role: 'listitem', 'aria-label': label.toLowerCase() + ' stamp', title: label, onclick }, h('img', { src: im.src, alt: '' }));
+  const grid = h('div', { class: 'stamp-grid', role: 'list' }), mine = h('div', { class: 'mystamp-grid', role: 'list' });
+  const mineHead = h('h3', { class: 'stamp-sub', text: 'Your stamps' });
+  const draw = () => {
+    grid.replaceChildren(...STAMPS.map(([name, label, color]) => { const im = stampImage(label, color, who()); return stampBtn(label, im, () => pick(name, im)); }));
+    const list = myStamps(); mineHead.hidden = mine.hidden = !list.length;
+    mine.replaceChildren(...list.map((s, i) => {
+      const im = stampImage(s.text, s.color, who(), s.style);
+      return h('div', { class: 'mystamp' }, stampBtn(s.text, im, () => pick('Custom', im), 'use'),
+        h('button', { class: 'btn icon sm rm', type: 'button', 'aria-label': `Delete the ${s.text} stamp`, title: 'Delete this stamp', onclick: () => { lsSet('inkwell.stamps', list.filter((_, j) => j !== i)); draw(); } }, icon('close')));
+    }));
+    refresh();
+  };
   let done = null;
   const pick = (name, im) => { done?.('x'); startPlacement({ kind: 'image', src: im.src, ar: im.w / im.h, wPt: Math.min(220, im.w), label: 'stamp', stampName: name }); };
+  // making a stamp: its words, colour and style, with a preview; it can be kept for next time or used once
+  const mk = { color: '#1F3A93', style: 'outline' };
+  const text = h('input', { class: 'field-input', type: 'text', maxlength: 40, placeholder: 'Stamp text, such as PAID', 'aria-label': 'Stamp text' });
+  const caps = h('input', { type: 'checkbox', checked: true });
+  const words = () => { const t = text.value.trim(); return caps.checked ? t.toUpperCase() : t; };
+  const preview = h('img', { alt: 'Preview of the stamp' });
+  const colors = h('div', { class: 'swatches', role: 'radiogroup', 'aria-label': 'Stamp color' },
+    ...STAMP_COLORS.map(([hex, name]) => h('button', { class: 'sw', type: 'button', role: 'radio', 'data-hex': hex, 'aria-label': name, title: name, style: { background: hex }, onclick: () => { mk.color = hex; refresh(); } })),
+    h('button', { class: 'sw sw-more', type: 'button', 'aria-label': 'More colors', title: 'More colors', onclick: e => openColorPicker(e.currentTarget, mk.color, hex => { mk.color = hex; refresh(); }) }));
+  const styles = h('div', { class: 'seg mini', role: 'group', 'aria-label': 'Stamp style' },
+    ...STAMP_STYLES.map(([k, name]) => h('button', { class: 'btn', type: 'button', 'data-style': k, text: name, onclick: () => { mk.style = k; refresh(); } })));
+  function refresh() {
+    preview.src = stampImage(words() || 'YOUR STAMP', mk.color, who(), mk.style).src;
+    for (const b of colors.querySelectorAll('[data-hex]')) b.setAttribute('aria-checked', String(b.dataset.hex === mk.color));
+    for (const b of styles.children) b.setAttribute('aria-pressed', String(b.dataset.style === mk.style));
+  }
+  const need = () => { const t = words(); if (!t) { toast('Type the words for the stamp first.', 'error'); text.focus(); } return t; };
+  const keep = () => {
+    const t = need(); if (!t) return;
+    const list = [{ text: t, color: mk.color, style: mk.style }, ...myStamps().filter(s => !(s.text === t && s.color === mk.color && s.style === mk.style))].slice(0, 24);
+    if (!lsSet('inkwell.stamps', list)) toast('This device would not keep the stamp. You can still use it once.', 'error');
+    text.value = ''; draw();
+  };
+  const useOnce = () => { const t = need(); if (t) pick('Custom', stampImage(t, mk.color, who(), mk.style)); };
+  text.addEventListener('input', refresh); caps.addEventListener('change', refresh);
+  text.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); keep(); } });
   const file = h('input', { type: 'file', accept: 'image/png,image/jpeg', hidden: true });
   file.addEventListener('change', async () => {
     const f = file.files[0]; if (!f) return;
@@ -1961,9 +2145,18 @@ async function openStamps() {
   dyn.addEventListener('change', draw); draw();
   await dialog({
     title: 'Stamps', size: '',
-    body: h('div', { class: 'stack' }, grid,
+    body: h('div', { class: 'stack' }, mineHead, mine, h('h3', { class: 'stamp-sub', text: 'Standard stamps' }), grid,
       h('label', { class: 'check' }, dyn, 'Add my name, the date and the time'),
-      h('div', { class: 'row' }, h('button', { class: 'btn outline sm', type: 'button', text: 'Use an image…', onclick: () => file.click() }), file)),
+      h('h3', { class: 'stamp-sub', text: 'Make a stamp' }),
+      h('div', { class: 'stamp-maker' },
+        h('div', { class: 'row' }, text, h('label', { class: 'check' }, caps, 'Capitals')),
+        h('div', { class: 'row' }, colors, styles),
+        h('div', { class: 'stamp-preview-wrap' }, preview),
+        h('div', { class: 'row' },
+          h('button', { class: 'btn primary sm', type: 'button', text: 'Save to your stamps', onclick: keep }),
+          h('button', { class: 'btn outline sm', type: 'button', text: 'Use once', onclick: useOnce }),
+          h('span', { class: 'spacer' }),
+          h('button', { class: 'btn outline sm', type: 'button', text: 'Use an image…', onclick: () => file.click() }), file))),
     buttons: [],
     onOpen: (_, d) => { done = d; },
   });
@@ -2073,8 +2266,14 @@ function startDateStamp() {
 /* ---------- options bar ---------- */
 function optContext() {
   // a selected item takes the style controls; with the Text tool, the box just typed stays selected for them
-  const a = (S.tool === 'select' || S.tool === 'text' || S.tool === 'textbox' || S.tool === 'edittext') && S.selected ? selAnnot() : null;
-  if (a && (S.tool === 'select' || a.type === 'text' || a.type === 'textbox' || a.type === 'textedit')) {
+  // ...and so does the item another tool just placed, with that tool's own choices still shown
+  const placed = S.selected?.placed && S.tool !== 'select' ? selAnnot() : null;
+  const flags = placed ? { shapes: S.tool === 'shape', marks: S.tool === 'mark', textbox: S.tool === 'textbox' } : {};
+  const ctx = optContextFor(placed || ((S.tool === 'select' || S.tool === 'text' || S.tool === 'textbox' || S.tool === 'edittext') && S.selected ? selAnnot() : null), !!placed);
+  return ctx === undefined ? optContextTool() : ctx && { ...ctx, ...flags };
+}
+function optContextFor(a, placed) {
+  if (a && (placed || S.tool === 'select' || a.type === 'text' || a.type === 'textbox' || a.type === 'textedit')) {
     if (a.type === 'text') return { kind: 'text', a };
     if (a.type === 'textbox') return { kind: 'textbox', a };
     if (a.type === 'textedit') return { kind: 'text', a };
@@ -2084,16 +2283,29 @@ function optContext() {
     if (a.type === 'markup') return { kind: a.sub === 'highlight' ? 'highlight' : 'markup', a };
     return null;
   }
+  return undefined;   // no item takes them: the tool's own
+}
+function optContextTool() {
   if (S.tool === 'shape') return { kind: 'rect', shapes: true };
   if (S.tool === 'measure') return { kind: 'rect', measures: true };
   if (S.tool === 'textbox') return { kind: 'textbox', textbox: true };
   if (S.tool === 'mark') return { kind: 'mark', marks: true };
   return ['text', 'draw', 'highlight'].includes(S.tool) ? { kind: S.tool } : null;
 }
+const OPT_TITLES = { text: 'Text', textbox: 'Text box', draw: 'Pen', rect: 'Shape', highlight: 'Highlighter', markup: 'Text markup', mark: 'Form mark' };
+const MARK_SIZES = [10, 14, 20, 28, 40];
+// A form mark's size: the height of a check mark of the same scale (a line and a circle are drawn wider).
+const markSizeOf = a => r2((a.y1 - a.y0) * (a.kind === 'fsline' ? 1.4 : a.kind === 'circle' ? 14 / 24 : 1));
+function resizeMark(a, size) {
+  const k = size / Math.max(1, markSizeOf(a)), cx = (a.x0 + a.x1) / 2, cy = (a.y0 + a.y1) / 2, hw = (a.x1 - a.x0) / 2 * k, hh = (a.y1 - a.y0) / 2 * k;
+  return { ...a, x0: r2(cx - hw), x1: r2(cx + hw), y0: r2(cy - hh), y1: r2(cy + hh) };
+}
 function updateOptions() {
   const ctx = optContext(); const opts = $('#opts');
   opts.hidden = !ctx; if (!ctx) return;
   const { kind, a } = ctx;
+  $('#optTitle').textContent = ctx.measures ? 'Measure' : a && S.tool === 'select' ? 'Selected ' + (OPT_TITLES[kind] || 'item').toLowerCase() : OPT_TITLES[kind] || '';
+  $('#optDate').hidden = !(kind === 'text' && S.tool === 'text');
   const palette = kind === 'highlight' ? MARK : INK;
   const color = String(a ? (a.type === 'box' ? (a.stroke || a.fill) : a.color) : S.style[kind].color).toLowerCase();
   // update controls in place: rebuilding them between pointerdown and click would swallow the click
@@ -2102,15 +2314,22 @@ function updateOptions() {
     sw.dataset.pal = palKey;
     sw.replaceChildren(...palette.map(([hex, name]) => h('button', { class: 'sw', type: 'button', role: 'radio', 'data-hex': hex, 'aria-label': name, title: name, style: { background: hex }, onclick: () => applyStyle('color', hex) })));
   }
+  // a colour picked from the full range shows as one more swatch, so the row says which colour is on
+  sw.dataset.current = color;
+  let cust = sw.querySelector('.sw-custom');
+  if (HEX.test(color) && !palette.some(([hex]) => hex.toLowerCase() === color)) {
+    if (!cust) { cust = h('button', { class: 'sw sw-custom', type: 'button', role: 'radio' }); cust.addEventListener('click', () => applyStyle('color', cust.dataset.hex)); sw.append(cust); }
+    cust.dataset.hex = color; cust.style.background = color; cust.title = color.toUpperCase(); cust.setAttribute('aria-label', 'Color ' + color.toUpperCase());
+  } else cust?.remove();
   for (const b of sw.children) b.setAttribute('aria-checked', String(b.dataset.hex.toLowerCase() === color));
   const sizeWrap = $('#optSizeWrap'), sizeSel = $('#optSize');
-  if (kind === 'text' || kind === 'textbox' || kind === 'draw' || kind === 'rect') {
+  if (kind === 'text' || kind === 'textbox' || kind === 'draw' || kind === 'rect' || kind === 'mark') {
     sizeWrap.hidden = false;
-    const isText = kind === 'text' || kind === 'textbox';
-    const list = isText ? FONT_SIZES : WIDTHS;
-    const cur = isText ? (a ? a.size : S.style[kind].size) : (a ? (a.width ?? a.sw) : S.style[kind].width);
+    const isText = kind === 'text' || kind === 'textbox', isMark = kind === 'mark';
+    const list = isText ? FONT_SIZES : isMark ? MARK_SIZES : WIDTHS;
+    const cur = isText ? (a ? a.size : S.style[kind].size) : isMark ? (a ? markSizeOf(a) : S.markSize || 14) : (a ? (a.width ?? a.sw) : S.style[kind].width);
     const vals = list.includes(cur) ? list : [...list, cur].sort((x, y) => x - y);
-    $('#optSizeLabel').textContent = isText ? 'Size' : 'Width';
+    $('#optSizeLabel').textContent = isText || isMark ? 'Size' : 'Width';
     const key = vals.join(',');
     if (sizeSel.dataset.key !== key) { sizeSel.dataset.key = key; sizeSel.replaceChildren(...vals.map(n => h('option', { value: String(n), text: n + ' pt' }))); }
     sizeSel.value = String(cur);
@@ -2132,13 +2351,14 @@ function applyStyle(prop, value) {
   if (ctx.a) {
     const a = ctx.a; let na = a;
     if (prop === 'color') na = a.type === 'box' ? (a.stroke ? { ...a, stroke: value } : { ...a, fill: value }) : { ...a, color: value };
-    else if (prop === 'size') na = a.type === 'text' || a.type === 'textbox' ? { ...a, size: value } : 'width' in a ? { ...a, width: value } : { ...a, sw: value };
+    else if (prop === 'size') na = a.type === 'box' && MARKS.has(a.kind) ? resizeMark(a, value) : a.type === 'text' || a.type === 'textbox' ? { ...a, size: value } : 'width' in a ? { ...a, width: value } : { ...a, sw: value };
     else if (prop === 'font') na = { ...a, font: value };
     na = touched(na);
     commitAnnots(S.selected.key, p => { p.annots = p.annots.map(x => x.id === a.id ? na : x); });
   }
   const st = S.style[ctx.kind];   // the last style used also becomes the default for new items
-  if (st) { if (prop === 'size') st[ctx.kind === 'text' || ctx.kind === 'textbox' ? 'size' : 'width'] = value; else st[prop] = value; }
+  if (prop === 'size' && ctx.kind === 'mark') S.markSize = value;
+  else if (st) { if (prop === 'size') st[ctx.kind === 'text' || ctx.kind === 'textbox' ? 'size' : 'width'] = value; else st[prop] = value; }
   updateOptions();
 }
 
@@ -3095,6 +3315,7 @@ function prefs() { const v = lsGet('inkwell.prefs'); return { ...PREF_DEFAULTS, 
 function applyPrefs() {
   const p = prefs();
   if (p.theme === 'system') delete document.documentElement.dataset.theme; else document.documentElement.dataset.theme = p.theme;
+  syncTitleBar();
   const next = PAGE_COLORS[p.pageColors] || null;
   if (JSON.stringify(next) !== JSON.stringify(S.pageColors)) {
     S.pageColors = next;
@@ -3144,17 +3365,28 @@ async function showPreferences() {
 }
 
 /* ---------- the More menu: view, document and app commands (the desktop app also has them in its menu bar) ---------- */
-function popMenu(anchor, items) {
+// A pop-up menu under `anchor`. o.align 'left' lines it up with the anchor's left edge; o.cls adds a class; o.onArrow
+// takes Left and Right (a menu bar moves to the next menu). An item with `img` shows a picture, named by its label.
+let closeOpenMenu = null, openMenuAnchor = null;
+function popMenu(anchor, items, o = {}) {
+  if (closeOpenMenu && openMenuAnchor === anchor) { closeOpenMenu(); return null; }   // its button again: close it
+  closeOpenMenu?.(false);
   document.querySelector('.menu')?.remove();
-  const menu = h('div', { class: 'menu', role: 'menu' });
-  const close = () => { menu.remove(); document.removeEventListener('pointerdown', outside, true); anchor.focus({ preventScroll: true }); };
-  const outside = e => { if (!menu.contains(e.target) && e.target !== anchor) close(); };
+  const menu = h('div', { class: 'menu' + (o.cls ? ' ' + o.cls : ''), role: 'menu' });
+  const close = (refocus = true) => {
+    menu.remove(); document.removeEventListener('pointerdown', outside, true); anchor.setAttribute('aria-expanded', 'false');
+    if (closeOpenMenu === close) { closeOpenMenu = null; openMenuAnchor = null; }
+    if (refocus) anchor.focus({ preventScroll: true });
+  };
+  const outside = e => { if (!menu.contains(e.target) && !anchor.contains(e.target)) close(); };
   for (const it of items) {
     if (it.sep) { menu.append(h('div', { class: 'menu-sep', role: 'separator' })); continue; }
     if (it.head) { menu.append(h('div', { class: 'menu-head', text: it.head })); continue; }
     const role = it.radio ? 'menuitemradio' : it.check ? 'menuitemcheckbox' : 'menuitem';
     const b = h('button', { class: 'menu-item', type: 'button', role, 'aria-disabled': it.disabled ? 'true' : null, ...(it.radio || it.check ? { 'aria-checked': String(!!it.on) } : {}) },
-      h('span', { class: 'mk', 'aria-hidden': 'true', text: it.on ? (it.radio ? '●' : '✓') : '' }), h('span', { class: 'ml', text: it.label }), it.keys ? h('span', { class: 'ms', text: it.keys }) : null);
+      h('span', { class: 'mk', 'aria-hidden': 'true', text: it.on ? (it.radio ? '●' : '✓') : '' }),
+      it.img ? h('span', { class: 'ml' }, h('img', { class: 'mi-img', src: it.img, alt: it.label || '' })) : h('span', { class: 'ml', text: it.label }),
+      it.keys ? h('span', { class: 'ms', text: it.keys }) : null);
     b.addEventListener('click', () => { if (it.disabled) return; close(); it.run(); });
     menu.append(b);
   }
@@ -3162,13 +3394,17 @@ function popMenu(anchor, items) {
     const list = $$('.menu-item', menu), i = list.indexOf(document.activeElement);
     if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); close(); }
     else if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); list[(i + (e.key === 'ArrowDown' ? 1 : list.length - 1)) % list.length]?.focus(); }
+    else if ((e.key === 'ArrowLeft' || e.key === 'ArrowRight') && o.onArrow) { e.preventDefault(); close(false); o.onArrow(e.key === 'ArrowRight' ? 1 : -1); }
     else if (e.key === 'Tab') close();
   });
   document.body.append(menu);
   const r = anchor.getBoundingClientRect(), mw = menu.offsetWidth;
-  Object.assign(menu.style, { left: clamp(r.right - mw, 8, innerWidth - mw - 8) + 'px', top: r.bottom + 6 + 'px' });
+  Object.assign(menu.style, { left: clamp(o.align === 'left' ? r.left : r.right - mw, 8, innerWidth - mw - 8) + 'px', top: r.bottom + 6 + 'px' });
+  anchor.setAttribute('aria-expanded', 'true');
   document.addEventListener('pointerdown', outside, true);
+  closeOpenMenu = close; openMenuAnchor = anchor;
   menu.querySelector('.menu-item')?.focus();
+  return close;
 }
 function moreItems() {
   const has = S.pages.length > 0, lay = (id, label) => ({ label, radio: true, on: S.layout === id, disabled: !has, run: () => setLayout(id) });
@@ -3193,6 +3429,43 @@ EXTRA_MENU.push(() => [
   { label: 'Highlight form fields', check: true, on: !viewer.classList.contains('no-field-hl'), run: () => setFieldHighlight(viewer.classList.contains('no-field-hl')) },
 ]);
 $('#btnMore').addEventListener('click', e => popMenu(e.currentTarget, moreItems()));
+
+/* ================= the desktop app's title bar (Linux, Windows) ================= */
+// The window has no system title bar: the top bar is the title bar. It drags the window, the system's own buttons
+// are drawn over its right end in the page's colours (main.js, titleBarOverlay), and its menus are the native menu's
+// items, which main.js sends and runs, so they stay one menu.
+const ownTitleBar = !!native?.menuModel && !/Mac/.test(navigator.platform);
+function syncTitleBar() {
+  if (!document.documentElement.classList.contains('native-chrome') || !native?.titleBar) return;   // safe before the title bar is set up
+  const cs = getComputedStyle(document.documentElement), color = cs.getPropertyValue('--chrome').trim(), symbolColor = cs.getPropertyValue('--text').trim();
+  if (HEX.test(color) && HEX.test(symbolColor)) native.titleBar({ color, symbolColor }).catch(() => {});
+}
+if (ownTitleBar) {
+  document.documentElement.classList.add('native-chrome');
+  const bar = $('#menubar'), save = $('#btnSave');
+  save.classList.remove('primary', 'hasl'); save.classList.add('icon', 'sm', 'quick-save');
+  $('.topbar .file').append(save);   // Save sits by the file's name; Open and Print are in the File menu
+  // a submenu becomes a heading and its items; separators never lead, trail or double up
+  const flat = list => list.flatMap(it => it.sep ? [{ sep: true }] : it.items ? [{ sep: true }, { head: it.label }, ...flat(it.items), { sep: true }]
+    : [{ label: it.label, keys: it.keys, disabled: it.disabled, radio: it.radio, check: it.check, on: it.on, run: () => native.menuPick(it.id).catch(err => toast(err.message, 'error')) }]);
+  const tidy = list => list.filter((it, i, all) => !it.sep || (i > 0 && i < all.length - 1 && !all[i - 1].sep && !all[i + 1].head));
+  const openTop = async btn => {
+    let model; try { model = await native.menuModel(); } catch { return; }
+    const m = model[+btn.dataset.i]; if (!m?.items) return;
+    popMenu(btn, tidy(tidy(flat(m.items))), { align: 'left', cls: 'menubar-menu', onArrow: d => { const all = $$('button', bar), j = (all.indexOf(btn) + d + all.length) % all.length; openTop(all[j]); } });
+  };
+  native.menuModel().then(model => {
+    bar.replaceChildren(...model.map((m, i) => {
+      const b = h('button', { type: 'button', 'aria-haspopup': 'menu', 'aria-expanded': 'false', 'data-i': String(i), text: m.label });
+      b.addEventListener('click', () => { if (b.getAttribute('aria-expanded') === 'true') closeOpenMenu?.(); else openTop(b); });
+      b.addEventListener('pointerenter', () => { if (document.querySelector('.menu.menubar-menu') && b.getAttribute('aria-expanded') !== 'true') openTop(b); });
+      return b;
+    }));
+    bar.hidden = false;
+  }).catch(() => { bar.hidden = true; });
+  syncTitleBar();
+  matchMedia('(prefers-color-scheme: dark)').addEventListener('change', syncTitleBar);
+}
 
 /* ================= page rail ================= */
 const thumbIO = new IntersectionObserver(entries => {
@@ -3374,7 +3647,7 @@ async function makeSignature() {
   return sig.uploadCanvas ? trimCanvas(sig.uploadCanvas, 6) : null;
 }
 const okDim = n => Number.isFinite(n) && n > 0 && n < 20000;
-function savedSigs() { const v = lsGet(sigKey()); return Array.isArray(v) ? v.filter(x => x && typeof x.src === 'string' && /^data:image\/png;base64,[A-Za-z0-9+/=]+$/.test(x.src) && okDim(x.w) && okDim(x.h)) : []; }
+function savedSigs(key = sigKey()) { const v = lsGet(key); return Array.isArray(v) ? v.filter(x => x && typeof x.src === 'string' && /^data:image\/png;base64,[A-Za-z0-9+/=]+$/.test(x.src) && okDim(x.w) && okDim(x.h)) : []; }
 function renderSaved() {
   const list = savedSigs(); $('#savedWrap').hidden = !list.length;
   const wrap = $('#savedSigs'); wrap.replaceChildren();
@@ -3410,7 +3683,20 @@ async function useSignature() {
   pickSignature(res);
 }
 $('#sigUse').addEventListener('click', useSignature);
-$('#btnSign').addEventListener('click', () => placing('signature') ? setTool('select') : openSignature());
+// Sign and Initials: with some kept on this device, a press offers them straight away (a click places one); the
+// signature window is one item further.
+function signMenu(anchor, mode) {
+  const list = savedSigs(mode === 'initials' ? 'inkwell.initials' : 'inkwell.signatures');
+  if (!list.length) { openSignature(null, mode); return; }
+  const what = mode === 'initials' ? 'initials' : 'signature', wPt = mode === 'initials' ? 54 : 150;
+  popMenu(anchor, [
+    { head: mode === 'initials' ? 'Your initials' : 'Your signatures' },
+    ...list.map((s, i) => ({ img: s.src, label: `Saved ${what} ${i + 1}`, run: () => startPlacement({ kind: 'image', src: s.src, ar: s.w / s.h, wPt, label: what }) })),
+    { sep: true },
+    { label: mode === 'initials' ? 'New initials…' : 'New signature…', run: () => openSignature(null, mode) },
+  ], { align: 'left', cls: 'sig-menu' });
+}
+$('#btnSign').addEventListener('click', () => placing('signature') ? setTool('select') : signMenu($('#btnSign'), 'signature'));
 
 /* ================= building the output PDF ================= */
 class UserError extends Error {}
@@ -4042,6 +4328,9 @@ viewer.addEventListener('pointerdown', e => {
   if (S.editing && !e.target.closest('.t-annot.editing')) finishEdit(S.editing.el);
   if (S.notePop && !e.target.closest('.popover')) closeNote();
   if (filePop && !e.target.closest('.popover') && !e.target.closest('.note-pin')) closeFilePop();
+  const handle = e.target.closest('.sel-handle');   // a selected item's handle works with any tool
+  if (handle && S.selected && (e.pointerType !== 'mouse' || e.button === 0)) { e.stopPropagation(); return beginAnnotDrag(e, S.selected.key, S.selected.id, 'resize:' + (handle.dataset.h || 'se')); }
+  if (e.target.closest('.sel-bar')) return;
   if (S.tool === 'highlight') {
     const pageEl = e.target.closest('.page');
     if (pageEl && (e.pointerType !== 'mouse' || e.button === 0) && !e.target.closest('.textLayer span, .fw, .lnk, .note-pin, .popover')) {
@@ -4056,7 +4345,6 @@ viewer.addEventListener('pointerdown', e => {
   const pageEl = e.target.closest('.page');
   if (!pageEl) { deselect(); return; }
   const key = pageEl.dataset.key;
-  if (e.target.closest('.sel-handle') && S.selected) return beginAnnotDrag(e, S.selected.key, S.selected.id, 'resize');
   if (e.target.closest('.sel') && S.selected) return beginAnnotDrag(e, S.selected.key, S.selected.id, 'move');
   const hit = e.target.closest('[data-aid]');
   if (hit && !hit.classList.contains('editing')) { const id = hit.getAttribute('data-aid'); selectAnnot(key, id); return beginAnnotDrag(e, key, id, 'move'); }
@@ -4076,7 +4364,13 @@ for (const b of $$('#optTextbox [data-tb]')) b.addEventListener('click', () => {
 for (const b of $$('#optMeasure [data-measure]')) b.addEventListener('click', () => { if (S.poly) finishPoly(); S.measureKind = b.dataset.measure; if (S.tool !== 'measure') setTool('measure'); else updateOptions(); });
 for (const b of $$('#optMark [data-markkind]')) b.addEventListener('click', () => { S.markKind = b.dataset.markkind; if (S.tool !== 'mark') setTool('mark'); else updateOptions(); });
 $('#btnStamp').addEventListener('click', () => placing('stamp') ? setTool('select') : openStamps());
-$('#btnInitials').addEventListener('click', () => placing('initials') ? setTool('select') : openSignature(null, 'initials'));
+$('#btnInitials').addEventListener('click', () => placing('initials') ? setTool('select') : signMenu($('#btnInitials'), 'initials'));
+// More tools: Measure and today's date, which few people need every day
+$('#btnMoreTools').addEventListener('click', e => popMenu(e.currentTarget, [
+  { label: 'Measure distance, perimeter or area', keys: 'M', check: true, on: S.tool === 'measure', disabled: !S.pages.length, run: () => setTool(S.tool === 'measure' ? 'select' : 'measure') },
+  { label: "Place today's date", check: true, on: placing('date'), disabled: !S.pages.length, run: () => $('#btnDate').click() },
+], { align: 'left' }));
+$('#optDate').addEventListener('click', () => $('#btnDate').click());
 for (const b of $$('#optShape [data-shape]')) b.addEventListener('click', () => { if (S.poly) finishPoly(); S.shape = b.dataset.shape; if (S.tool !== 'shape') setTool('shape'); else updateOptions(); });
 $('#btnImage').addEventListener('click', () => { if (placing('image')) setTool('select'); else if (S.pages.length) $('#imageInput').click(); });
 $('#btnDate').addEventListener('click', () => placing('date') ? setTool('select') : startDateStamp());

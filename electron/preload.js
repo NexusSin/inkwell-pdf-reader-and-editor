@@ -53,6 +53,10 @@ const api = {
   close: () => { ipcRenderer.send('inkwell:close'); },
   print: () => call('inkwell:print'),
   printers: () => call('inkwell:printers'),
+  // the page's menu bar: the native menu's items, running one, and the title bar's colours (Linux, Windows)
+  menuModel: () => call('inkwell:menu-model'),
+  menuPick: at => call('inkwell:menu-pick', String(at)),
+  titleBar: c => call('inkwell:title-bar', { color: String(c?.color ?? ''), symbolColor: String(c?.symbolColor ?? '') }),
   printTo: req => call('inkwell:print-to', { deviceName: String(req?.deviceName ?? ''), copies: Number(req?.copies) || 1 }),
 
   onMenu: cb => listen('inkwell:menu', command => cb(command)),

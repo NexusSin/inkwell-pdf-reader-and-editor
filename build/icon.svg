@@ -2,25 +2,30 @@
   <title>Inkwell PDF</title>
   <defs>
     <linearGradient id="tile" x1="0" y1="0" x2="1" y2="1">
-      <stop offset="0" stop-color="#3556D6"/>
-      <stop offset="1" stop-color="#1A318C"/>
+      <stop offset="0" stop-color="#2B4BD2"/>
+      <stop offset="1" stop-color="#132270"/>
     </linearGradient>
-    <filter id="lift" x="-20%" y="-20%" width="140%" height="140%">
-      <feDropShadow dx="0" dy="14" stdDeviation="18" flood-color="#0B1A55" flood-opacity="0.35"/>
-    </filter>
+    <linearGradient id="nib" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0" stop-color="#FFD873"/>
+      <stop offset="1" stop-color="#E9A72A"/>
+    </linearGradient>
+    <linearGradient id="ink" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#3D63F0"/>
+      <stop offset="1" stop-color="#1D36A8"/>
+    </linearGradient>
   </defs>
-  <!-- ink-blue tile, corner radius 21% of its size -->
-  <rect x="40" y="40" width="944" height="944" rx="198" fill="url(#tile)"/>
-  <!-- the sheet, with its top-right corner folded over -->
-  <g filter="url(#lift)">
-    <path d="M286 222a36 36 0 0 1 36-36h300l152 152v464a36 36 0 0 1-36 36H322a36 36 0 0 1-36-36z" fill="#FFFFFF"/>
+  <!-- ink-blue tile -->
+  <rect x="48" y="48" width="928" height="928" rx="212" fill="url(#tile)"/>
+  <!-- the inkwell: a squat glass pot -->
+  <path d="M212 760Q212 824 276 824H748Q812 824 812 760L784 572Q772 474 684 452L614 436V394H410V436L340 452Q252 474 240 572Z" fill="#F7F9FF"/>
+  <!-- the ink inside it -->
+  <path d="M262 646C340 612 420 676 512 644C604 612 684 676 762 646L776 754Q778 784 748 784H276Q246 784 248 754Z" fill="url(#ink)"/>
+  <!-- the gold nib dipping into it, outlined in the tile colour so it stands clear of the glass -->
+  <g transform="translate(548 404) rotate(34)">
+    <path d="M0 0C-34-62-80-146-80-206L-64-318H64L80-206C80-146 34-62 0 0Z" fill="url(#nib)" stroke="#1A2C8F" stroke-width="20" stroke-linejoin="round"/>
+    <path d="M0-24V-176" stroke="#8A5A00" stroke-width="13" stroke-linecap="round"/>
+    <circle cx="0" cy="-196" r="19" fill="#8A5A00"/>
   </g>
-  <path d="M622 186v116a36 36 0 0 0 36 36h116z" fill="#D3DAF2"/>
-  <!-- three lines of text -->
-  <rect x="356" y="400" width="312" height="38" rx="19" fill="#C8CFE2"/>
-  <rect x="356" y="476" width="312" height="38" rx="19" fill="#C8CFE2"/>
-  <rect x="356" y="552" width="200" height="38" rx="19" fill="#C8CFE2"/>
-  <!-- the signature -->
-  <path d="M350 742c22-44 50-96 76-92 24 4-6 92 20 94 22 2 36-66 62-64 22 2 10 52 34 52 20 0 30-34 52-34 20 0 22 24 44 24 18 0 34-12 54-26"
-        fill="none" stroke="#2340B0" stroke-width="26" stroke-linecap="round" stroke-linejoin="round"/>
+  <!-- the rim, over the nib, so the nib goes in -->
+  <rect x="378" y="350" width="268" height="58" rx="22" fill="#F7F9FF" stroke="#1A2C8F" stroke-width="14"/>
 </svg>

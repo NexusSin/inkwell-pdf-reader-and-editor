@@ -57,6 +57,17 @@ export function desktopBridge({ ready = [], recent = ['basic', 'second'], pick =
     print: async () => { N.calls.push(['print']); return true; },
     printers: async () => [{ name: 'office-laser', displayName: 'Office Laser', description: '', isDefault: true }, { name: 'pdf-writer', displayName: 'PDF Writer', description: '', isDefault: false }],
     printTo: async req => { N.calls.push(['printTo', req]); return N.printResult || { ok: true }; },
+    // the title bar's menus: a small File and View menu, as main.js would send them
+    menuModel: async () => [
+      { label: 'File', items: [{ id: '0.0', label: 'Open…', keys: 'Ctrl+O' }, { sep: true }, { label: 'Open Recent', items: [{ id: '0.2.0', label: 'basic.pdf' }] }, { sep: true }, { id: '0.4', label: 'Print…', keys: 'Ctrl+P' }] },
+      { label: 'Edit', items: [{ id: '1.0', label: 'Undo', keys: 'Ctrl+Z' }, { id: '1.1', label: 'Redo', keys: 'Ctrl+Shift+Z' }] },
+      { label: 'View', items: [{ id: '2.0', label: 'Zoom In', keys: 'Ctrl+=' }, { id: '2.1', label: 'Show Sidebar', check: true, on: true }] },
+      { label: 'Document', items: [{ id: '3.0', label: 'Document Properties…', keys: 'Ctrl+D' }] },
+      { label: 'Window', items: [{ id: '4.0', label: 'Minimize' }] },
+      { label: 'Help', items: [{ id: '5.0', label: 'Keyboard Shortcuts' }, { id: '5.1', label: 'About Inkwell PDF' }] },
+    ],
+    menuPick: async at => { N.calls.push(['menuPick', at]); return true; },
+    titleBar: async c => { N.calls.push(['titleBar', c]); return true; },
     onMenu: on('menu'),
   });
 })();`;

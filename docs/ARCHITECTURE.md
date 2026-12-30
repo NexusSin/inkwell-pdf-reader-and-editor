@@ -67,6 +67,12 @@ interface InkwellNative {
   printers(): Promise<{ name: string; displayName: string; description: string; isDefault: boolean }[]>;
   printTo(req: { deviceName: string; copies: number }): Promise<{ ok: boolean; reason?: string }>;   // no dialog: the
                                                       // page's own printer choice (the system dialog fails on Wayland)
+  // Linux and Windows: the page draws the window's title bar (main.js hides the system's, titleBarOverlay keeps its
+  // buttons). Its menus are the native menu as data; a pick runs that item through the native menu, by position.
+  menuModel(): Promise<{ label: string; items: MenuEntry[] }[]>;   // MenuEntry: { id, label, keys?, disabled?, check?, radio?, on? }
+                                                                 // | { sep: true } | { label, items: MenuEntry[] } (a submenu)
+  menuPick(id: string): Promise<true>;                             // id like "0.3" or "0.2.1"; refused if not an enabled item
+  titleBar(c: { color: string; symbolColor: string }): Promise<boolean>;   // #RRGGBB: the window buttons' colours
 
   // Menu
   onMenu(cb: (command: string) => void): () => void;  // native menu picks, as command strings (below)

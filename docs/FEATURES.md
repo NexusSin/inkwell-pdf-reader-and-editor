@@ -49,7 +49,7 @@ readers show them and can reply to them.
 | Text box, callout | ✓ | X; the arrow of a callout points where you pressed |
 | Pencil (freehand drawing) | ✓ | D |
 | Rectangle, oval, line, arrow, polygon, connected lines, cloud | ✓ | R, then pick the shape |
-| Stamps, dynamic stamps (name and time), custom image stamps | ✓ | Twelve standard stamps |
+| Stamps, dynamic stamps (name and time), custom image stamps | ✓ | Twelve standard stamps, plus stamps you make (your words, any colour, outline, solid or double line), kept on this device |
 | Comment on any markup | ✓ | The Comment button on the selected item |
 | Comments list, replies, filter | ✓ | Ctrl+Shift+C; comments already in the file can be answered |
 | Author name | ✓ | Preferences, or "Change" in the comments list |
@@ -63,8 +63,10 @@ readers show them and can reply to them.
 |---|---|---|
 | Fill in form fields | ✓ | Text, check boxes, radio buttons, lists |
 | Add text anywhere | ✓ | T |
-| Check mark, cross, dot, circle, line | ✓ | K, then pick the mark |
-| Signature: draw, type or image | ✓ | Saved on this device if you choose |
+| Check mark, cross, dot, circle, line | ✓ | K, then pick the mark; also a star and a filled square, in five sizes and any colour |
+| Resize and restyle what you placed | ✓ | An item just placed stays selected with handles, so it can be sized and recoloured before the next one |
+| Colours | ✓ | Quick swatches, plus ten hues in six shades, recent colours and any colour by its code |
+| Signature: draw, type or image | ✓ | Typed in thirteen handwriting styles; kept on this device (on by default) and offered straight from Sign |
 | Initials | ✓ | I |
 | Date | ✓ | |
 | Validate certificate-based digital signatures | ✗ | Signature fields are shown, but certificates are not checked |

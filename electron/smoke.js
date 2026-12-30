@@ -54,7 +54,7 @@ const INJECT = `(() => {
 })()`;
 
 const BRIDGE_FUNCTIONS = ['ready', 'onOpenFiles', 'openDialog', 'openInNewWindow', 'setHasDocument', 'fileIdForDrop', 'save', 'exportFile',
-  'setDirty', 'onCloseRequested', 'close', 'print', 'onMenu'];
+  'setDirty', 'onCloseRequested', 'close', 'print', 'onMenu', 'printers', 'printTo', 'menuModel', 'menuPick', 'titleBar'];
 
 // Paths that must not get out of src/. Chromium folds plain "..", so these use encoded separators.
 const ESCAPES = ['/..%2fpackage.json', '/vendor/..%2f..%2fpackage.json', '/%2e%2e%2fpackage.json', '/vendor%2f..%2f..%2fpackage.json',
@@ -117,6 +117,18 @@ async function run({ win, fixtures, internals, timeoutMs = 180000 }) {
     ok('bridge has every contract method', shape.exists && !shape.fns.length && !shape.recent.length, `missing: ${[...(shape.fns || []), ...(shape.recent || [])].join(', ')}`);
     ok('bridge platform and version', shape.platform === process.platform && shape.version === app.getVersion(), `${shape.platform} ${shape.version}`);
     ok('page has no Node globals', shape.node === 0);
+
+    // 2b. The page's title bar: the native menu reaches it as data, a made-up item is refused, and on Linux and
+    // Windows the page draws the title bar, with the system's window buttons in its colours.
+    const menu = await page(`
+      const m = await window.inkwellNative.menuModel();
+      let bad = ''; try { await window.inkwellNative.menuPick('99.99'); } catch (e) { bad = String(e.message || e); }
+      let colours = false; try { colours = await window.inkwellNative.titleBar({ color: '#FAFBFD', symbolColor: '#161A24' }); } catch (e) { colours = String(e.message || e); }
+      return { tops: m.map(x => x.label), file: (m[0]?.items || []).filter(x => x.id).map(x => x.label).slice(0, 3), bad, colours,
+        own: document.documentElement.classList.contains('native-chrome'), bar: document.querySelectorAll('#menubar button').length };`);
+    ok('title bar: the native menu reaches the page', process.platform === 'darwin' || (menu.tops.join('|') === 'File|Edit|View|Document|Window|Help' && menu.file.length === 3), JSON.stringify(menu));
+    ok('title bar: a made-up menu item is refused', /not available|Bad menu/.test(menu.bad), menu.bad);
+    ok('title bar: drawn by the page, the window buttons in its colours', process.platform === 'darwin' || (menu.own && menu.colours === true && menu.bar === menu.tops.length), JSON.stringify(menu));
 
     // 3. Forged fileIds are refused, without a dialog.
     const forged = await page(`

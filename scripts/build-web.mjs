@@ -12,7 +12,7 @@ const PDFLIB_TAG = '<script src="https://cdnjs.cloudflare.com/ajax/libs/pdf-lib/
 const FONTS_TAGS = [
   '<link rel="preconnect" href="https://fonts.googleapis.com">',
   '<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>',
-  '<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Caveat:wght@600&family=Homemade+Apple&family=Instrument+Sans:wght@400;500;600&family=Instrument+Serif:ital@0;1&family=Mrs+Saint+Delafield&display=swap">',
+  '<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Caveat:wght@600&family=Homemade+Apple&family=Instrument+Sans:wght@400;500;600&family=Instrument+Serif:ital@0;1&family=Mrs+Saint+Delafield&family=Great+Vibes&family=Sacramento&family=Allura&family=Pinyon+Script&family=Alex+Brush&family=Herr+Von+Muellerhoff&family=La+Belle+Aurore&family=Dancing+Script:wght@600&family=Cedarville+Cursive&family=Monsieur+La+Doulaise&display=swap">',
 ].join('\n');
 
 const html = read('src/index.html');

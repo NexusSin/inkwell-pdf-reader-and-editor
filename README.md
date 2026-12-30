@@ -16,8 +16,9 @@ modelled on the free tools of Adobe Acrobat Reader. Everything runs on your comp
 
   ![Edit text: every editable line is outlined, and the invoice total is being changed in place](docs/images/edit-text.png)
 
-- **Fill & Sign.** Fill in form fields, add text anywhere, tick and cross marks, initials and dates. Draw, type or
-  import a signature and keep it on this device.
+- **Fill & Sign.** Fill in form fields, add text anywhere, tick and cross marks, initials and dates. Draw, type (in
+  thirteen handwriting styles) or import a signature; Sign offers the ones you kept straight away. Make your own
+  stamps, pick any colour, and size anything you place with its handles.
 - **Page tools.** Rotate, delete, reorder and insert pages, or insert pages from another PDF. Whiteout covers
   content, and a flattened copy turns comments and form fields into part of the pages.
 - **Viewing.** Single page, scrolling, two-up and cover-page layouts, zoom and fit modes, full screen, a read mode,

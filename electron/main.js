@@ -1,7 +1,7 @@
 'use strict';
 // Inkwell's main process: windows, the app:// protocol, native file dialogs, recent files and the menu.
 // The page talks to it only through the bridge in preload.js (docs/ARCHITECTURE.md).
-const { app, BrowserWindow, Menu, dialog, ipcMain, screen, session, shell } = require('electron');
+const { app, BrowserWindow, Menu, dialog, ipcMain, nativeTheme, screen, session, shell } = require('electron');
 const crypto = require('node:crypto');
 const fs = require('node:fs');
 const fsp = fs.promises;
@@ -14,6 +14,11 @@ const appMenu = require('./menu');
 const SMOKE = process.env.INKWELL_SMOKE_TEST === '1' || process.argv.includes('--smoke-test');
 const APP_ID = 'io.github.nexussin.inkwell';
 const DESK = '#E2E5EC';                       // the page's desk colour, painted before the first frame
+// Linux and Windows: the page draws the title bar itself (its top bar, with the app's menus). The system's window
+// buttons stay, drawn over its right end in the page's colours, which the page sends when its theme is set.
+const OWN_TITLE_BAR = process.platform !== 'darwin';
+const TITLE_BAR_HEIGHT = 44;
+const TITLE_COLORS = { light: { color: '#FAFBFD', symbolColor: '#161A24' }, dark: { color: '#191C23', symbolColor: '#E8EBF2' } };
 const MAX_RECENT = 20;
 const MAX_FILE_BYTES = 1024 * 1024 * 1024;    // 1 GiB: the bytes travel through IPC in one piece
 const ICON = path.join(__dirname, '..', 'build', 'icon.png');
@@ -328,6 +333,7 @@ function createWindow({ files = [], parent = null } = {}) {
     show: false,
     backgroundColor: DESK,
     title: app.getName(),
+    ...(OWN_TITLE_BAR ? { titleBarStyle: 'hidden', titleBarOverlay: { ...TITLE_COLORS[nativeTheme.shouldUseDarkColors ? 'dark' : 'light'], height: TITLE_BAR_HEIGHT } } : {}),
     icon: fs.existsSync(ICON) ? ICON : undefined,
     webPreferences: {
       preload: path.join(__dirname, 'preload.js'),
@@ -346,6 +352,7 @@ function createWindow({ files = [], parent = null } = {}) {
       additionalArguments: [`--inkwell-version=${app.getVersion()}`],
     },
   });
+  if (OWN_TITLE_BAR) win.setMenuBarVisibility(false);   // the page shows the menu in its title bar
   const id = win.id;
   // canSave: the fileIds this window may save over without asking (see saveDocument).
   const st = { win, pending: [...files], readyCalled: false, hasDocument: files.length > 0, dirty: false, forceClose: false, resumeQuit: false, fileId: files[0] ?? null, canSave: new Set(files) };
@@ -727,6 +734,24 @@ function registerIpc() {
   }));
   // Inkwell's own printer choice. The system print dialog does not open on some Linux desktops (Wayland), so the
   // page lists the printers itself and sends the job straight to the one picked.
+  // The page's own menu bar: the native menu's items as plain data, and running the one picked (by its position) as
+  // the native menu would, so both stay one menu (menu.js).
+  handle('inkwell:menu-model', () => menuModel(appMenu.buildTemplate(menuOptions())));
+  handle('inkwell:menu-pick', (win, _st, at) => {
+    if (typeof at !== 'string' || !/^\d{1,2}(\.\d{1,2}){1,3}$/.test(at)) throw new Error('Bad menu item.');
+    let items = Menu.buildFromTemplate(appMenu.buildTemplate(menuOptions())).items, item = null;
+    for (const i of at.split('.').map(Number)) { item = items?.[i]; items = item?.submenu?.items; }
+    if (!item || !item.enabled || item.type === 'separator' || item.type === 'submenu') throw new Error('That menu item is not available.');
+    item.click(undefined, win, win.webContents);
+    return true;
+  });
+  handle('inkwell:title-bar', (win, _st, c) => {
+    if (!OWN_TITLE_BAR) return false;
+    const hex = v => typeof v === 'string' && /^#[0-9a-fA-F]{6}$/.test(v);
+    if (!c || !hex(c.color) || !hex(c.symbolColor)) throw new Error('Bad title bar colours.');
+    win.setTitleBarOverlay({ color: c.color, symbolColor: c.symbolColor, height: TITLE_BAR_HEIGHT });
+    return true;
+  });
   handle('inkwell:printers', async win => (await win.webContents.getPrintersAsync()).map(p => ({
     name: String(p.name), displayName: String(p.displayName || p.name), description: String(p.description || ''),
     isDefault: !!(p.isDefault ?? (p.options && p.options['printer-is-default'] === 'true')),
@@ -765,6 +790,25 @@ function menuOptions() {
     send: sendCommand,
     focusWindow: id => { const w = BrowserWindow.fromId(id); if (w) bringToFront(w); },
   };
+}
+
+// The menu template as data for the page's menu bar: labels without their "&" mnemonics, the shortcuts as the page
+// shows them, and each item's position ("1.4", "0.2.3") for inkwell:menu-pick. A submenu keeps its items.
+const ROLE_LABELS = { undo: 'Undo', redo: 'Redo', cut: 'Cut', copy: 'Copy', paste: 'Paste', pasteAndMatchStyle: 'Paste and Match Style', delete: 'Delete',
+  selectAll: 'Select All', minimize: 'Minimize', close: 'Close Window', quit: 'Quit', togglefullscreen: 'Full Screen', zoom: 'Zoom', reload: 'Reload',
+  forceReload: 'Force Reload', toggleDevTools: 'Toggle Developer Tools', resetZoom: 'Actual Size', zoomIn: 'Zoom In', zoomOut: 'Zoom Out', front: 'Bring All to Front' };
+const ROLE_KEYS = { undo: 'Ctrl+Z', redo: 'Ctrl+Shift+Z', cut: 'Ctrl+X', copy: 'Ctrl+C', paste: 'Ctrl+V', selectAll: 'Ctrl+A' };
+function menuModel(template) {
+  const label = it => String(it.label ?? ROLE_LABELS[it.role] ?? it.role ?? '').replace(/&&/g, '\u0000').replace(/&/g, '').replace(/\u0000/g, '&');
+  const keys = a => a ? String(a).replace(/CommandOrControl|CmdOrCtrl/g, 'Ctrl').replace(/\bPlus\b/g, '+') : undefined;
+  const walk = (items, at) => items.filter(it => it.visible !== false).map(it => {
+    const i = items.indexOf(it), here = [...at, i];
+    if (it.type === 'separator') return { sep: true };
+    if (Array.isArray(it.submenu)) return { label: label(it), items: walk(it.submenu, here) };
+    return { id: here.join('.'), label: label(it), keys: keys(it.accelerator) ?? ROLE_KEYS[it.role], disabled: it.enabled === false,
+      check: it.type === 'checkbox', radio: it.type === 'radio', on: !!it.checked };
+  });
+  return walk(template, []);
 }
 
 function refreshMenu() {
