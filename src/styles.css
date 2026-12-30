@@ -386,6 +386,10 @@ ul.outline,ul.outline ul{list-style:none;margin:0;padding:0}   /* the bookmarks 
 /* editing the document's own text */
 .viewer[data-tool="edittext"] .ovl{cursor:text}
 .te-mask{position:absolute;pointer-events:none}
+/* laid out by the standard fonts' metrics (teLayout), which know no kerning or ligatures; while typing, the text wraps
+   where the saved line will */
+.t-annot.te-annot{font-kerning:none;font-variant-ligatures:none}
+.t-annot.te-annot.editing{white-space:pre-wrap;overflow-wrap:anywhere}
 .te-hover{position:absolute;pointer-events:none;outline:1.5px solid var(--ink-paper);outline-offset:1px;border-radius:2px;background:color-mix(in srgb,var(--ink-paper) 8%,transparent)}
 .te-lines{position:absolute;inset:0;pointer-events:none}
 .te-line{position:absolute;pointer-events:none;outline:1px dashed color-mix(in srgb,var(--ink-paper) 45%,transparent);outline-offset:1px;border-radius:2px}

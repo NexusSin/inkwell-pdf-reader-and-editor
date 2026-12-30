@@ -655,8 +655,8 @@ function renderOverlays(p) {
     } else if (a.type === 'textedit') {
       const [l, t, r, b] = boxView({ x0: a.box[0], y0: a.box[1], x1: a.box[2], y1: a.box[3] }, vp);
       v.ann.append(h('div', { class: 'te-mask', style: { left: l + 'px', top: t + 'px', width: r - l + 'px', height: b - t + 'px', background: a.bg } }));
-      const [x, y] = vp.toView(a.x, a.y);
-      v.ann.append(h('div', { class: 't-annot te-annot', 'data-aid': a.id, text: a.text, style: { left: x + 'px', top: y + 'px', fontSize: a.size * sc + 'px', color: a.color, fontFamily: FONT_CSS[a.font] || FONT_CSS.helv, fontWeight: a.bold ? '700' : '400', fontStyle: a.italic ? 'italic' : 'normal', transform: `rotate(${rotDelta(vp, a)}deg)` } }));
+      const L = teLayout(a, p), [x, y] = vp.toView(...L.top);   // the size and line breaks it is saved with
+      v.ann.append(h('div', { class: 't-annot te-annot', 'data-aid': a.id, text: L.lines.join('\n'), style: { left: x + 'px', top: y + 'px', fontSize: L.size * sc + 'px', color: a.color, fontFamily: FONT_CSS[a.font] || FONT_CSS.helv, fontWeight: a.bold ? '700' : '400', fontStyle: a.italic ? 'italic' : 'normal', transform: `rotate(${rotDelta(vp, a)}deg)` } }));
     } else if (a.type === 'textbox') {
       const [x, y] = vp.toView(a.x, a.y), dg = rotDelta(vp, a);
       v.ann.append(h('div', { class: 't-annot tb-annot', 'data-aid': a.id, text: a.text, style: { left: x + 'px', top: y + 'px', width: a.w * sc + 'px', minHeight: a.h * sc + 'px', padding: 3 * sc + 'px', fontSize: a.size * sc + 'px', color: a.color, fontFamily: FONT_CSS[a.font] || FONT_CSS.helv, background: a.fill || 'transparent', transform: `rotate(${dg}deg)` } }));
@@ -822,6 +822,10 @@ function editText(key, id, opts = {}) {
   el.contentEditable = 'plaintext-only';
   if (el.contentEditable !== 'plaintext-only') el.contentEditable = 'true';
   el.setAttribute('role', 'textbox'); el.setAttribute('aria-multiline', 'true'); el.setAttribute('aria-label', 'Text box');
+  if (a.type === 'textedit') {   // the typed text, not the line breaks it was shown with; it is fitted as it changes
+    el.textContent = a.text; teFit(el, a, p);
+    el.addEventListener('input', () => teFit(el, { ...a, text: el.innerText.replace(/\r/g, '').replace(/\n$/, '') }, p));
+  }
   el.focus({ preventScroll: true });
   const range = document.createRange(); range.selectNodeContents(el); range.collapse(false);
   const sel = getSelection(); sel.removeAllRanges(); sel.addRange(range);
@@ -850,7 +854,10 @@ function finishEdit(el) {
     S.selected = null;
   } else if (ed.isNew || text !== a.text || a.type === 'textbox') {
     const grown = a.type === 'textbox' ? { h: r2(Math.max(a.h, el.offsetHeight / pageVP(p).scale)) } : {};
-    if (ed.isNew || text !== a.text || grown.h !== a.h) { p.annots = p.annots.map(x => x === a ? touched({ ...a, text, ...grown }) : x); pushHistory(ed.before); markDirty(); }
+    if (ed.isNew || text !== a.text || grown.h !== a.h) {
+      p.annots = p.annots.map(x => x === a ? touched({ ...a, text, ...grown }) : x); pushHistory(ed.before); markDirty();
+      if (a.type === 'textedit' && teLayout({ ...a, text }, p).lines.length > 1) toast('The text is too long for its line, so it wraps onto the lines below and may cover what follows. Shorten it to keep it on one line.');
+    }
   }
   renderOverlays(p); updateOptions();
 }
@@ -1188,10 +1195,10 @@ function onOverlayDown(e, key) {
 // Edit text changes a line of the document's own text, the way a PDF editor does: the text-showing operations that
 // draw the line are taken out of the page's content stream (each leaves its advance behind, so whatever follows on the
 // same line stays put) and the new text is drawn in their place, at the same size and colour, in the closest standard
-// font. Text inside forms (form XObjects: a page pulled in from another PDF, such as a LaTeX cover page, or a header
-// drawn on every page) is edited too, in a copy of the form used only where the line was clicked. Invisible text (the
-// OCR layer of scanned pages), Type 3 fonts and slanted or vertical text are not editable this way; for those,
-// Whiteout and Text cover and replace.
+// font (smaller, or wrapped, when it is too long for the line: teLayout). Text inside forms (form XObjects: a page
+// pulled in from another PDF, such as a LaTeX cover page, or a header drawn on every page) is edited too, in a copy of
+// the form used only where the line was clicked. Invisible text (the OCR layer of scanned pages), Type 3 fonts and
+// slanted or vertical text are not editable this way; for those, Whiteout and Text cover and replace.
 
 // A content stream as operators with their operands and the byte range each occupies (operands included).
 const isWsB = c => c === 0 || c === 9 || c === 10 || c === 12 || c === 13 || c === 32;
@@ -1264,9 +1271,11 @@ function fontStyleOf(base) {
 }
 const STD_NAMES = { helv: ['Helvetica', 'Helvetica-Bold', 'Helvetica-Oblique', 'Helvetica-BoldOblique'], times: ['Times-Roman', 'Times-Bold', 'Times-Italic', 'Times-BoldItalic'], cour: ['Courier', 'Courier-Bold', 'Courier-Oblique', 'Courier-BoldOblique'] };
 const stdName = st => (STD_NAMES[st.family] || STD_NAMES.helv)[(st.bold ? 1 : 0) + (st.italic ? 2 : 0)];
-let stdFontsP = null;   // the standard fonts' metrics, for simple fonts that carry no /Widths
+// The standard fonts' metrics, for simple fonts that carry no /Widths and for laying out edited lines (stdFontsNow
+// once they are read, since the editor lays text out as it is typed).
+let stdFontsP = null, stdFontsNow = null;
 function stdFonts() {
-  if (!stdFontsP) stdFontsP = (async () => { const d = await PDFDocument.create(), out = {}; for (const list of Object.values(STD_NAMES)) for (const nm of list) out[nm] = await d.embedFont(nm); return out; })();
+  if (!stdFontsP) stdFontsP = (async () => { const d = await PDFDocument.create(), out = {}; for (const list of Object.values(STD_NAMES)) for (const nm of list) out[nm] = await d.embedFont(nm); return (stdFontsNow = out); })();
   return stdFontsP;
 }
 // What the reader needs from a font: bytes per character code, glyph widths (1/1000 em) and the nearest standard style.
@@ -1522,7 +1531,54 @@ function sampleBackground(p, box) {
   }
   return [...counts.entries()].sort((a, b) => b[1] - a[1])[0][0];
 }
+// An edited line keeps to the room the line had: from its left edge to the page's right text margin, taken as its left
+// margin mirrored, never narrower than the line was and never past the page's edge. New text too wide for that is
+// first made smaller, down to TE_MIN of its size, then wrapped at its spaces onto lines below, at that size and the
+// usual 1.2 line spacing, with the first line on the old baseline. The editor on screen and the saved page follow this
+// one layout, measured by the standard font that draws it, so what is seen is what is saved.
+const TE_MIN = 0.7, floor2 = x => Math.floor(x * 100 + 1e-6) / 100;   // sizes to 1/100 pt, rounded down to stay in the room
+function teLayout(a, p) {
+  const vpR = makeVP(p.view, a.rot || 0, 1), [ax, ay] = vpR.toView(a.x, a.y);   // the line's own upright frame, in user units
+  const right = Math.max(vpR.toView(a.box[0], a.box[1])[0], vpR.toView(a.box[2], a.box[3])[0]);
+  const room = Math.max(1, Math.min(vpR.width - ax, Math.max(vpR.width - 2 * ax, right - ax)));
+  const bl = BASELINE[a.font] || BASELINE.helv, base = ay + bl * a.size;
+  const text = String(a.text || '').replace(/\t/g, '    '), paras = text.split('\n');
+  const std = teFont(a, paras), width = std ? stdWidth(std) : rasterMeasure(a);
+  const widest = Math.max(0, ...paras.map(t => width(t.trimEnd())));   // spaces at the end hang, as they do on screen
+  let size = a.size, lines = paras;
+  if (widest * size > room) {
+    size = floor2(room / widest);
+    if (size < floor2(a.size * TE_MIN)) {
+      // smaller than TE_MIN (down to 4 pt) only when the wrapped lines would otherwise run off the foot of the page
+      for (size = floor2(a.size * TE_MIN); ; size = floor2(size * 0.9)) {
+        lines = wrapText(text, width, room / size);
+        if (size <= 4 || base + ((lines.length - 1) * 1.2 + 0.25) * size <= vpR.height) break;
+      }
+    }
+  }
+  return { size, lines, room, std, top: size === a.size ? [a.x, a.y] : vpR.toPdf(ax, base - bl * size), baseline: i => vpR.toPdf(ax, base + i * 1.2 * size) };
+}
+// The standard font that draws an edited line, if it can encode every character; if not, the line is drawn as a picture.
+function teFont(a, paras) {
+  const f = stdFontsNow?.[stdName({ family: a.font, bold: a.bold, italic: a.italic })]; if (!f) return null;
+  try { for (const l of paras) f.encodeText(l); return f; } catch { return null; }
+}
+// Text widths at size 1 as drawText draws them: the sum of the glyphs' own widths. pdf-lib's widthOfTextAtSize also
+// counts the font's kerning, which drawText does not apply, so it measures lines narrower than they are drawn.
+const glyphWidths = new WeakMap();
+function stdWidth(f) {
+  let m = glyphWidths.get(f); if (!m) glyphWidths.set(f, m = new Map());
+  return t => { let w = 0; for (const ch of t) { let c = m.get(ch); if (c === undefined) m.set(ch, c = f.widthOfTextAtSize(ch, 1)); w += c; } return w; };
+}
+// The editor of an edited line follows the layout while it is typed in: the size, its place on the baseline and the
+// width it wraps at (CSS wraps the typed text there; the pixel spare keeps rounding from wrapping a line that fits).
+function teFit(el, a, p) {
+  const L = teLayout(a, p), vp = pageVP(p), [x, y] = vp.toView(...L.top);
+  Object.assign(el.style, { left: x + 'px', top: y + 'px', fontSize: L.size * vp.scale + 'px', maxWidth: L.room * vp.scale + 1 + 'px' });
+  return L;
+}
 async function beginTextEdit(key, pt) {
+  if (!stdFontsNow) await stdFonts().catch(() => {});   // the edited line is laid out by their metrics (else by the screen's)
   const p = pageByKey(key); if (!p) return;
   const vp = pageVP(p), [px, py] = vp.toPdf(pt[0], pt[1]);
   const prev = p.annots.find(a => a.type === 'textedit' && px >= a.box[0] && px <= a.box[2] && py >= a.box[1] && py <= a.box[3]);
@@ -1814,19 +1870,21 @@ function openOcrLine(p, l) {
   renderOverlays(p);
   editText(p.key, a.id, { isNew: true, before });
 }
-// Saving: the new words of a recognised line, upright in the orientation the page was recognised in (the old ones
-// were painted over in removeEditedText).
-async function drawOcrText(doc, pg, p, a, cache) {
-  if (!a.text) return;
+// Saving an edited line: its new words in the closest standard font, at the size and with the line breaks teLayout
+// gives them, as they were shown. A recognised line of a scanned page is drawn upright in the orientation the page was
+// recognised in (its old words were painted over in removeEditedText).
+async function drawEditedText(doc, pg, p, a, cache) {
+  if (!a.text) return;   // the line was emptied: its text is gone
+  if (!stdFontsNow) await stdFonts();
+  const L = teLayout(a, p);
+  if (!L.std) {   // letters the standard fonts do not have (Cyrillic, Chinese): drawn as an image, laid out the same way
+    const r = rasterText({ ...a, text: L.lines.join('\n'), size: L.size });
+    await drawImageAnnot(doc, pg, p, { ...a, x: L.top[0], y: L.top[1], src: r.src, w: r.w, h: r.h }, cache); return;
+  }
   const name = stdName({ family: a.font, bold: a.bold, italic: a.italic });
   if (!cache.fonts[name]) cache.fonts[name] = await doc.embedFont(name);
   const font = cache.fonts[name];
-  try { font.encodeText(a.text); } catch {   // letters the standard fonts do not have (Cyrillic, Chinese): drawn as an image
-    const r = rasterText(a); await drawImageAnnot(doc, pg, p, { ...a, src: r.src, w: r.w, h: r.h }, cache); return;
-  }
-  const vpR = makeVP(p.view, a.rot || 0, 1), [ax, ay] = vpR.toView(a.x, a.y);
-  const [x, y] = vpR.toPdf(ax, ay + (BASELINE[a.font] || BASELINE.helv) * a.size);
-  pg.drawText(a.text, { x, y, size: a.size, font, color: toRgb(a.color), rotate: degrees(a.rot || 0) });
+  L.lines.forEach((line, i) => { if (line) { const [x, y] = L.baseline(i); pg.drawText(line, { x, y, size: L.size, font, color: toRgb(a.color), rotate: degrees(a.rot || 0) }); } });
 }
 // Preferences rows: the languages to recognise.
 function ocrPrefRows() {
@@ -1927,9 +1985,10 @@ function wrapText(text, width, maxW) {
     let line = '';
     for (const word of para.split(/(\s+)/)) {
       const t = line + word;
-      if (line && word.trim() && width(t.trimEnd()) > maxW) { out.push(line.trimEnd()); line = word.trimStart(); }
+      if (line.trim() && word.trim() && width(t.trimEnd()) > maxW) { out.push(line.trimEnd()); line = word.trimStart(); }
       else line = t;
-      while (width(line) > maxW && line.length > 1) {   // a single word wider than the box breaks anywhere
+      // a single word wider than the box breaks anywhere; spaces after it do not count, as they hang at the break
+      while (width(line.trimEnd()) > maxW && line.length > 1) {
         let k = line.length - 1; while (k > 1 && width(line.slice(0, k)) > maxW) k--;
         out.push(line.slice(0, k)); line = line.slice(k);
       }
@@ -3928,9 +3987,16 @@ function materialize(node) {
     if (node.get(name) === undefined) { const v = node.getInheritableAttribute(name); if (v !== undefined) node.set(name, v); }
   }
 }
+const rasterFont = (a, px) => `${a.italic ? 'italic ' : ''}${a.bold ? '700 ' : ''}${px}px ${FONT_CSS[a.font] || FONT_CSS.helv}`;
+let measureG = null;
+// Text widths at size 1 as rasterText draws them, for laying out a line it will draw.
+function rasterMeasure(a) {
+  const g = measureG || (measureG = document.createElement('canvas').getContext('2d')), font = rasterFont(a, 100);
+  return t => { g.font = font; return g.measureText(t).width / 100; };
+}
 function rasterText(a) {
   const k = 4, lines = a.text.split('\n'), fs = a.size * k;
-  const c = document.createElement('canvas'); let ctx = c.getContext('2d'); const font = `${fs}px ${FONT_CSS[a.font] || FONT_CSS.helv}`;
+  const c = document.createElement('canvas'); let ctx = c.getContext('2d'); const font = rasterFont(a, fs);
   ctx.font = font; const w = Math.max(...lines.map(l => ctx.measureText(l).width), 1);
   c.width = Math.ceil(w); c.height = Math.ceil(lines.length * fs * 1.2); ctx = c.getContext('2d');
   ctx.font = font; ctx.fillStyle = a.color; ctx.textBaseline = 'alphabetic';
@@ -3947,15 +4013,7 @@ async function drawImageAnnot(doc, pg, p, a, cache) {
 }
 async function drawAnnot(doc, pg, p, a, cache) {
   if (a.type === 'textedit') {
-    if (a.source === 'ocr') return drawOcrText(doc, pg, p, a, cache);   // a recognised line of a scanned page
-    if (!a.text) return;   // the line was emptied: its text is gone
-    const name = stdName({ family: a.font, bold: a.bold, italic: a.italic });
-    if (!cache.fonts[name]) cache.fonts[name] = await doc.embedFont(name);
-    const font = cache.fonts[name];
-    try { font.encodeText(a.text); } catch {   // characters the standard fonts cannot encode: draw them as an image
-      const r = rasterText({ ...a, rot: 0 }); await drawImageAnnot(doc, pg, p, { ...a, rot: 0, src: r.src, w: r.w, h: r.h }, cache); return;
-    }
-    pg.drawText(a.text, { x: a.x, y: a.y - (BASELINE[a.font] || BASELINE.helv) * a.size, size: a.size, font, color: toRgb(a.color) });
+    await drawEditedText(doc, pg, p, a, cache);
   } else if (a.type === 'box' && MARKS.has(a.kind)) {
     const h0 = a.y1 - a.y0, { d, fill } = markPath(a.kind, [a.x0, -a.y1], [a.x1, -a.y0], h0 * 0.12);
     pg.drawSvgPath(d, { x: 0, y: 0, borderColor: toRgb(a.stroke), borderWidth: Math.max(0.6, h0 * 0.12), borderLineCap: LineCapStyle.Round, ...(fill ? { color: toRgb(a.stroke) } : {}) });
