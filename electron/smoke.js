@@ -704,8 +704,10 @@ async function latexCopyChecks({ ok, page, waitFor, fixtures, internals }) {
       const [sa, sb] = [shape(A), shape(B)];
       const pitch = mode(sa.flatMap(c => c.L.slice(1).map((l, k) => (c.L[k].n === l.n ? Math.round((c.L[k].y - l.y) * 10) / 10 : 0)).filter(g => g > z0 && g < 1.6 * z0)));
       const pairs = S => S.flatMap(c => c.L.slice(0, -1).map((a, k) => ({ a, b: c.L[k + 1], c })).filter(({ a, b, c: C }) => a.n === b.n && Math.abs(a.y - b.y - pitch) < 0.6 && Math.abs(b.x0 - C.left) < 1 && a.x0 - C.left > -1 && a.x0 - C.left < 25));
-      const ragged = S => pairs(S).filter(({ a, c }) => Math.abs(a.x1 - c.right) > 0.5).map(({ a, b, c }) => ({ n: a.n, x1: +a.x1.toFixed(2), right: +c.right.toFixed(2), text: a.text.slice(0, 40), next: b.text.trim().split(/\s+/)[0] }));
-      const starts = new Set(ragged(sa).map(r => r.next)), bad = ragged(sb).filter(r => !starts.has(r.next));
+      const ragged = S => pairs(S).filter(({ a, c }) => Math.abs(a.x1 - c.right) > 0.5).map(({ a, b, c }) => ({ n: a.n, x1: +a.x1.toFixed(2), right: +c.right.toFixed(2), text: a.text.slice(0, 40), ends: /[.!?:]$/.test(a.text.trim()), next: b.text.trim().split(/\s+/)[0] }));
+      // (a line that ends a sentence, before one that starts with a capital, may end a paragraph: the next one being
+      // unindented, as after "Q1.", or a caption)
+      const starts = new Set(ragged(sa).map(r => r.next)), bad = ragged(sb).filter(r => !starts.has(r.next) && !(r.ends && /^\p{Lu}/u.test(r.next)));
       ok(`LaTeX copy (${label}): justified lines end at the right margin (within 0.5 pt), last lines apart`, pairs(sb).length >= 20 && !bad.length, JSON.stringify({ checked: pairs(sb).length, bad: bad.slice(0, 4) }));
       const firsts = S => S.flatMap(c => c.L.filter((l, k) => {
         const ind = l.x0 - c.left, prev = c.L[k - 1], next = c.L[k + 1];
@@ -715,6 +717,22 @@ async function latexCopyChecks({ ok, page, waitFor, fixtures, internals }) {
       }).map(l => Math.round((l.x0 - c.left) * 2) / 2));
       const ia = firsts(sa), ib = firsts(sb);
       ok(`LaTeX copy (${label}): as many indented paragraphs, with the same indent`, ia.length >= 3 && ia.length === ib.length && ib.every(v => ia.includes(v)), JSON.stringify({ original: ia, copy: ib }));
+      // names stay as written (a server, a library, a laboratory, a cited author, the authors of each reference), while
+      // the ordinary words around them are translated
+      const words = poppler('pdftotext', [target, '-']).replace(/\s+/g, ' ');
+      const names = ['Squid', 'OpenSSL', 'Network Systems Laboratory', 'Lindqvist', 'Proxy contributors', 'Maria Lindqvist', 'Peter Example'].filter(n => !words.includes(n));
+      const english = ['cache keeps', 'the origin', 'Table 1 lists', 'Each update follows', 'fewer than four hours'].filter(e => words.includes(e));
+      ok(`LaTeX copy (${label}): names are kept in the text and in every reference, and the words around them are translated`, !names.length && !english.length, JSON.stringify({ missing: names, english }));
+      // the algorithm's keywords are translated, each the same way, and keep their bold face
+      const bold = B.items.filter(i => /Bold/.test(i.f)).map(i => i.s.trim());
+      ok(`LaTeX copy (${label}): the algorithm's keywords are translated in bold, the same way each time`, bold.includes('alors') && bold.some(t => /^sinon si$|^si$/.test(t)) && !bold.some(t => /^(if|then|else|else if)$/.test(t)), JSON.stringify(bold.slice(0, 20)));
+      // fonts: real fonts (TrueType outlines), not Type 3 drawings, under the original names
+      const types = poppler('pdffonts', [target]).split('\n').slice(2).filter(l => /LMRoman/.test(l));
+      ok(`LaTeX copy (${label}): the text's fonts are embedded as fonts, not as Type 3 drawings`, types.length > 0 && !types.some(l => /Type 3/.test(l)) && types.some(l => /CID TrueType/.test(l)), JSON.stringify(types.map(l => l.replace(/\s+/g, ' '))));
+      // no page but the last is left half empty: what follows a float that waits fills the page
+      const low = n => Math.min(...B.items.filter(i => i.n === n && Math.abs(i.z - z0) < 0.05).map(i => i.y)), frameLow = Math.min(...[...new Set(A.items.map(i => i.n))].map(n => Math.min(...A.items.filter(i => i.n === n && Math.abs(i.z - z0) < 0.05).map(i => i.y))));
+      const short = Array.from({ length: B.pages - 1 }, (_, k) => k + 1).filter(n => low(n) - frameLow > 5 * pitch);
+      ok(`LaTeX copy (${label}): every page but the last is filled down to the foot of the text`, !short.length, JSON.stringify({ short, frameLow, lows: Array.from({ length: B.pages }, (_, k) => Math.round(low(k + 1))) }));
       poppler('pdftoppm', ['-r', '80', '-png', target, out(`latex-${name}-fr`)]);
       console.log(`note   LaTeX copy (${label}): ${A.pages} pages became ${B.pages}; ${summary.split('\n').filter(l => l.startsWith('Fonts')).join(' ')}`);
     }

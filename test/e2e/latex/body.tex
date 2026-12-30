@@ -17,7 +17,8 @@ from the cache and the number $M_h$ sent on to the origin are counted, and a cac
 direction $d_{\mathrm{prev}} = 0$ as described by Lindqvist~\cite{thesis}. The test server runs release
 \texttt{4c21a9e} of the proxy~\cite{source,thesis}.\footnote{The release is the one installed on the test server in March.}
 
-Giving more memory to large files can save many trips to the origin. It can also slow down pages made of many small
+The proxy runs beside a Squid server and the OpenSSL library, both kept by the Network Systems Laboratory, and
+Squid answers whatever the proxy cannot. Giving more memory to large files can save many trips to the origin. It can also slow down pages made of many small
 files if the large ones take most of the room, so the choice of the shares matters for every kind of traffic we study.
 
 \noindent\textit{Q1.} When does keeping large files cost more than it saves on the network?
@@ -63,14 +64,16 @@ Adaptive & Updated & $\theta \in \{5\%, 10\%\}$ \\
 Each update follows the rule in the box below. A larger share is allowed only when the other kinds could spare the
 memory while keeping two files each.
 
-\medskip\noindent\rule{\linewidth}{0.8pt}\par\smallskip
+\medskip\noindent\begin{minipage}{\linewidth}
+\rule{\linewidth}{0.8pt}\par\smallskip
 {\small\begin{tabbing}
 \quad\=\quad\=\kill
 \textbf{if} fewer than four hours were busy \textbf{then} $d \leftarrow -1$\\
 \textbf{else if} $m_W > \theta$ \textbf{then} $d \leftarrow 1$\\
 \textbf{if} $d = d_{\mathrm{prev}}$ \textbf{then} $s \leftarrow \min(16, \max(1, 2^d s))$
 \end{tabbing}}
-\noindent\rule{\linewidth}{0.8pt}\medskip
+\noindent\rule{\linewidth}{0.8pt}
+\end{minipage}\medskip
 
 We will measure our own baseline for each day on one machine. The cost of a miss covers the trip to the origin,
 the time spent waiting for it and the memory used while it is on its way. We also measure how long pages take to

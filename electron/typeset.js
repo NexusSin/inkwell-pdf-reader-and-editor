@@ -14,6 +14,7 @@
 // styles and fonts from data: URLs.
 const { BrowserWindow, session } = require('electron');
 const crypto = require('node:crypto');
+const { toTrueType } = require('./cff2ttf');
 
 const LANG = /^[a-z]{2,3}(-[A-Z][a-z]{3})?$/;
 const HEX = /^#[0-9a-fA-F]{6}$/;
@@ -168,6 +169,22 @@ function withTimeout(p, ms, what) {
 
 // Prints a checked request (check()) to PDF: one page for each of its pages, at their sizes. Jobs run one after
 // another; a window has one at a time, and only a few wait, so no page can pile work up for the others.
+// The fonts of one request with TrueType outlines where they had CFF ones. Each font is converted once (they come back
+// batch after batch), and a request gets eight seconds of it in all: past that, fonts go as they came.
+const converted = new Map();   // SHA-256 of the font -> the converted font, or null
+function trueTypeFonts(fonts) {
+  const until = Date.now() + 8000;
+  return fonts.map(f => {
+    const key = crypto.createHash('sha256').update(f).digest('hex');
+    if (!converted.has(key)) {
+      if (Date.now() > until) return f;
+      converted.set(key, toTrueType(f));
+      if (converted.size > 64) converted.delete(converted.keys().next().value);
+    }
+    return converted.get(key) || f;
+  });
+}
+
 function render(spec, owner) {
   if (owners.has(owner)) return Promise.reject(new Error('Pages are already being set for this window.'));
   if (owners.size >= QUEUE) return Promise.reject(new Error('Other windows are setting translated pages. Try again in a moment.'));
@@ -176,7 +193,8 @@ function render(spec, owner) {
   const run = async () => {
     if (me.stopped) throw new Error('Stopped.');   // its window closed while it waited
     const url = `${ORIGIN}/${crypto.randomUUID()}`;
-    jobs.set(url, html(spec));
+    // fonts with CFF outlines go in with TrueType outlines, so the PDF embeds them as fonts, not as drawings (cff2ttf.js)
+    jobs.set(url, html({ ...spec, fonts: trueTypeFonts(spec.fonts) }));
     const win = new BrowserWindow({
       show: false, width: 800, height: 600, paintWhenInitiallyHidden: true,
       webPreferences: {

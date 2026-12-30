@@ -14,7 +14,7 @@ src/            the app: index.html, styles.css, app.js (one ES module), voice-w
 electron/       main.js (main process), preload.js (the bridge below), updater.js (updates from GitHub Releases),
                 translation.js and translation-models.json (the translation models, downloaded when first needed),
                 typeset.js (sets a translated copy's pages in a hidden window), fonts.js (installed fonts by
-                PostScript name, for translated copies)
+                PostScript name, for translated copies), cff2ttf.js (CFF outlines rewritten as TrueType for them)
 build/          icons and installer resources used by electron-builder
 installer/      install wizards: linux/install.sh (with wizard.py, its setup window, and inkwell-pdf.thumbnailer),
                 windows/install.ps1
@@ -329,7 +329,14 @@ between paragraphs) in the new language; the copy may have more or fewer pages f
   placeholder (HTML mode), the layout a box of the atom's width, and the copy the original glyphs (below).
   Citations and references to numbered things ("[1, 2]", "(3)", "Table 1"'s "1": links with no letters) go to the
   model as plain text, which it keeps in place, and get their links back after (`trRelink`); a code in a look of its
-  own ("RQ2." in italics) travels as a placeholder. Other words in another font, colour or link are
+  own ("RQ2." in italics) travels as a placeholder. A line of a formula whose only letters are names like "min" is
+  not translated. **Names** travel as placeholders too (`trProtectNames`): identifiers and words in camel case or with
+  digits or pluses (DistributedBag, P3D-DFS, N-Queens, MPI+OpenMP, UPC++), addresses (web, DOI, e-mail), a
+  reference's authors (what comes before its title; their last "and" is translated), organisations (capitalised
+  words ending in Laboratory, Project, Forum...), and capitalised words the document never writes in lower case,
+  counted where they follow a lower-case word among words mostly in lower case (not at a sentence's start, not in a
+  title), and not before a number ("Table 2" and "Section 4" are translated) (`trDocNames`). Names next to each
+  other or joined by "du", "of" and the like are one placeholder. Other words in another font, colour or link are
   `<span class="sN">`; `trTidy` joins a phrase split around a small word and drops stray tags. A paragraph whose
   placeholders do not all come back once is translated piece by piece between its atoms. A word split by a hyphen
   at a line's end is joined again unless the document's other words show it is a hyphenated pair.
@@ -341,7 +348,14 @@ between paragraphs) in the new language; the copy may have more or fewer pages f
   Times/Helvetica/Arial, Carlito for Calibri); otherwise a generic face in the same weight and slant. A font counts
   only if it draws every character of the text, measured against a generated font that has every code point as an
   empty glyph. The summary names every original font and what its text got ("Fonts as in the original: …", "Fonts in
-  place of the original's: …"). Chromium embeds OpenType (CFF) fonts as Type 3 with their PostScript names.
+  place of the original's: …"). Chromium embeds a font with CFF outlines (Latin Modern's .otf files, many PDFs' own
+  fonts) as a Type 3 font, drawings other editors cannot edit text in; so typeset rewrites each such font with
+  TrueType outlines before printing (`electron/cff2ttf.js`: the Type 2 charstrings are read, subroutines included,
+  each cubic curve becomes quadratic ones within a quarter of a font unit per thousand, and every other table is kept
+  with the same glyph numbers, the bearings set from the new outlines), and the PDF embeds it as a CIDFontType2 under
+  its PostScript name. A font whose licence bits forbid embedding, one of more than 20,000 glyphs, or one the reader
+  cannot follow is left as it was. Text Chromium sets in a system font of its own choosing (Chinese, Japanese or
+  Korean, when the document's fonts have no letters for them) is embedded as Chromium does it.
 - **Layout: flowing pages** (`trSetLines`, `trPlace`). Every paragraph is set at its exact size, line pitch, width,
   indents and alignment in a box in the page (inherited styles reset, the CSS the hidden window prints), and read
   back line by line: the words of each line with their fonts and links, and where each atom lands. Nothing is made
@@ -349,7 +363,13 @@ between paragraphs) in the new language; the copy may have more or fewer pages f
   and margins (`trNewPage`): a page may break between any two lines, but not after a paragraph's first line or after
   a heading; space between paragraphs is the original's. Bands move whole; a table's cells are set again in their
   columns (numbers set to the right or centred as they were), wrap inside their cell, and the row grows, its rules
-  moving with it. Footnotes go to the foot of the copy's page where their own page's text begins. Running heads and footers repeat on every
+  moving with it. An algorithm (a ruled box with words in it) is set the same way, one line per cell: each line
+  keeps its indent and wraps under itself with a hanging indent, the box growing; its keywords (if, then, else: the
+  words in bold) are translated once for the whole document, from a list for French, German, Spanish, Italian and
+  Portuguese and otherwise by the model, and set in bold (`trKeywords`). **Floats** (a figure, table or algorithm
+  with its caption) that do not fit where they would go wait for the top of the next column or page while the text
+  after them fills this one, as LaTeX places them (`trFloatEnd`, `trFlushFloats`); they keep their order and never
+  come before the text they followed. Footnotes go to the foot of the copy's page where their own page's text begins. Running heads and footers repeat on every
   new page, with page numbers counted again. Links get new boxes over their words; destinations (bookmarks, internal
   links, named destinations) move to where their text went (`trRemapDests`). Each line is sent to be printed alone
   (`nowrap`, `fill` for a justified line other than a paragraph's last), so what was measured is what prints.
@@ -382,12 +402,15 @@ between paragraphs) in the new language; the copy may have more or fewer pages f
   `test/e2e/latex` holds a paper set with pdflatex (`body.tex` in `paper.tex`, one column, and `paper-twocol.tex`, two
   columns; the PDFs are committed, rebuilt with `pdflatex` twice): justified paragraphs with indents, a two-line
   heading, inline and display mathematics with an equation number, a booktabs table, a figure, an algorithm in a ruled
-  box, inline `\texttt`, a footnote, run-in labels, references with hanging labels, a URL and internal links. The
+  box, inline `\texttt`, a footnote, run-in labels, names (a server, a library, a laboratory, cited authors),
+  references with hanging labels, a URL and internal links. The
   smoke test checks typeset's refusals and escaping, then makes copies of the report in `test/e2e/fixtures.mjs` in
   French and Arabic and of both LaTeX papers in French with the real models, and reads them back with pdf.js and
   poppler-utils: the original's fonts by PostScript name, every translated line at its original's size (within
   0.01 pt), justified lines ending at the right margin (within 0.5 pt) except paragraphs' last lines, as many indented
-  first lines with the same indent, the mathematics glyph for glyph, links that lead to pages, and for the report its
+  first lines with the same indent, the mathematics glyph for glyph, links that lead to pages, names kept in the text
+  and every reference while the words around them are translated, the algorithm's keywords translated in bold, the
+  fonts embedded as CID TrueType (not Type 3), no page but the last left short, and for the report its
   words in their columns, cells and captions, the picture, bookmarks, `/Lang` and right to left. It renders the copies
   to `test/e2e/out/` (`translated-fr.png`, `translated-ar.png`, `latex-paper-fr-*.png`, `latex-paper-twocol-fr-*.png`).
 

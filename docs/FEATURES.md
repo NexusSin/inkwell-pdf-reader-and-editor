@@ -121,10 +121,13 @@ Acrobat Reader cannot change a PDF's own text; that is an Acrobat Pro tool. Inkw
   original's: the same fonts (the document's own, or the same font installed on this computer, found by its
   PostScript name; the summary names any font that had to be replaced, and what replaced it), the same size (never
   made smaller), colour, bold and italic words, alignment (justified text stays justified), first-line and hanging
-  indents, line spacing and space between paragraphs. When the translation is longer, the text flows on, column to
-  column, onto new pages of the same size and margins; the summary says how many pages there were and are. Formulas,
-  equations, code and algorithms stay exactly as drawn; tables keep their columns, with cells growing to fit;
-  figures move whole; running heads and footers repeat, with page numbers counted again; footnotes, links, internal
+  indents, line spacing and space between paragraphs. The fonts are embedded as real fonts, so the copy's text can
+  be edited in other PDF editors too. When the translation is longer, the text flows on, column to column, onto new
+  pages of the same size and margins; the summary says how many pages there were and are. Formulas, equations and
+  code stay exactly as drawn; names (people, projects, products, identifiers, addresses, the authors of each
+  reference) are kept as written; algorithms are translated line by line, their keywords the same way throughout,
+  with their formulas as drawn; tables keep their columns, with cells growing to fit; figures and tables that do not
+  fit at the foot of a page go to the top of the next while the text fills the page; running heads and footers repeat, with page numbers counted again; footnotes, links, internal
   references and bookmarks follow their text. Forms, slides and posters keep their pages. Scanned pages are kept and
   listed. Right to left, joined scripts and Asian line breaking are handled, and the text stays selectable. The title
   and bookmarks are translated too.

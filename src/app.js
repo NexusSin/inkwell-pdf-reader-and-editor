@@ -6471,18 +6471,21 @@ async function trFontFor(job, ctx, it, text) {
   const f = it?.main?.font, color = trHex(it?.main?.fill || [0, 0, 0]), orig = trBase(f) || 'a standard font';
   const st = f?.style || fontStyleOf(''), generic = st.family === 'times' ? 'serif' : st.family === 'cour' ? 'monospace' : 'sans-serif';
   const covers = chars => [...text].every(ch => /[\s\p{M}\p{Cf}]/u.test(ch) || chars.has(ch.codePointAt(0)));
-  const note = (kind, got) => { if (!job.fontNotes.has(orig)) job.fontNotes.set(orig, new Map()); job.fontNotes.get(orig).set(got, kind); };
+  // (a look with no text in it, such as a line of a formula's own, draws nothing, so the summary does not name it)
+  const note = (kind, got) => { if (!text.trim()) return; if (!job.fontNotes.has(orig)) job.fontNotes.set(orig, new Map()); job.fontNotes.get(orig).set(got, kind); };
   const own = await trEmbedded(job, ctx, f);
   if (own && covers(own.chars)) { note('own', orig); return { face: own, family: '', generic, weight: 400, italic: false, color, kind: 'own' }; }
+  let found = !!own;   // (whether a copy of the font was there, without the letters this language needs)
   if (f?.base) {
     for (const [k, ps] of [orig, ...trStandIns(orig)].entries()) {
       const face = await trInstalled(job, ps);
+      if (face) found = true;
       if (face && covers(face.chars)) { note(k ? 'stand-in' : 'exact', face.ps); return { face, family: '', generic, weight: 400, italic: false, color, kind: k ? 'stand-in' : 'exact' }; }
     }
   }
   const fams = trFamilies(f?.base), weight = fams.weight === 400 && st.bold ? 700 : fams.weight, italic = fams.italic || st.italic;
   for (const fam of fams.list) if (trFamilyCovers(job, fam, weight, italic, text)) { note('family', fam); return { face: null, family: fam, generic, weight, italic, color, kind: 'family' }; }
-  note('generic', generic);
+  note(found ? 'lacks' : 'generic', generic);
   return { face: null, family: '', generic, weight, italic, color, kind: 'generic' };
 }
 async function trFlowFonts(job, ctx, q) {
@@ -6689,7 +6692,8 @@ function trGutter(items, crop) {
   const long = (side, w) => { const rows = new Map(); for (const it of side) { const k = Math.round(it.y / 2); rows.set(k, (rows.get(k) || 0) + it.w); } return [...rows].filter(([, sum]) => sum >= 0.5 * w).map(([k]) => k * 2); };
   const lw = best[0] - Math.min(...L.map(it => it.x)), rw = Math.max(...R.map(it => it.x + it.w)) - best[1], ly = long(L, lw), ry = long(R, rw);
   if (!ly.length || !ry.length) return null;
-  return [best[0], best[1], Math.min(Math.min(...ly), Math.min(...ry)) - 6, Math.max(Math.max(...ly), Math.max(...ry)) + 6];
+  // (downwards, the columns run to their lowest text: a paragraph's short last line and a footnote's are in them)
+  return [best[0], best[1], Math.min(Math.min(...L.map(it => it.y)), Math.min(...R.map(it => it.y))) - 6, Math.max(Math.max(...ly), Math.max(...ry)) + 6];
 }
 // Lines: pieces on one baseline, left to right (in two columns, each column's own). A smaller piece just above or
 // below a line, beside its text (a subscript, an exponent, a footnote mark), joins that line.
@@ -6809,7 +6813,10 @@ function trBands(p, body) {
   for (const r of hr) {
     if (taken.has(r)) continue;
     const chain = [r];
-    for (const s of hr) if (!taken.has(s) && s !== r && Math.abs(s.x0 - r.x0) < 4 && Math.abs(s.x1 - r.x1) < 4 && s.y0 < chain.at(-1).y0 && chain.at(-1).y0 - s.y0 < 12 * p.body) chain.push(s);
+    // (not across a picture or a caption between two rules: a table above a figure and a ruled box below it are apart)
+    const between = (a, b) => g.some(o => !hr.includes(o) && (o.x1 - o.x0) * (o.y1 - o.y0) > 30 && o.y1 <= a.y0 + 1 && o.y0 >= b.y1 - 1 && o.x1 > r.x0 && o.x0 < r.x1)
+      || body.some(l => l.y < a.y0 && l.y > b.y1 && l.x0 >= r.x0 - 2 && l.x1 <= r.x1 + 2 && CAPTION.test(l.text));
+    for (const s of hr) if (!taken.has(s) && s !== r && Math.abs(s.x0 - r.x0) < 4 && Math.abs(s.x1 - r.x1) < 4 && s.y0 < chain.at(-1).y0 && chain.at(-1).y0 - s.y0 < 12 * p.body && !between(chain.at(-1), s)) chain.push(s);
     const box = [r.x0 - 1, chain.at(-1).y0 - 1.5, r.x1 + 1, r.y1 + 1.5], lines = body.filter(l => inside(l, box));
     if (chain.length < 2 || !lines.length) continue;
     for (const s of chain) taken.add(s);
@@ -6821,7 +6828,9 @@ function trBands(p, body) {
   for (const r of hr) {
     if (taken.has(r)) continue;
     const under = body.filter(l => !used.has(l) && l.y < r.y0 && l.size < p.body * 0.95);
-    if (r.x1 - r.x0 < 0.45 * (p.cols.at(-1).x1 - p.cols[0].x0) && r.y0 < p.crop.y0 + 0.4 * (p.crop.y1 - p.crop.y0) && under.length && under.every(l => l.y < r.y0)) { p.footRule = r; taken.add(r); under.forEach(l => { l.footnote = true; }); }
+    // (it starts at a column's left edge: a fraction's bar low on a page is set in)
+    const atEdge = p.cols.some(c => Math.abs(r.x0 - c.x0) < 3);
+    if (atEdge && r.x1 - r.x0 < 0.45 * (p.cols.at(-1).x1 - p.cols[0].x0) && r.y0 < p.crop.y0 + 0.4 * (p.crop.y1 - p.crop.y0) && under.length && under.every(l => l.y < r.y0)) { p.footRule = r; taken.add(r); under.forEach(l => { l.footnote = true; }); }
   }
   // display equations: lines mostly of mathematics, not at the start of the text's lines, and their neighbours
   // (at least one glyph in a math font: a line of digits, like the year a reference ends with, is text)
@@ -7034,9 +7043,13 @@ function trParaParts(q) {
     let prevEnd = null;
     for (let i = 0; i < its.length;) {
       const it = its[i];
-      if ((it.cls === 'math' || it.cls === 'mono') && it.str.trim()) {
-        const mono = it.cls === 'mono', part = o => o && (mono ? o.cls === 'mono' || (!o.str.trim() && its[its.indexOf(o) + 1]?.cls === 'mono')
-          : o.cls === 'math' || (!o.str.trim() && ['math'].includes(its[its.indexOf(o) + 1]?.cls)) || (o.cls === 'text' && o.size < 0.85 * line.size) || (o.cls === 'text' && o.str.trim() && SYMBOLIC.test(o.str) && !/^[,.;:!?]+$/.test(o.str.trim())));
+      // (a glyph of no width drawn over the next one, like the stroke of ≠, starts a formula too)
+      const overlay = !!it.str.trim() && it.w < 0.5 && !!its[i + 1] && Math.abs(its[i + 1].x - it.x) < 1.5;
+      if (((it.cls === 'math' || it.cls === 'mono') && it.str.trim()) || overlay) {
+        // a glyph drawn over the one before (the stroke of ≠, an accent) belongs with it, whatever its font
+        const over = o => { const pr = its[its.indexOf(o) - 1]; return !!pr && !!o.str.trim() && (o.x < pr.x + pr.w - 0.2 || (pr.w < 0.5 && Math.abs(o.x - pr.x) < 1.5)); };
+        const mono = it.cls === 'mono', part = o => o && (over(o) || (mono ? o.cls === 'mono' || (!o.str.trim() && its[its.indexOf(o) + 1]?.cls === 'mono')
+          : o.cls === 'math' || (!o.str.trim() && ['math'].includes(its[its.indexOf(o) + 1]?.cls)) || (o.cls === 'text' && o.size < 0.85 * line.size) || (o.cls === 'text' && o.str.trim() && SYMBOLIC.test(o.str) && !/^[,.;:!?]+$/.test(o.str.trim()))));
         let j = i; while (j + 1 < its.length && part(its[j + 1])) j++;
         // a sentence's punctuation after it stays text; a bracket that closes one opened inside it does not
         const open = k => { const t = its.slice(i, k).map(o => o.str).join(''); return (t.match(/[([{]/g) || []).length - (t.match(/[)\]}]/g) || []).length; };
@@ -7069,7 +7082,9 @@ function trParaParts(q) {
     if (t.k === 'atom') { parts.push(t); return; }
     if (t.k === 'space' || t.k === 'break') {
       const last = parts.at(-1), next = tokens[k + 1];
-      if (t.k === 'break' && last?.k === 'text' && /\p{Ll}-$/u.test(last.text) && next?.k === 'text' && /^\p{Ll}/u.test(next.text)) {
+      // (pdf.js may end the line, or start the next, with a space of its own)
+      if (t.k === 'break' && last?.k === 'text' && /\p{Ll}-\s*$/u.test(last.text) && next?.k === 'text' && /^\s*\p{Ll}/u.test(next.text)) {
+        last.text = last.text.replace(/\s+$/, ''); next.text = next.text.replace(/^\s+/, '');
         if (!trHyphenKept(q, last.text, next.text)) last.text = last.text.slice(0, -1);
         return;
       }
@@ -7129,7 +7144,7 @@ function trParaParts(q) {
   const count = new Map();
   for (const p of q.parts) if (p.k === 'text' && !p.ref) count.set(p.look, (count.get(p.look) || 0) + p.text.replace(/\s/g, '').length);
   q.look = [...count].sort((a, b) => b[1] - a[1])[0]?.[0] || trLook(q.lines[0].items[0]);
-  for (const p of q.parts) if (p.ref) p.look = q.look;
+  for (const p of q.parts) if (p.ref || (p.k === 'text' && !p.text.trim())) p.look = q.look;   // (a space takes the paragraph's own look)
   // A code in a look of its own ("RQ2." in italics, "H1:" in bold): capitals and digits are no words to translate, and
   // the model rewrites them. It travels as a placeholder and is set again as it was.
   q.parts = q.parts.flatMap(p => {
@@ -7139,12 +7154,115 @@ function trParaParts(q) {
     const atom = { id: 0, items: [], box: null, w: 0, word: [{ text: t, look: p.look, link: link ? +link[1] : null }], link: null, text: t, before: true, after: true };
     return [...(/^\s/.test(p.text) ? [{ k: 'text', look: q.look, text: ' ' }] : []), { k: 'atom', atom }];
   });
+  q.parts = trProtectNames(q, q.lines[0]?.P?.names);
   q.atoms = q.parts.filter(p => p.k === 'atom').map(p => p.atom);
   q.atoms.forEach((a, k) => { a.id = k; });
   q.text = q.parts.map(p => (p.k === 'atom' ? ' ' : p.text)).join('').replace(/\s+/g, ' ').trim();
   q.lookItem = new Map();
   for (const it of q.lines.flatMap(l => l.items)) { const k = lookOf(it); if (!q.lookItem.has(k)) q.lookItem.set(k, it); }
   if (q.label) { q.label.look = lookOf(q.label.it); q.lookItem.set(q.label.look, q.label.it); }
+}
+
+// ---- names, which are not translated
+
+// What the model must not translate, because it is a name: "Chapel" would become a chapel, "Waters" water. Each goes to
+// the model as a placeholder, like a formula, and is set again as it was. Names are: identifiers and words written in
+// camel case or with digits or pluses (DistributedBag, P3D-DFS, N-Queens, OpenMP, MPI+OpenMP, UPC++); addresses (web,
+// DOI, e-mail); the authors of a reference (what comes before its title); a capitalised word the document never writes
+// in lower case, where it does not open a sentence (trDocNames); and the name of an organisation (capitalised words
+// ending in Laboratory, Project, Forum...). A capitalised word before a number ("Table 2", "Section 4") is not a name.
+const TR_ORG = /^(Laborator(y|ies)|Labs?|Universit(y|ies)|Institutes?|Cent(er|re)s?|Projects?|Foundations?|Forums?|Boards?|Groups?|Committees?|Consortium|Society|Association|Department|Council|Agency|Corporation|Inc|Ltd|GmbH|Team|Initiative|Organi[sz]ation)$/;
+const TR_JOINERS = new Set(['of', 'for', 'and', 'the', 'on', 'in', 'de', 'du', 'des', 'la', 'le', 'für', 'der', '&']);
+const TR_MONTHS = /^(January|February|March|April|May|June|July|August|September|October|November|December|Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday)$/;
+function trIdentifier(w) {
+  if (!/\p{L}/u.test(w)) return false;
+  if (/^\d+(\.\d+)?(st|nd|rd|th)$/.test(w) || /^\d+[-–]\p{Ll}+$/u.test(w)) return false;   // "2.5th", "128-core": words
+  return /\p{L}\+/u.test(w) || /\p{Ll}\p{Lu}/u.test(w) || (/\p{N}/u.test(w) && (w.match(/\p{L}/gu) || []).length >= 2) || /^\p{Lu}[\p{L}\p{N}]*-\p{Lu}/u.test(w);
+}
+// The document's names: capitalised words that it writes only that way, counted where they do not start a sentence
+// and are not followed by a number.
+function trDocNames(flow, body) {
+  const cap = new Map(), low = new Set();
+  for (const p of flow) for (const l of p.lines) {
+    if (l.size < 0.8 * body || l.size > 1.08 * body || l.items.every(it => !/\p{L}/u.test(it.str) || trBold(it))) continue;   // (not headings)
+    const toks = [...l.text.matchAll(/[\p{L}\p{N}][\p{L}\p{N}'’+-]*/gu)];
+    toks.forEach((m, k) => {
+      const w = m[0].replace(/[-'’]+$/, ''), before = l.text.slice(0, m.index).trimEnd(), after = l.text.slice(m.index + m[0].length).trimStart();
+      if (/^\p{Ll}/u.test(w)) { low.add(w.toLowerCase()); return; }
+      // counted after a word in lower case, among words mostly in lower case: one after a stop opens a sentence, and
+      // capitals among capitals make a title ("Programming Models and Applications")
+      if (!/^\p{Lu}/u.test(w) || k === 0 || !/^\p{Ll}/u.test(toks[k - 1][0]) || /[.!?:;]["'’”)]*$/u.test(before) || /^\(?\d/.test(after)) return;
+      const near = toks.slice(Math.max(0, k - 3), k + 4).filter((t, j) => j !== Math.min(k, 3) && /^\p{L}/u.test(t[0]) && !TR_JOINERS.has(t[0]));
+      if (near.length && near.filter(t => /^\p{Lu}/u.test(t[0])).length >= 0.5 * near.length) return;
+      cap.set(w, (cap.get(w) || 0) + 1);
+    });
+  }
+  return new Set([...cap.keys()].filter(w => w.length > 1 && !low.has(w.toLowerCase()) && !TR_MONTHS.test(w)));
+}
+function trProtectNames(q, names) {
+  // (a name keeps the spaces it had on each side: none in "Chapel's" or "(Chapel)")
+  const out = [], atomOf = (text, look, before, after) => { const id = /\|L(\d+)$/.exec(look); return { k: 'atom', atom: { id: 0, items: [], box: null, w: 0, word: [{ text, look, link: id ? +id[1] : null }], link: null, text, before, after, exact: true } }; };
+  // a reference's authors: its first words, up to the stop that ends them (not an initial's, nor "et al.")
+  let authors = -1;
+  if (q.label && /^\[[\w+.-]{1,12}\]$/.test(q.label.text) && q.parts[0]?.k === 'text') {
+    const t = q.parts[0].text;
+    for (const m of t.matchAll(/\.(\s|$)/g)) {
+      const word = /(\S+)$/.exec(t.slice(0, m.index))?.[1] || '';
+      if (/^(\p{Lu}|\p{Lu}\p{Ll}?\.?-?\p{Lu}|al|Jr|Sr)$/u.test(word.replace(/\.$/, ''))) continue;
+      authors = m.index; break;
+    }
+    const part = authors > 0 ? t.slice(0, authors) : '';
+    if (!part || part.split(/\s+/).length > 40 || !/^\s*\p{Lu}/u.test(part)) authors = -1;
+  }
+  // "Equation (3)", "Table 2" in the middle of an English sentence: the model leaves such a capitalised word as it is,
+  // as if it were a name, so it is sent in lower case and translated like any other word
+  q.parts.forEach((p, n) => {
+    if (p.k !== 'text' || p.ref) return;
+    const refNext = q.parts[n + 1]?.ref;
+    p.text = p.text.replace(/(?<=[\p{Ll}\d,;)]\s+)(Equations?|Tables?|Figures?|Sections?|Chapters?|Algorithms?|Appendix|Appendices|Listings?|Theorems?|Lemmas?)(?=\s+\(?\d|\s*$)/gu,
+      (w, _1, at, str) => (at + w.length < str.trimEnd().length || refNext ? w.toLowerCase() : w));
+  });
+  q.parts.forEach((p, n) => {
+    if (p.k !== 'text' || p.ref || !p.text.trim()) { out.push(p); return; }
+    const t = p.text, spans = [];
+    if (n === 0 && authors > 0) spans.push([0, authors, 'authors']);   // the authors, as one (their "and" is translated: trAuthorsAnd)
+    if (t.length < 20000) for (const m of t.matchAll(URLISH)) spans.push([m.index, m.index + m[0].replace(/[.,;:)]+$/, '').length]);
+    // (a token is trimmed of brackets and stops at its ends; very long ones, no word, are left alone)
+    const toks = [...t.matchAll(/\S+/g)].filter(m => m[0].length <= 200).map(m => { const core = m[0].replace(/^[([“"'‘]+/u, '').replace(/[)\]”"'’,.;:!?]+$/u, ''), s0 = m.index + m[0].indexOf(core); return { w: core, s: s0, e: s0 + core.length }; }).filter(x => x.w);
+    toks.forEach((x, k) => {
+      const next = toks[k + 1]?.w || '';
+      // (a name in brackets travels with them: the model would leave "()" behind)
+      const bracketed = t[x.s - 1] === '(' && t[x.e] === ')' ? [x.s - 1, x.e + 1] : [x.s, x.e];
+      if (trIdentifier(x.w)) spans.push(bracketed);
+      else if (names?.has(x.w) && !/^\(?\d/.test(next)) spans.push(bracketed);
+    });
+    // organisations: capitalised words, joined by "of", "for" and the like, ending in Laboratory, Project, Forum...
+    for (let k = 0; k < toks.length; k++) {
+      if (!/^\p{Lu}/u.test(toks[k].w)) continue;
+      let j = k;
+      while (j + 1 < toks.length && (/^\p{Lu}/u.test(toks[j + 1].w) || (TR_JOINERS.has(toks[j + 1].w) && /^\p{Lu}/u.test(toks[j + 2]?.w || '')))) j++;
+      for (let e = j; e > k; e--) if (TR_ORG.test(toks[e].w)) { spans.push([toks[k].s, toks[e].e]); k = e; break; }
+    }
+    if (!spans.length) { out.push(p); return; }
+    spans.sort((a, b) => a[0] - b[0] || b[1] - a[1]);
+    const merged = [];
+    for (const sp of spans) {
+      const last = merged.at(-1), gap = last ? t.slice(last[1], sp[0]) : '';
+      // (names next to each other, or joined by "du", "of" and the like, are one: "Université du Luxembourg")
+      if (last && (sp[0] <= last[1] || /^\s+$/.test(gap) || (/^\s+(\S+)\s+$/.test(gap) && TR_JOINERS.has(gap.trim()) && !/^(and|&)$/.test(gap.trim())))) { last[1] = Math.max(last[1], sp[1]); last[2] ||= sp[2]; }
+      else merged.push([...sp]);
+    }
+    let at = 0;
+    for (const [a, b, kind] of merged) {
+      if (a > at) out.push({ k: 'text', look: p.look, text: t.slice(at, a) });
+      const prev = out.at(-1), before = a > 0 ? /\s/.test(t[a - 1]) : !prev || prev.k !== 'text' || /\s$/.test(prev.text);
+      const atom = atomOf(t.slice(a, b), p.look, before, b >= t.length || /\s/.test(t[b]));
+      if (kind) atom.atom.authors = true;
+      out.push(atom); at = b;
+    }
+    if (at < t.length) out.push({ k: 'text', look: p.look, text: t.slice(at) });
+  });
+  return out;
 }
 
 // A word split at a line's end after a hyphen: one word broken for the line ("par-allel"), or two joined by a hyphen
@@ -7157,6 +7275,49 @@ function trHyphenKept(q, before, after) {
   if (!a || !b) return false;
   if (words.has(a + b)) return false;
   return words.has(`${a}-${b}`) || (a.length >= 3 && b.length >= 3 && words.has(a) && words.has(b));
+}
+
+// Pseudocode keywords (if, then, else: the words set in bold in an algorithm's lines), each translated once for the
+// whole document, from this list where it has the language and otherwise by the model on its own, so that every "if"
+// becomes the same word. They travel as placeholders; the words between them are translated as one sentence.
+const TR_KEYWORDS = {
+  fr: { if: 'si', then: 'alors', else: 'sinon', 'else if': 'sinon si', elif: 'sinon si', while: 'tant que', do: 'faire', for: 'pour', 'for each': 'pour chaque', foreach: 'pour chaque', each: 'chaque', to: 'à', in: 'dans', return: 'renvoyer', end: 'fin', repeat: 'répéter', until: 'jusqu’à', and: 'et', or: 'ou', not: 'non', function: 'fonction', procedure: 'procédure', input: 'entrée', output: 'sortie', require: 'requiert', ensure: 'garantit', begin: 'début', break: 'sortir', continue: 'continuer', true: 'vrai', false: 'faux' },
+  de: { if: 'wenn', then: 'dann', else: 'sonst', 'else if': 'sonst wenn', elif: 'sonst wenn', while: 'solange', do: 'tue', for: 'für', 'for each': 'für jedes', foreach: 'für jedes', each: 'jedes', to: 'bis', in: 'in', return: 'gib zurück', end: 'Ende', repeat: 'wiederhole', until: 'bis', and: 'und', or: 'oder', not: 'nicht', function: 'Funktion', procedure: 'Prozedur', input: 'Eingabe', output: 'Ausgabe', require: 'Voraussetzung', ensure: 'Ergebnis', begin: 'Beginn', break: 'abbrechen', continue: 'weiter', true: 'wahr', false: 'falsch' },
+  es: { if: 'si', then: 'entonces', else: 'si no', 'else if': 'si no, si', elif: 'si no, si', while: 'mientras', do: 'hacer', for: 'para', 'for each': 'para cada', foreach: 'para cada', each: 'cada', to: 'hasta', in: 'en', return: 'devolver', end: 'fin', repeat: 'repetir', until: 'hasta que', and: 'y', or: 'o', not: 'no', function: 'función', procedure: 'procedimiento', input: 'entrada', output: 'salida', require: 'requiere', ensure: 'garantiza', begin: 'inicio', break: 'salir', continue: 'continuar', true: 'verdadero', false: 'falso' },
+  it: { if: 'se', then: 'allora', else: 'altrimenti', 'else if': 'altrimenti se', elif: 'altrimenti se', while: 'finché', do: 'esegui', for: 'per', 'for each': 'per ogni', foreach: 'per ogni', each: 'ogni', to: 'fino a', in: 'in', return: 'restituisci', end: 'fine', repeat: 'ripeti', until: 'finché non', and: 'e', or: 'o', not: 'non', function: 'funzione', procedure: 'procedura', input: 'input', output: 'output', require: 'richiede', ensure: 'garantisce', begin: 'inizio', break: 'esci', continue: 'continua', true: 'vero', false: 'falso' },
+  pt: { if: 'se', then: 'então', else: 'senão', 'else if': 'senão se', elif: 'senão se', while: 'enquanto', do: 'faça', for: 'para', 'for each': 'para cada', foreach: 'para cada', each: 'cada', to: 'até', in: 'em', return: 'retornar', end: 'fim', repeat: 'repetir', until: 'até que', and: 'e', or: 'ou', not: 'não', function: 'função', procedure: 'procedimento', input: 'entrada', output: 'saída', require: 'requer', ensure: 'garante', begin: 'início', break: 'interromper', continue: 'continuar', true: 'verdadeiro', false: 'falso' },
+};
+async function trKeyword(job, phrase) {
+  const key = phrase.toLowerCase();
+  job.keywords ??= new Map();
+  if (!job.keywords.has(key)) {
+    let got = job.from === 'en' && Object.hasOwn(TR_KEYWORDS, job.to) && Object.hasOwn(TR_KEYWORDS[job.to], key) ? TR_KEYWORDS[job.to][key] : null;
+    if (!got) { try { got = (await trTranslate(job.from, job.to, [key]))[0]?.trim().replace(/[.!?。]+$/u, ''); } catch { got = null; } }
+    job.keywords.set(key, got || phrase);
+  }
+  const t = job.keywords.get(key);
+  return /^\p{Lu}/u.test(phrase) ? t[0].toLocaleUpperCase(job.to) + t.slice(1) : t;
+}
+// A reference's authors stay as written, but for the word that joins the last two ("A, B and C"), in the new language.
+async function trAuthorsAnd(job, a) {
+  const w = a.word[0];
+  if (!/\s(and|&)\s/.test(w.text) || job.from !== 'en') return;
+  const and = await trKeyword(job, 'and');
+  w.text = w.text.replace(/(,?)\s(and)\s(?=\S+\s?\S*$)/, (_, comma) => `${job.to === 'en' ? comma : ''} ${and} `);
+}
+async function trKeywords(job, q) {
+  const out = [];
+  for (const p of q.parts) {
+    const it = p.k === 'text' ? q.lookItem.get(p.look ?? q.look) : null, t = it ? p.text.trim() : '';
+    if (!it || !trBold(it) || !/^\p{L}[\p{L} ]*$/u.test(t) || t.split(/\s+/).length > 3) { out.push(p); continue; }
+    if (/^\s/.test(p.text)) out.push({ k: 'text', look: q.look, text: ' ' });
+    out.push({ k: 'atom', atom: { id: 0, items: [], box: null, w: 0, word: [{ text: await trKeyword(job, t), look: p.look, link: null }], link: null, text: t, before: true, after: true } });
+    if (/\s$/.test(p.text)) out.push({ k: 'text', look: q.look, text: ' ' });
+  }
+  q.parts = out;
+  q.atoms = q.parts.filter(p => p.k === 'atom').map(p => p.atom);
+  q.atoms.forEach((a, k) => { a.id = k; });
+  q.text = q.parts.map(p => (p.k === 'atom' ? ' ' : p.text)).join('').replace(/\s+/g, ' ').trim();
 }
 
 // ---- translating paragraphs, their atoms kept
@@ -7203,14 +7364,16 @@ function trSpaceAtoms(pieces) {
     if (!p.atom) { out.push({ ...p }); return; }
     const prev = out.at(-1);
     if (prev && !prev.atom) {
-      if (p.atom.before && !/\s$/.test(prev.text)) prev.text += ' ';
-      if (!p.atom.before) prev.text = prev.text.replace(/\s+$/, '');
+      // (a name that the model moved next to a word is set apart from it, whatever it touched in the original)
+      const before = p.atom.before || (p.atom.exact && /[\p{L}\p{N}]$/u.test(prev.text.trimEnd()));
+      if (before && !/\s$/.test(prev.text)) prev.text += ' ';
+      if (!before) prev.text = prev.text.replace(/\s+$/, '');
     } else if (prev?.atom && (p.atom.before)) out.push({ look: null, text: ' ' });
     out.push(p);
     const next = pieces[k + 1];
     if (next && !next.atom) {
       const n = { ...next };
-      if ((p.atom.after || p.atom.word) && !/^[\s,.;:!?)\]]/.test(n.text)) n.text = ' ' + n.text;   // never glued to the next word
+      if ((p.atom.after || (p.atom.word && !p.atom.exact) || (p.atom.exact && /^[\p{L}\p{N}]/u.test(n.text))) && !/^[\s,.;:!?)\]’']/.test(n.text)) n.text = ' ' + n.text;   // never glued to the next word
       if (!p.atom.after && /^\s+[,.;:!?)]/.test(n.text)) n.text = n.text.replace(/^\s+/, '');
       pieces[k + 1] = n;
     }
@@ -7247,7 +7410,9 @@ async function trTranslateFlow(job, paras) {
     plain.forEach((q, i) => { q.out = [{ look: null, text: got[i] || q.text }]; });
   }
   for (const q of paras) {
-    for (const p of q.out) if (!p.atom) p.text = p.text.replace(/\s+/g, ' ');
+    // (no space before a stop, a comma or a closing bracket, which the HTML mode sometimes leaves next to a tag)
+    for (const p of q.out) if (!p.atom) p.text = p.text.replace(/\s+/g, ' ').replace(/ +([.,)\]])/g, '$1');
+    q.out.forEach((p, k) => { if (!p.atom && k && /^ [.,)\]]/.test(p.text)) p.text = p.text.slice(1); });
     if (!q.out.some(p => p.atom || p.text.trim())) q.out = q.parts.map(p => (p.k === 'atom' ? { atom: p.atom } : { look: p.look, text: p.text }));
     q.out = q.out.map(p => (p.atom ? p : { look: p.look === q.look ? null : p.look, text: p.text }));
   }
@@ -7289,7 +7454,8 @@ function trTightLinks(q, pieces) {
   const out = pieces.map(p => ({ ...p }));
   out.forEach((p, k) => {
     const t = !p.atom && tight.get(p.look); if (!t) return;
-    p.text = p.text.trim();
+    if (t.before) p.text = p.text.trimStart();   // only the sides the original had tight
+    if (t.after) p.text = p.text.trimEnd();
     if (t.before && out[k - 1] && !out[k - 1].atom) out[k - 1].text = out[k - 1].text.replace(/\s+$/, '');
     if (t.after && out[k + 1] && !out[k + 1].atom) out[k + 1].text = out[k + 1].text.replace(/^\s+/, '');
   });
@@ -7320,7 +7486,7 @@ function trSetLines(job, q, W) {
   if (q.label) { label = h('span', { class: 'trm-box', text: q.label.text }); label.style.width = q.label.w + 'pt'; trApplyFont(label, q.fonts.get(q.label.look) || main); el.append(label); }
   for (const p of q.out) {
     if (p.atom?.word) {
-      const keep = h('span'); keep.style.whiteSpace = 'nowrap';   // a citation is not broken across lines
+      const keep = h('span'); if (!p.atom.exact) keep.style.whiteSpace = 'nowrap';   // a citation is not broken across lines; a list of names may be
       for (const [k, w] of p.atom.word.entries()) {
         const ft = q.fonts.get(w.look) || main, sp = h('span', { text: w.text }); trApplyFont(sp, ft); keep.append(sp);
         nodes.push({ text: sp.firstChild, ft, link: w.link ?? null, glued: k > 0 });
@@ -7401,11 +7567,41 @@ function trNewPage(job, P) {
   fl.bottom = job.frame.bottom; fl.colTop = job.frame.top;
   return page;
 }
-// The next place for text: the next column, or a new page.
+// The next place for text: the next column, or a new page; floats waiting go at its top.
 function trNextRegion(job, P) {
   const fl = job.flow;
-  if (job.frame.cols.length > 1 && fl.colIdx === 0) { fl.colIdx = 1; fl.y = fl.colTop; fl.fresh = true; return; }
-  trNewPage(job, fl.page?.home === P ? P : P); fl.y = job.frame.top; fl.fresh = true;
+  if (job.frame.cols.length > 1 && fl.colIdx === 0) { fl.colIdx = 1; fl.y = fl.colTop; fl.fresh = true; }
+  else { trNewPage(job, P); fl.y = job.frame.top; fl.fresh = true; }
+  trFlushFloats(job);
+}
+// A float that starts at element k (a captioned figure, table or algorithm: the band and the caption above or below
+// it): the index of its last element, or -1.
+function trFloatEnd(els, k) {
+  const e = els[k], n = els[k + 1], floats = b => b?.type === 'band' && ['figure', 'table', 'ruled'].includes(b.kind);
+  if (e.type === 'para' && e.caption && e.keepNext && floats(n)) return n.keepNext && els[k + 2]?.caption ? k + 2 : k + 1;
+  if (floats(e) && e.keepNext && n?.type === 'para' && n.caption) return k + 1;
+  return -1;
+}
+function trFloatHeight(job, els) {
+  return els.reduce((h, e) => h + (e.type === 'band' ? e.box[3] - e.box[1] + (e.grow || 0) : (e.set?.lines.length || 1) * e.pitch + 0.3 * e.size), 0) + job.body * els.length;
+}
+// The floats waiting, placed from here on in their order while they fit (the first one always does, at a region's
+// top), then a line's space before the text.
+function trFlushFloats(job) {
+  const fl = job.flow;
+  if (fl.flushing || !fl.floats?.length) return;
+  fl.flushing = true;
+  try {
+    let placed = false;
+    while (fl.floats.length) {
+      const g = fl.floats[0];
+      if (!fl.fresh && trTopFor(job, g.P, g.els[0]) - fl.bottom < trFloatHeight(job, g.els)) break;
+      fl.floats.shift();
+      g.els.forEach((e, j) => trPlace(job, g.P, e, g.els[j + 1]));
+      placed = true;
+    }
+    if (placed) { fl.y -= job.pitch; fl.prev = null; }
+  } finally { fl.flushing = false; }
 }
 function trRegion(job, el) {
   const F = job.frame, fl = job.flow;
@@ -7563,8 +7759,13 @@ function trCharBoxes(it, chars) {
 }
 // A table's cells: each chunk of each row line, set as a small paragraph in its column. Rows grow when a translated
 // cell needs more lines than the original.
-function trTableCells(P, b) {
-  const lines = [...b.lines].sort((x, y) => y.y - x.y), chunks = lines.map(l => trChunks(l, P.gfx));
+// A ruled box (an algorithm, pseudocode) with words in it, not only formulas and code.
+const trHasProse = b => b.lines.some(l => l.items.filter(it => it.cls === 'text' && /\p{L}{2}/u.test(it.str)).map(it => it.str).join(' ').split(/\s+/).filter(w => /\p{L}{2}/u.test(w)).length >= 2);
+// An algorithm's lines are cells of a table of one column: each keeps its indent and, when its translation is longer
+// than the box, wraps under itself with a hanging indent; the box grows by the lines added.
+function trTableCells(P, b, algo = false) {
+  const lines = [...b.lines].sort((x, y) => y.y - x.y);
+  const chunks = algo ? lines.map(l => { const its = l.items.filter(it => it.str.trim()); return [{ items: l.items, x0: Math.min(...its.map(it => it.x)), x1: Math.max(...its.map(it => it.x + it.w)), line: l, text: l.text }]; }) : lines.map(l => trChunks(l, P.gfx));
   // columns: the chunks of all rows, overlapping ones merged (numbers set to the right start in different places)
   const cols = [];
   for (const c of chunks.flat().sort((x, y) => x.x0 - y.x0)) { const last = cols.at(-1); if (last && c.x0 < last.x1 - 0.5) last.x1 = Math.max(last.x1, c.x1); else cols.push({ x0: c.x0, x1: c.x1 }); }
@@ -7584,6 +7785,7 @@ function trTableCells(P, b) {
       const right = same.length > 1 && same.every(o => Math.abs(o.x1 - col.x1) < 1.2) && same.some(o => Math.abs(o.x0 - col.x0) > 1.2);
       const centre = !right && same.length > 1 && same.every(o => Math.abs((o.x0 + o.x1) / 2 - (col.x0 + col.x1) / 2) < 1.2) && same.some(o => Math.abs(o.x0 - col.x0) > 1.2);
       const line = { y: l.y, size: l.size, items: c.items, x0: c.x0, x1: c.x1, text: c.text };
+      if (algo) return { type: 'para', cell: true, algo: true, lines: [line], x0: c.x0, x1: b.box[2] - 1, size: l.size, pitch: lines[r + 1] ? Math.min(1.25 * l.size, l.y - lines[r + 1].y) : 1.2 * l.size, indent: 0, hang: true, hangW: 1.5 * l.size, label: null, align: 'left', base: l.y, col: b.col, span: [c.x0 - 1, b.box[2] - 0.5] };
       const x0 = right || centre ? col.x0 : c.x0, x1 = right ? col.x1 : centre ? col.x1 : Math.max(col.x1, end);
       return { type: 'para', cell: true, lines: [line], x0, x1, size: l.size, pitch: 1.2 * l.size, indent: 0, hang: false, label: null, align: right ? 'right' : centre ? 'center' : 'left', base: l.y, col: b.col, span: [Math.min(x0, c.x0) - 1, Math.max(x1, c.x1) + 0.5] };
     });
@@ -7601,6 +7803,7 @@ function trPrepFlowPage(job, P) {
   for (const b of els.filter(e => e.type === 'band')) {
     b.links = P.links.filter(l => !l.used && l.rect[0] >= b.box[0] - 2 && l.rect[2] <= b.box[2] + 2 && l.rect[1] >= b.box[1] - 2 && l.rect[3] <= b.box[3] + 2).map(l => { l.used = true; return { link: l.id, rect: l.rect }; });
     if (b.kind === 'table') trTableCells(P, b);
+    else if (b.kind === 'ruled' && trHasProse(b)) trTableCells(P, b, true);   // an algorithm: its words are translated
   }
   for (const q of els) if (q.type === 'para' && !q.footnote && !q.heading && q.lines.length > 1) {
     job.paras.all++;
@@ -7664,13 +7867,24 @@ async function trFlowPage(job, P) {
     align: Math.abs((l.x0 + l.x1) / 2 - (P.crop.x0 + P.crop.x1) / 2) < 3 ? 'center' : l.x0 > (P.crop.x0 + P.crop.x1) / 2 ? 'right' : 'left', number: l.number, src: l }));
   const all = [...paras, ...cells, ...furn];
   for (const q of all) trParaParts(q);
+  for (const q of cells) if (q.algo) await trKeywords(job, q);
+  for (const q of paras) for (const a of q.atoms) if (a.authors) await trAuthorsAnd(job, a);
   const same = job.autoFrom && trDetect(paras.map(q => q.text).join('\n')) === job.to;
   if (same) job.notes.same.push(P.i);
-  const words = all.filter(q => !same && /\p{L}/u.test(q.text));
+  // (a line of a formula whose only letters are names like "min" and "max" is not sent to be translated: the model
+  // would move its pieces about)
+  const MATH_NAMES = /^(min|max|log|ln|lg|exp|sin|cos|tan|cot|sec|csc|arcsin|arccos|arctan|sinh|cosh|tanh|lim|sup|inf|arg|argmin|argmax|det|dim|gcd|lcm|mod|deg|ker|hom|Pr|var|cov|tr|diag|sgn|sign)$/i;
+  const words = all.filter(q => !same && (q.text.match(/\p{L}{2,}/gu) || []).some(w => !MATH_NAMES.test(w)));
   if (job.stop) return;
   await trTranslateFlow(job, words);
-  for (const q of all) if (!q.out) q.out = q.parts.map(p => (p.k === 'atom' ? { atom: p.atom } : { look: p.look === q.look ? null : p.look, text: p.text }));
+  // what is not translated keeps its words, with the spaces its formulas had around them
+  for (const q of all) if (!q.out) q.out = trSpaceAtoms(q.parts.map(p => (p.k === 'atom' ? { atom: p.atom } : { look: p.look === q.look ? null : p.look, text: p.text })));
   for (const q of all) trRelink(job, q);
+  // in pseudocode, the words after a keyword go on in lower case where the original's did ("si moins de", not "si Moins")
+  for (const q of cells) if (q.algo && q.out) q.out.forEach((p, k) => {
+    const n = q.out[k + 1], src = p.atom?.word && q.parts[q.parts.findIndex(x => x.atom === p.atom) + 1];
+    if (n && !n.atom && src?.k === 'text' && /^\s*\p{Ll}/u.test(src.text) && /^\s*\p{Lu}\p{Ll}/u.test(n.text)) n.text = n.text.replace(/\p{Lu}/u, c => c.toLocaleLowerCase(job.to));
+  });
   // fonts, direction, alignment, width, and the lines each paragraph makes
   const rtl = TR_RTL.has(job.to);
   for (const q of all) {
@@ -7696,10 +7910,24 @@ async function trFlowPage(job, P) {
   // place: after what came before, or on a fresh page where the source page starts below a page that ended early
   const fl = job.flow;
   const flowEls = els.filter(e => !e.footnote), notes = paras.filter(q => q.footnote);
-  if (!fl.page) { trNewPage(job, P); fl.y = flowEls[0] ? Math.max(flowEls[0].srcTop, job.frame.top) : job.frame.top; fl.y = flowEls[0]?.srcTop ?? job.frame.top; fl.fresh = true; }
-  else if (fl.lastP && fl.lastP.endsEarly) { trNewPage(job, P); fl.y = Math.min(job.frame.top, flowEls[0]?.srcTop ?? job.frame.top); fl.fresh = true; }
+  if (!fl.page) { trNewPage(job, P); fl.y = flowEls[0]?.srcTop ?? job.frame.top; fl.fresh = true; trFlushFloats(job); }
+  else if (fl.lastP && fl.lastP.endsEarly) { trNewPage(job, P); fl.y = Math.min(job.frame.top, flowEls[0]?.srcTop ?? job.frame.top); fl.fresh = true; trFlushFloats(job); }
   if (notes.length) trPlaceFootnotes(job, P, notes);
-  flowEls.forEach((e, k) => trPlace(job, P, e, flowEls[k + 1]));
+
+  for (let k = 0; k < flowEls.length; k++) {
+    const end = trFloatEnd(flowEls, k);
+    if (end < 0) { trPlace(job, P, flowEls[k], flowEls[k + 1]); continue; }
+    // A figure, table or algorithm with its caption that does not fit where it would go waits for the top of the next
+    // column or page, and the text after it fills this one, as LaTeX places floats; one waiting keeps the next behind it.
+    const group = flowEls.slice(k, end + 1);
+    if (fl.floats?.length || (!fl.fresh && trTopFor(job, P, group[0]) - fl.bottom < trFloatHeight(job, group))) {
+      (fl.floats ??= []).push({ P, els: group }); fl.prev = null;
+    } else {
+      if (!fl.fresh && fl.prev?.P !== P) { fl.y -= job.pitch; fl.prev = null; }   // set apart from text that came from elsewhere
+      group.forEach((e, j) => trPlace(job, P, e, group[j + 1] ?? flowEls[end + 1]));
+    }
+    k = end;
+  }
   const low = Math.min(...flowEls.map(e => e.srcBottom));
   P.endsEarly = flowEls.length > 0 && low - job.frame.bottom > 0.2 * (job.frame.top - job.frame.bottom);
   fl.lastP = P;
@@ -7976,6 +8204,8 @@ function trStructure(job, pages) {
     toks.slice(1, /-\s*$/.test(l.text) ? -1 : undefined).forEach(t => { words.add(t); for (const part of t.split('-')) words.add(part); });
   }
   for (const p of flow) p.words = words;
+  const names = trDocNames(flow, job.body);
+  for (const p of flow) p.names = names;
   const typical = flow.length > 1 ? flow.slice(1) : flow;
   const top = median(typical.map(p => Math.max(...p.lines.map(l => l.y + 0.8 * l.size))));
   let bottom = Math.min(...flow.map(p => Math.min(...p.lines.map(l => l.y - 0.3 * l.size))));
@@ -8035,6 +8265,8 @@ async function trSaveCopy() {
     const order = [], fixed = [];
     let run = [];
     const closeRun = async () => {
+      // floats still waiting at the end go where there is room, or on a page of their own
+      for (let guard = 0; job.flow.floats?.length && guard < 100; guard++) { const n = job.flow.floats.length; trFlushFloats(job); if (job.flow.floats.length === n) trNextRegion(job, job.flow.floats[0].P); }
       if (!job.flow.pages.length) return;
       const made = await trBuildFlowPages(job, job.flow.pages);
       (job.flowPagesAll ??= []).push(...made);
@@ -8183,7 +8415,8 @@ async function trCopySummary(job, r, n) {
   for (const [orig, got] of job.fontNotes) {
     for (const [name, kind] of got) {
       if (kind === 'own' || kind === 'exact') { if (!same.includes(orig)) same.push(orig); }
-      else other.push(kind === 'stand-in' ? `${orig}: ${name}, which stands in for it` : kind === 'family' ? `${orig}: ${name} from this computer` : `${orig}: not on this computer, so a ${name} font of the same weight and slant`);
+      else other.push(kind === 'stand-in' ? `${orig}: ${name}, which stands in for it` : kind === 'family' ? `${orig}: ${name} from this computer`
+        : kind === 'lacks' ? `${orig}: it has no letters for ${trName(job.to)}, so a ${name} font of the same weight and slant` : `${orig}: not on this computer, so a ${name} font of the same weight and slant`);
     }
   }
   if (same.length) notes.push(`Fonts as in the original: ${same.join(', ')}.`);
