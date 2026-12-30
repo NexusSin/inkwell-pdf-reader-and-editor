@@ -259,6 +259,7 @@ async function openDocument(bytes, name, opts = {}) {
     built.prox.forEach((pg, i) => proxies.set('0:' + i, pg));
     S.docs = [doc]; S.pages = built.pages; S.history = []; S.future = []; S.dirty = false; S.selected = null; S.cur = 0;
     S.fileName = name; S.isSample = !!opts.sample; S.search.index = new Map(); S.fit = prefs().zoom;
+    S.compare = null; document.querySelector('.cmp-chip')?.remove();
     S.fileId = opts.fileId || null; S.overwriteOk = false; S.meta = null; paneLoaded.clear(); S.viewRot = 0; viewHist.back = []; viewHist.fwd = [];   // fileId: the desktop app's handle on the file, for Save
     $('#emptyState')?.remove();
     S.scale = fitScale(S.fit);
@@ -607,6 +608,11 @@ function renderOverlays(p) {
       const { d, fill } = markPath(a.kind, [l, t], [r, b], (b - t) * 0.12);
       v.sh.append(sv('path', { d, fill: fill ? a.stroke : 'none', stroke: a.stroke, 'stroke-width': Math.max(1, (b - t) * 0.12), 'stroke-linecap': 'round', 'stroke-linejoin': 'round' }));
       v.sh.append(sv('rect', { x: l, y: t, width: r - l, height: b - t, class: 'fillhit', fill: 'transparent', 'data-aid': a.id }));
+    } else if (a.type === 'box' && BOX_TOOLS.has(a.kind)) {
+      const [l, t, r, b] = boxView(a, vp);
+      v.sh.append(sv('rect', { x: l, y: t, width: r - l, height: b - t, class: 'k-' + a.kind, 'data-aid': a.id }));
+      if (a.kind !== 'redact' && b - t > 12) { const tx = sv('text', { x: l + 4, y: t + 11, class: 'k-label' }); tx.textContent = a.kind === 'link' ? (a.url || (a.page ? 'Page ' + a.page : 'Link')) : a.name; v.sh.append(tx); }
+      v.sh.append(sv('rect', { x: l, y: t, width: r - l, height: b - t, class: 'fillhit', fill: 'transparent', 'data-aid': a.id }));
     } else if (a.type === 'box') {
       const [l, t, r, b] = boxView(a, vp);
       const layer = a.blend === 'multiply' ? v.hl : v.sh;
@@ -664,6 +670,7 @@ function renderOverlays(p) {
       v.ann.append(pin);
     }
   }
+  if (S.compare) drawCompare(p, v, vp);
   drawSelection(p, v, vp);
 }
 function annotBounds(a, vp, v) {
@@ -1072,7 +1079,7 @@ function setTool(t) {
   $('#btnStamp').setAttribute('aria-pressed', String(t === 'place' && S.pending?.label === 'stamp'));
   $('#btnMarquee').setAttribute('aria-pressed', String(t === 'marquee'));
   $('#btnInitials').setAttribute('aria-pressed', String(t === 'place' && S.pending?.label === 'initials'));
-  $('#btnMoreTools').setAttribute('aria-pressed', String(t === 'measure' || (t === 'place' && S.pending?.label === 'date')));
+  $('#btnMoreTools').setAttribute('aria-pressed', String(['measure', 'crop', 'link', 'redact', 'field'].includes(t) || (t === 'place' && S.pending?.label === 'date')));
   if (t !== 'select') { deselect(); hideSelMenu(); }
   updateOptions();
 }
@@ -1081,6 +1088,9 @@ function makeBox(kind, box) {
   if (kind === 'highlight') return { id: nid(), type: 'box', kind, ...box, fill: S.style.highlight.color, opacity: 0.4, blend: 'multiply' };
   if (kind === 'rect' || kind === 'oval') return { id: nid(), type: 'box', kind, ...box, stroke: S.style.rect.color, sw: S.style.rect.width, opacity: 1, ...commentMeta() };
   if (kind === 'whiteout') return { id: nid(), type: 'box', kind, ...box, fill: '#FFFFFF', opacity: 1 };
+  if (kind === 'redact') return { id: nid(), type: 'box', kind, ...box };
+  if (kind === 'field') return { id: nid(), type: 'box', kind, ...box, ftype: S.fieldKind || 'text', name: nextFieldName(S.fieldKind || 'text') };
+  if (kind === 'link') return { id: nid(), type: 'box', kind, ...box, url: '', page: 0 };
   if (MARKS.has(kind)) return { id: nid(), type: 'box', kind, ...box, stroke: S.style.mark.color, sw: 1, opacity: 1 };
   return { id: nid(), type: 'box', kind, ...box, fill: S.style.draw.color, opacity: 1 }; // underline, strike
 }
@@ -1157,9 +1167,11 @@ function onOverlayDown(e, key) {
       const q = ev.type === 'pointerup' ? localPt(ev, key) : last;
       const l = Math.min(start[0], q[0]), t = Math.min(start[1], q[1]), r = Math.max(start[0], q[0]), b = Math.max(start[1], q[1]);
       if (r - l < 3 || b - t < 3) return;
+      if (tool === 'crop') { cropTo(key, viewRectToBox(l, t, r, b, vp)); return; }
       const a = tool === 'highlight' ? makeMarkup('highlight', [viewRectToQuad(l, t, r, b, vp)])
         : makeBox(tool === 'shape' ? S.shape : tool, viewRectToBox(l, t, r, b, vp));
       commitAnnots(key, pg => { pg.annots = [...pg.annots, a]; });
+      if (tool === 'field' || tool === 'link') editBoxProps(key, a.id, true);
     };
   }
   const end = ev => { ovl.removeEventListener('pointermove', onMove); ovl.removeEventListener('pointerup', end); ovl.removeEventListener('pointercancel', end); onEnd(ev); };
@@ -2278,6 +2290,7 @@ function optContextFor(a, placed) {
     if (a.type === 'textbox') return { kind: 'textbox', a };
     if (a.type === 'textedit') return { kind: 'text', a };
     if (a.type === 'ink') return { kind: 'draw', a };
+    if (a.type === 'box' && BOX_TOOLS.has(a.kind)) return { kind: a.kind, plain: true, a };
     if (a.type === 'box') return a.kind === 'whiteout' ? null : { kind: a.kind === 'highlight' ? 'highlight' : a.kind === 'rect' || a.kind === 'oval' ? 'rect' : 'mark', a };
     if (a.type === 'line' || a.type === 'poly') return { kind: 'rect', a };
     if (a.type === 'markup') return { kind: a.sub === 'highlight' ? 'highlight' : 'markup', a };
@@ -2286,6 +2299,7 @@ function optContextFor(a, placed) {
   return undefined;   // no item takes them: the tool's own
 }
 function optContextTool() {
+  if (['redact', 'field', 'link', 'crop'].includes(S.tool)) return { kind: S.tool, plain: true };
   if (S.tool === 'shape') return { kind: 'rect', shapes: true };
   if (S.tool === 'measure') return { kind: 'rect', measures: true };
   if (S.tool === 'textbox') return { kind: 'textbox', textbox: true };
@@ -2304,8 +2318,19 @@ function updateOptions() {
   const ctx = optContext(); const opts = $('#opts');
   opts.hidden = !ctx; if (!ctx) return;
   const { kind, a } = ctx;
+  // redaction, form fields, links and crop: their own buttons instead of colours and sizes
+  const ot = $('#optTool'), plain = !!ctx.plain;
+  for (const id of ['#swatches', '#swMore', '#optSizeWrap', '#optFontWrap', '#optShape', '#optTextbox', '#optMark', '#optMeasure', '#optDate', '#optAutofill']) if (plain) $(id).hidden = true;
+  $('#swatches').hidden = $('#swMore').hidden = plain; ot.hidden = !plain;
+  if (plain) {
+    $('#optTitle').textContent = { redact: 'Redact', field: 'Form field', link: 'Link', crop: 'Crop' }[kind];
+    const okey = kind + ':' + (a?.id || '') + ':' + (kind === 'field' ? S.fieldKind : '') + ':' + redactions().length;
+    if (ot.dataset.key !== okey) { ot.dataset.key = okey; ot.replaceChildren(...toolOptions(kind, a)); }
+    return;
+  }
+  ot.dataset.key = '';
   $('#optTitle').textContent = ctx.measures ? 'Measure' : a && S.tool === 'select' ? 'Selected ' + (OPT_TITLES[kind] || 'item').toLowerCase() : OPT_TITLES[kind] || '';
-  $('#optDate').hidden = !(kind === 'text' && S.tool === 'text');
+  $('#optDate').hidden = $('#optAutofill').hidden = !(kind === 'text' && S.tool === 'text');
   const palette = kind === 'highlight' ? MARK : INK;
   const color = String(a ? (a.type === 'box' ? (a.stroke || a.fill) : a.color) : S.style[kind].color).toLowerCase();
   // update controls in place: rebuilding them between pointerdown and click would swallow the click
@@ -3738,6 +3763,12 @@ async function drawAnnot(doc, pg, p, a, cache) {
   } else if (a.type === 'box' && MARKS.has(a.kind)) {
     const h0 = a.y1 - a.y0, { d, fill } = markPath(a.kind, [a.x0, -a.y1], [a.x1, -a.y0], h0 * 0.12);
     pg.drawSvgPath(d, { x: 0, y: 0, borderColor: toRgb(a.stroke), borderWidth: Math.max(0.6, h0 * 0.12), borderLineCap: LineCapStyle.Round, ...(fill ? { color: toRgb(a.stroke) } : {}) });
+  } else if (a.type === 'box' && a.kind === 'redact') {
+    // a mark waiting for Apply redactions: nothing is written, so nothing looks redacted that is not
+  } else if (a.type === 'box' && a.kind === 'field') {
+    addFormField(doc, pg, a);
+  } else if (a.type === 'box' && a.kind === 'link') {
+    addLinkAnnot(doc, pg, a);
   } else if (a.type === 'box') {
     const o = { x: a.x0, y: a.y0, width: a.x1 - a.x0, height: a.y1 - a.y0 };
     if (a.fill) { o.color = toRgb(a.fill); o.opacity = a.opacity ?? 1; }
@@ -4009,6 +4040,9 @@ async function buildPdf(opts = {}) {
   }
   if (opts.noComments) stripComments(base); else await writeComments(base, comments);
   if (S.meta) { const m = S.meta; base.setTitle(m.title); base.setAuthor(m.author); base.setSubject(m.subject); base.getInfoDict().set(PDFName.of('Keywords'), PDFHexString.fromText(m.keywords || '')); }
+  if (S.meta?.lang) base.catalog.set(PDFName.of('Lang'), PDFString.of(S.meta.lang));   // from the accessibility check
+  if (S.meta?.showTitle) base.catalog.getOrCreateViewerPreferences().setDisplayDocTitle(true);
+  if (S.meta?.tabOrder) for (const pg of finalPages) pg.node.set(PDFName.of('Tabs'), PDFName.of('S'));
   base.setModificationDate(new Date());
   if (opts.flatten) { await base.flush(); flattenDoc(base); }   // flush: embedded appearances become real objects first
   return await base.save();
@@ -4323,6 +4357,852 @@ async function makeSample() {
   return await doc.save();
 }
 
+/* ================= Pro tools ================= */
+// The tools Acrobat Pro sells, here for free and all on this computer: nothing is sent anywhere. Most change the whole
+// document: they build it as it stands (comments, entries and edits included) and open the result in its place.
+
+// Files chosen with the system's picker, read in full: [{ name, type, bytes }] (empty if the person cancels).
+function pickFiles(accept, multiple = true) {
+  return new Promise(res => {
+    const inp = h('input', { type: 'file', accept, multiple, hidden: true });
+    const done = async () => { const out = []; for (const f of inp.files || []) out.push({ name: f.name, type: f.type, bytes: new Uint8Array(await f.arrayBuffer()) }); inp.remove(); res(out); };
+    inp.addEventListener('change', done, { once: true });
+    inp.addEventListener('cancel', () => { inp.remove(); res([]); }, { once: true });
+    document.body.append(inp); inp.click();
+  });
+}
+// Pages typed as "1-3, 7, 10-" (parseRange, as for printing); nothing typed means every page.
+const pagesIn = (text, n) => String(text || '').trim() ? parseRange(String(text), n) : [...Array(n).keys()];
+const rangeError = n => toast(`Type pages like 1-3, 5 or 4- (this document has ${n} page${n === 1 ? '' : 's'}).`, 'error');
+// Runs `change` on the document as it stands and opens the result in its place, unsaved and under the same name, so
+// Save writes it where it came from. These steps have no Undo: close without saving to go back.
+async function applyToDocument(busy, change, done) {
+  if (!S.pages.length) return false;
+  endTransientEdits(); setBusy(true, busy);
+  try {
+    const out = await change(await buildPdf());
+    if (!out) return false;
+    const keep = { name: S.fileName, fileId: S.fileId, cur: S.cur, sample: S.isSample };
+    if (!(await openDocument(out, keep.name, { fileId: keep.fileId, sample: keep.sample }))) return false;
+    S.dirty = true; updateDirty();
+    if (keep.cur > 0) goToPage(Math.min(keep.cur, S.pages.length - 1), { record: false });
+    if (done) toast(done);
+    return true;
+  } catch (e) { console.error(e); toast(e instanceof UserError ? e.message : `That did not work. ${e?.message || ''}`, 'error'); return false; }
+  finally { setBusy(false); }
+}
+const field = (label, input, hint) => h('label', { class: 'tool-field' }, h('span', { text: label }), input, hint ? h('span', { class: 'tool-hint', text: hint }) : null);
+const textIn = (value = '', o = {}) => h('input', { class: 'field-input', type: 'text', value, ...o });
+function selectIn(opts, value) { const s = h('select', { class: 'field-input' }, ...opts.map(([v, t]) => h('option', { value: String(v), text: t }))); s.value = String(value); return s; }
+const fmtSize = n => n >= 1048576 ? (n / 1048576).toFixed(1) + ' MB' : Math.max(1, Math.round(n / 1024)) + ' KB';
+const hexOfBytes = b => [...b].map(x => x.toString(16).padStart(2, '0')).join('');
+const catBytes = (...parts) => { const out = new Uint8Array(parts.reduce((s, p) => s + p.length, 0)); let o = 0; for (const p of parts) { out.set(p, o); o += p.length; } return out; };
+
+// A page as the reader sees it: its width and height, how it is turned, and where a point (u right, v up from the
+// bottom-left corner of what the reader sees) lies on the page itself. Text drawn with the page's turn reads upright.
+function pageFrame(pg) {
+  const cb = pg.getCropBox(), rot = ((pg.getRotation().angle % 360) + 360) % 360;
+  const at = (u, v) => rot === 90 ? [cb.x + cb.width - v, cb.y + u] : rot === 180 ? [cb.x + cb.width - u, cb.y + cb.height - v] : rot === 270 ? [cb.x + v, cb.y + cb.height - u] : [cb.x + u, cb.y + v];
+  return { w: rot % 180 ? cb.height : cb.width, h: rot % 180 ? cb.width : cb.height, rot, at };
+}
+// Text a standard font can write: any other character becomes "?".
+function encodable(font, text) { return [...String(text)].map(ch => { try { font.encodeText(ch); return ch; } catch { return '?'; } }).join(''); }
+// Writes text upright at a spot ('tl' top left … 'br' bottom right) `margin` points in from the edges the reader sees.
+function drawAtSpot(pg, font, text, spot, { size, color, margin, opacity = 1 }) {
+  const f = pageFrame(pg), tw = font.widthOfTextAtSize(text, size), asc = font.heightAtSize(size, { descender: false });
+  const u = spot[1] === 'l' ? margin : spot[1] === 'r' ? f.w - margin - tw : (f.w - tw) / 2, v = spot[0] === 't' ? f.h - margin - asc : margin;
+  const [x, y] = f.at(u, v);
+  pg.drawText(text, { x, y, size, font, color: toRgb(color), opacity, rotate: degrees(f.rot) });
+}
+const SPOTS = [['tl', 'Top left'], ['tc', 'Top centre'], ['tr', 'Top right'], ['bl', 'Bottom left'], ['bc', 'Bottom centre'], ['br', 'Bottom right']];
+const INK_CHOICES = [['#1B1F2A', 'Black'], ['#596173', 'Grey'], ['#1F3A93', 'Blue'], ['#B3261E', 'Red']];
+
+/* ---------- combine files: PDFs and pictures, in the order chosen, into one PDF ---------- */
+async function combineFiles() {
+  const list = [];
+  const ol = h('ol', { class: 'file-order', 'aria-label': 'Files to combine, in order' });
+  const draw = () => ol.replaceChildren(...list.map((f, i) => h('li', {}, h('span', { text: f.name, title: f.name }),
+    h('button', { class: 'btn icon sm', type: 'button', 'aria-label': `Move ${f.name} up`, title: 'Move up', disabled: i === 0, onclick: () => { [list[i - 1], list[i]] = [list[i], list[i - 1]]; draw(); } }, icon('up')),
+    h('button', { class: 'btn icon sm', type: 'button', 'aria-label': `Move ${f.name} down`, title: 'Move down', disabled: i === list.length - 1, onclick: () => { [list[i + 1], list[i]] = [list[i], list[i + 1]]; draw(); } }, icon('down')),
+    h('button', { class: 'btn icon sm', type: 'button', 'aria-label': `Remove ${f.name}`, title: 'Remove', onclick: () => { list.splice(i, 1); draw(); } }, icon('close')))));
+  const add = async () => { for (const f of await pickFiles('application/pdf,.pdf,image/png,image/jpeg')) list.push(f); draw(); };
+  if (S.pages.length) list.push({ name: S.fileName + ' (open now)', current: true });
+  draw();
+  const v = await dialog({
+    title: 'Combine files', size: '',
+    body: h('div', { class: 'stack' }, h('p', { class: 'tool-note', text: 'PDFs and pictures (PNG, JPEG) become one PDF, in this order. Pictures get a page of their own size.' }), ol,
+      h('div', { class: 'row' }, h('button', { class: 'btn outline sm', type: 'button', text: 'Add files…', onclick: add }))),
+    buttons: [{ label: 'Cancel', value: null }, { label: 'Combine', value: 'ok', primary: true }],
+  });
+  if (v !== 'ok') return;
+  if (list.length < 2) { toast('Add at least two files to combine.', 'error'); return; }
+  setBusy(true, 'Combining the files…');
+  try {
+    const out = await PDFDocument.create();
+    for (const f of list) {
+      if (f.current || /pdf$/i.test(f.type) || /\.pdf$/i.test(f.name)) {
+        let src;
+        try { src = await PDFDocument.load(f.current ? await buildPdf() : f.bytes, { updateMetadata: false }); }
+        catch (e) { throw new UserError(/encrypt/i.test(e?.message || '') ? `${f.name} is protected with a password, so it cannot be combined.` : `${f.name} could not be read as a PDF.`); }
+        for (const pg of await out.copyPages(src, src.getPageIndices())) out.addPage(pg);
+      } else {
+        const img = /png$/i.test(f.type) || /\.png$/i.test(f.name) ? await out.embedPng(f.bytes) : await out.embedJpg(f.bytes);
+        const k = Math.min(1, 1440 / Math.max(img.width, img.height)) * 0.75;   // 96 dpi pictures at their size, very large ones fitted to 20 inches
+        const pg = out.addPage([img.width * k, img.height * k]);
+        pg.drawImage(img, { x: 0, y: 0, width: img.width * k, height: img.height * k });
+      }
+    }
+    const bytes = await out.save();
+    if (S.dirty && !(await confirmDialog({ title: 'Open the combined PDF?', body: 'It replaces the document open now, which has changes that are not saved.', ok: 'Open it' }))) { await offerFile(bytes, 'Combined.pdf', 'application/pdf'); return; }
+    if (await openDocument(bytes, 'Combined.pdf')) { S.dirty = true; updateDirty(); toast(`Combined ${list.length} files into ${S.pages.length} pages. Save to keep them.`); }
+  } catch (e) { console.error(e); toast(e instanceof UserError ? e.message : `Couldn't combine the files. ${e?.message || ''}`, 'error'); }
+  finally { setBusy(false); }
+}
+
+/* ---------- split: some pages as a new PDF, or the whole document in parts ---------- */
+async function splitDocument() {
+  if (!S.pages.length) return;
+  const n = S.pages.length, mode = selectIn([['extract', 'Save some pages as a new PDF'], ['every', 'Split into parts of a few pages'], ['each', 'One PDF for every page']], 'extract');
+  const range = textIn('', { placeholder: 'Such as 1-3, 7' }), every = h('input', { class: 'field-input', type: 'number', min: 1, max: n, value: Math.min(2, n) });
+  const fr = field('Pages', range, `This document has ${n} pages.`), fe = field('Pages in each part', every);
+  const sync = () => { fr.hidden = mode.value !== 'extract'; fe.hidden = mode.value !== 'every'; };
+  mode.addEventListener('change', sync); sync();
+  const v = await dialog({ title: 'Split or extract pages', body: h('div', { class: 'stack' }, field('What to do', mode), fr, fe), buttons: [{ label: 'Cancel', value: null }, { label: 'Save', value: 'ok', primary: true }] });
+  if (v !== 'ok') return;
+  let groups;
+  if (mode.value === 'extract') { const which = pagesIn(range.value, n); if (!which || !range.value.trim()) { rangeError(n); return; } groups = [which]; }
+  else { const k = mode.value === 'each' ? 1 : Math.max(1, Math.floor(+every.value || 1)); groups = []; for (let i = 0; i < n; i += k) groups.push([...Array(Math.min(k, n - i)).keys()].map(j => i + j)); }
+  setBusy(true, 'Making the PDFs…');
+  try {
+    const src = await PDFDocument.load(await buildPdf(), { updateMetadata: false }), outs = [];
+    for (const g of groups) { const d = await PDFDocument.create(); for (const pg of await d.copyPages(src, g)) d.addPage(pg); outs.push({ g, bytes: await d.save() }); }
+    const label = g => g.length === 1 ? `page-${g[0] + 1}` : `pages-${g[0] + 1}-${g[g.length - 1] + 1}`;
+    if (outs.length === 1) await offerFile(outs[0].bytes, `${baseName()}-${label(outs[0].g)}.pdf`, 'application/pdf');
+    else await offerFile(zipStore(outs.map(o => ({ name: `${baseName()}-${label(o.g)}.pdf`, bytes: o.bytes }))), `${baseName()}-split.zip`, 'application/zip');
+  } catch (e) { console.error(e); toast(`Couldn't split the document. ${e?.message || ''}`, 'error'); }
+  finally { setBusy(false); }
+}
+
+/* ---------- headers, footers and page numbers ---------- */
+async function addHeaderFooter() {
+  if (!S.pages.length) return;
+  const n = S.pages.length, ins = Object.fromEntries(SPOTS.map(([k, label]) => [k, textIn(k === 'bc' ? 'Page {page} of {pages}' : '', { 'aria-label': label })]));
+  const size = selectIn([8, 9, 10, 11, 12, 14].map(s => [s, s + ' pt']), 10), color = selectIn(INK_CHOICES, '#1B1F2A');
+  const margin = selectIn([[24, 'Narrow'], [36, 'Normal'], [54, 'Wide']], 36), range = textIn('', { placeholder: 'All pages' }), start = h('input', { class: 'field-input', type: 'number', min: 1, value: 1 });
+  const v = await dialog({
+    title: 'Header, footer and page numbers', size: '',
+    body: h('div', { class: 'stack' },
+      h('p', { class: 'tool-note', text: 'Words in braces are filled in on each page: {page}, {pages}, {date}, {file} and {title}.' }),
+      h('div', { class: 'hf-grid' }, ...SPOTS.map(([k, label]) => field(label, ins[k]))),
+      h('div', { class: 'tool-row' }, field('Size', size), field('Colour', color), field('Margin', margin), field('Pages', range), field('First number', start))),
+    buttons: [{ label: 'Cancel', value: null }, { label: 'Add', value: 'ok', primary: true }],
+  });
+  if (v !== 'ok') return;
+  const texts = SPOTS.map(([k]) => [k, ins[k].value.trim()]).filter(([, t]) => t);
+  if (!texts.length) { toast('Type the text for at least one place first.', 'error'); return; }
+  const which = pagesIn(range.value, n); if (!which) { rangeError(n); return; }
+  const first = Math.max(1, Math.floor(+start.value || 1)), date = new Date().toLocaleDateString(undefined, { dateStyle: 'medium' });
+  const title = S.meta?.title || (await S.docs[0]?.pdf.getMetadata().catch(() => null))?.info?.Title || '';
+  await applyToDocument('Adding the header and footer…', async bytes => {
+    const doc = await PDFDocument.load(bytes, { updateMetadata: false }), font = await doc.embedFont(StandardFonts.Helvetica), pages = doc.getPages();
+    which.forEach((i, j) => {
+      const fill = t => t.replaceAll('{page}', String(first + j)).replaceAll('{pages}', String(first + which.length - 1)).replaceAll('{date}', date).replaceAll('{file}', S.fileName).replaceAll('{title}', title);
+      for (const [k, t] of texts) drawAtSpot(pages[i], font, encodable(font, fill(t)), k, { size: +size.value, color: color.value, margin: +margin.value });
+    });
+    return await doc.save();
+  }, 'Added to the pages. Save to keep it.');
+}
+
+/* ---------- Bates numbering: a running number with a prefix, for legal documents ---------- */
+async function addBates() {
+  if (!S.pages.length) return;
+  const n = S.pages.length, prefix = textIn('', { placeholder: 'Such as ACME-' }), suffix = textIn(''), start = h('input', { class: 'field-input', type: 'number', min: 0, value: 1 });
+  const digits = selectIn([3, 4, 5, 6, 7, 8].map(d => [d, d + ' digits']), 6), spot = selectIn(SPOTS, 'br'), size = selectIn([8, 9, 10, 11, 12].map(s => [s, s + ' pt']), 9);
+  const preview = h('p', { class: 'tool-note' });
+  const label = i => prefix.value + String(Math.max(0, Math.floor(+start.value || 0)) + i).padStart(+digits.value, '0') + suffix.value;
+  const show = () => { preview.textContent = `Page 1: ${label(0)}, page ${n}: ${label(n - 1)}`; };
+  for (const el of [prefix, suffix, start, digits]) el.addEventListener('input', show);
+  digits.addEventListener('change', show); show();
+  const v = await dialog({ title: 'Bates numbering', body: h('div', { class: 'stack' }, h('div', { class: 'tool-row' }, field('Prefix', prefix), field('Start at', start), field('Digits', digits), field('Suffix', suffix), field('Where', spot), field('Size', size)), preview), buttons: [{ label: 'Cancel', value: null }, { label: 'Number the pages', value: 'ok', primary: true }] });
+  if (v !== 'ok') return;
+  await applyToDocument('Numbering the pages…', async bytes => {
+    const doc = await PDFDocument.load(bytes, { updateMetadata: false }), font = await doc.embedFont(StandardFonts.Helvetica);
+    doc.getPages().forEach((pg, i) => drawAtSpot(pg, font, encodable(font, label(i)), spot.value, { size: +size.value, color: '#1B1F2A', margin: 24 }));
+    return await doc.save();
+  }, `Numbered ${label(0)} to ${label(n - 1)}. Save to keep it.`);
+}
+
+/* ---------- watermark: words or a picture across the pages, see-through ---------- */
+async function addWatermark() {
+  if (!S.pages.length) return;
+  const n = S.pages.length, kind = selectIn([['text', 'Words'], ['image', 'A picture']], 'text'), text = textIn('CONFIDENTIAL');
+  const size = selectIn([36, 54, 72, 96].map(s => [s, s + ' pt']), 72), color = selectIn([['#B3261E', 'Red'], ['#596173', 'Grey'], ['#1F3A93', 'Blue'], ['#1B1F2A', 'Black']], '#596173');
+  const opacity = selectIn([['0.12', 'Faint'], ['0.25', 'Light'], ['0.45', 'Strong']], '0.25'), angle = selectIn([['45', 'Diagonal'], ['0', 'Across'], ['90', 'Up the side']], '45');
+  const range = textIn('', { placeholder: 'All pages' }), picked = h('span', { class: 'tool-hint', text: 'No picture chosen.' });
+  let img = null;
+  const choose = h('button', { class: 'btn outline sm', type: 'button', text: 'Choose a picture…', onclick: async () => { const [f] = await pickFiles('image/png,image/jpeg', false); if (f) { img = f; picked.textContent = f.name; } } });
+  const ft = h('div', { class: 'tool-row' }, field('Words', text), field('Size', size), field('Colour', color)), fi = h('div', { class: 'row' }, choose, picked);
+  const sync = () => { ft.hidden = kind.value !== 'text'; fi.hidden = kind.value !== 'image'; };
+  kind.addEventListener('change', sync); sync();
+  const v = await dialog({ title: 'Watermark', size: '', body: h('div', { class: 'stack' }, field('Watermark with', kind), ft, fi, h('div', { class: 'tool-row' }, field('Strength', opacity), field('Direction', angle), field('Pages', range))), buttons: [{ label: 'Cancel', value: null }, { label: 'Add', value: 'ok', primary: true }] });
+  if (v !== 'ok') return;
+  const which = pagesIn(range.value, n); if (!which) { rangeError(n); return; }
+  if (kind.value === 'image' && !img) { toast('Choose a picture first.', 'error'); return; }
+  if (kind.value === 'text' && !text.value.trim()) { toast('Type the words first.', 'error'); return; }
+  await applyToDocument('Adding the watermark…', async bytes => {
+    const doc = await PDFDocument.load(bytes, { updateMetadata: false }), pages = doc.getPages(), th = +angle.value, c = Math.cos(th * Math.PI / 180), s = Math.sin(th * Math.PI / 180);
+    const font = await doc.embedFont(StandardFonts.HelveticaBold), op = +opacity.value;
+    const pic = kind.value === 'image' ? (/png$/i.test(img.type) || /\.png$/i.test(img.name) ? await doc.embedPng(img.bytes) : await doc.embedJpg(img.bytes)) : null;
+    for (const i of which) {
+      const pg = pages[i], f = pageFrame(pg);
+      let w, hh;
+      if (pic) { w = f.w * 0.5; hh = w * pic.height / pic.width; } else { w = font.widthOfTextAtSize(encodable(font, text.value.trim()), +size.value); hh = +size.value * 0.7; }
+      // turned about its own middle, which sits at the middle of the page
+      const [x, y] = f.at(f.w / 2 - (c * w / 2 - s * hh / 2), f.h / 2 - (s * w / 2 + c * hh / 2));
+      if (pic) pg.drawImage(pic, { x, y, width: w, height: hh, rotate: degrees(f.rot + th), opacity: op });
+      else pg.drawText(encodable(font, text.value.trim()), { x, y, size: +size.value, font, color: toRgb(color.value), opacity: op, rotate: degrees(f.rot + th) });
+    }
+    return await doc.save();
+  }, 'Watermark added. Save to keep it.');
+}
+
+/* ---------- protect with a password (AES-256), and what others may do with the file ---------- */
+const sha = async (alg, data) => new Uint8Array(await crypto.subtle.digest(alg, data));
+async function aesCbc(keyBytes, iv, data) {
+  const key = await crypto.subtle.importKey('raw', keyBytes, 'AES-CBC', false, ['encrypt']);
+  return new Uint8Array(await crypto.subtle.encrypt({ name: 'AES-CBC', iv }, key, data));
+}
+// ISO 32000-2, algorithm 2.B: the hash behind AES-256 (revision 6) passwords. WebCrypto pads AES-CBC; the inputs here
+// are whole blocks, so the extra padding block at the end is dropped.
+async function hash2B(pw, salt, udata) {
+  let K = await sha('SHA-256', catBytes(pw, salt, udata));
+  for (let round = 0; ; round++) {
+    const one = catBytes(pw, K, udata), K1 = new Uint8Array(one.length * 64);
+    for (let i = 0; i < 64; i++) K1.set(one, i * one.length);
+    const E = (await aesCbc(K.slice(0, 16), K.slice(16, 32), K1)).subarray(0, K1.length);
+    let sum = 0; for (let i = 0; i < 16; i++) sum += E[i];
+    K = await sha(['SHA-256', 'SHA-384', 'SHA-512'][sum % 3], E);
+    if (round >= 63 && E[E.length - 1] <= round - 31) break;
+  }
+  return K.slice(0, 32);
+}
+// The document encrypted with the standard security handler, AES-256 (PDF 2.0, revision 6): a random file key
+// encrypts every string and stream; the open password (may be empty) and the permissions password each unlock it.
+async function encryptPdf(bytes, { user = '', owner = '', allow }) {
+  const enc = new TextEncoder(), rnd = n => crypto.getRandomValues(new Uint8Array(n)), none = new Uint8Array(0), zero = new Uint8Array(16);
+  const pwU = enc.encode(user.normalize('NFKC')).slice(0, 127), pwO = enc.encode(owner.normalize('NFKC')).slice(0, 127);
+  const fek = rnd(32);
+  const uVS = rnd(8), uKS = rnd(8), U = catBytes(await hash2B(pwU, uVS, none), uVS, uKS);
+  const UE = (await aesCbc(await hash2B(pwU, uKS, none), zero, fek)).subarray(0, 32);
+  const oVS = rnd(8), oKS = rnd(8), O = catBytes(await hash2B(pwO, oVS, U), oVS, oKS);
+  const OE = (await aesCbc(await hash2B(pwO, oKS, U), zero, fek)).subarray(0, 32);
+  // permission bits: 3 print, 4 change, 5 copy, 6 comment, 9 fill in forms, 10 copy for accessibility (always on),
+  // 11 assemble pages, 12 print at full quality; the reserved bits are set
+  let P = 0xFFFFF0C0 | 512;
+  if (allow.print) P |= 4 | 2048;
+  if (allow.change) P |= 8 | 1024;
+  if (allow.copy) P |= 16;
+  if (allow.comment) P |= 32 | 256;
+  P |= 0;
+  const Perms = (await aesCbc(fek, zero, catBytes(new Uint8Array(new Int32Array([P]).buffer), new Uint8Array([255, 255, 255, 255]), enc.encode('Tadb'), rnd(4)))).subarray(0, 16);
+  const doc = await PDFDocument.load(bytes, { updateMetadata: false }), ctx = doc.context;
+  const key = await crypto.subtle.importKey('raw', fek, 'AES-CBC', false, ['encrypt']);
+  const seal = async data => { const iv = rnd(16); return catBytes(iv, new Uint8Array(await crypto.subtle.encrypt({ name: 'AES-CBC', iv }, key, data))); };
+  const sealIn = async o => {
+    if (o instanceof PDFString || o instanceof PDFHexString) return PDFHexString.of(hexOfBytes(await seal(o.asBytes())));
+    if (o instanceof PDFArray) { for (let i = 0; i < o.size(); i++) o.set(i, await sealIn(o.get(i))); return o; }
+    if (o instanceof PDFDict) { for (const [k, val] of o.entries()) o.set(k, await sealIn(val)); return o; }
+    return o;
+  };
+  for (const [ref, o] of ctx.enumerateIndirectObjects()) {
+    if (o instanceof PDFLib.PDFRawStream) {
+      const t = o.dict.get(PDFName.of('Type'));
+      if (t === PDFName.of('XRef') || t === PDFName.of('ObjStm')) { ctx.delete(ref); continue; }   // rewritten on save
+      await sealIn(o.dict);
+      ctx.assign(ref, PDFLib.PDFRawStream.of(o.dict, await seal(o.contents)));
+    } else if (o instanceof PDFDict || o instanceof PDFArray) await sealIn(o);
+    else if (o instanceof PDFString || o instanceof PDFHexString) ctx.assign(ref, await sealIn(o));
+  }
+  const ed = ctx.obj({ Filter: 'Standard', V: 5, R: 6, Length: 256, CF: { StdCF: { AuthEvent: 'DocOpen', CFM: 'AESV3', Length: 32 } }, StmF: 'StdCF', StrF: 'StdCF', P, EncryptMetadata: true });
+  for (const [k, val] of [['O', O], ['U', U], ['OE', OE], ['UE', UE], ['Perms', Perms]]) ed.set(PDFName.of(k), PDFHexString.of(hexOfBytes(val)));
+  ctx.trailerInfo.Encrypt = ctx.register(ed);
+  const id = PDFHexString.of(hexOfBytes(rnd(16))); ctx.trailerInfo.ID = ctx.obj([id, id]);
+  return await doc.save({ useObjectStreams: false, updateFieldAppearances: false });
+}
+async function protectPdf() {
+  if (!S.pages.length) return;
+  const pw = h('input', { class: 'field-input', type: 'password', autocomplete: 'new-password' }), pw2 = h('input', { class: 'field-input', type: 'password', autocomplete: 'new-password' });
+  const restrict = h('input', { type: 'checkbox' }), opw = h('input', { class: 'field-input', type: 'password', autocomplete: 'new-password' });
+  const box = (label, on = true) => { const i = h('input', { type: 'checkbox', checked: on }); return [i, h('label', { class: 'check' }, i, label)]; };
+  const [aPrint, lPrint] = box('Print it'), [aCopy, lCopy] = box('Copy its text and pictures'), [aChange, lChange] = box('Change it, and add or remove pages', false), [aComment, lComment] = box('Comment on it and fill in its forms');
+  const rules = h('div', { class: 'stack' }, lPrint, lCopy, lChange, lComment, field('Password to change these rules', opw, 'Keep it: without it, nobody can lift the rules.'));
+  const sync = () => { rules.hidden = !restrict.checked; };
+  restrict.addEventListener('change', sync); sync();
+  const v = await dialog({
+    title: 'Protect with a password', size: '',
+    body: h('div', { class: 'stack' },
+      h('p', { class: 'tool-note', text: 'The copy is encrypted with AES-256. Inkwell keeps no passwords: if you forget the password, the copy cannot be opened.' }),
+      h('div', { class: 'tool-row' }, field('Password to open it', pw), field('The same password again', pw2)),
+      h('label', { class: 'check' }, restrict, 'Limit what others may do with it'), rules),
+    buttons: [{ label: 'Cancel', value: null }, { label: 'Save a protected copy', value: 'ok', primary: true }],
+  });
+  if (v !== 'ok') return;
+  if (pw.value !== pw2.value) { toast('The two passwords are not the same.', 'error'); return; }
+  if (!pw.value && !restrict.checked) { toast('Set a password to open it, or limit what others may do, or both.', 'error'); return; }
+  if (restrict.checked && !opw.value) { toast('Set the password that changes the rules.', 'error'); return; }
+  if (restrict.checked && opw.value === pw.value) { toast('Use a different password to change the rules than to open the file.', 'error'); return; }
+  const allow = restrict.checked ? { print: aPrint.checked, copy: aCopy.checked, change: aChange.checked, comment: aComment.checked } : { print: true, copy: true, change: true, comment: true };
+  const owner = restrict.checked ? opw.value : hexOfBytes(crypto.getRandomValues(new Uint8Array(24)));
+  setBusy(true, 'Encrypting…');
+  try { await offerFile(await encryptPdf(await buildPdf(), { user: pw.value, owner, allow }), baseName() + '-protected.pdf', 'application/pdf'); }
+  catch (e) { console.error(e); toast(`Couldn't protect the document. ${e?.message || ''}`, 'error'); }
+  finally { setBusy(false); }
+}
+
+/* ---------- a smaller file: pictures made smaller and saved as JPEG ---------- */
+async function shrinkPdf(bytes, { maxPx, q }) {
+  const doc = await PDFDocument.load(bytes, { updateMetadata: false }), ctx = doc.context;
+  for (const [ref, o] of ctx.enumerateIndirectObjects()) {
+    if (!(o instanceof PDFLib.PDFRawStream)) continue;
+    const d = o.dict, nm = k => { const v = d.lookup(PDFName.of(k)); return v instanceof PDFName ? v.toString().slice(1) : ''; }, num = k => d.lookup(PDFName.of(k))?.asNumber?.() || 0;
+    if (nm('Subtype') !== 'Image' || ['Mask', 'Decode', 'DecodeParms', 'ImageMask'].some(k => d.has(PDFName.of(k)))) continue;   // masked or unusual pictures stay as they are
+    const sm = d.lookup(PDFName.of('SMask'));   // a see-through picture stays as it is, unless its mask is solid (as many tools write it)
+    if (sm) { try { if (!(sm instanceof PDFLib.PDFRawStream) || PDFLib.decodePDFRawStream(sm).decode().some(x => x !== 255)) continue; } catch { continue; } }
+    const W = num('Width'), H = num('Height'), cs = nm('ColorSpace'), filter = d.lookup(PDFName.of('Filter'));
+    const f = filter instanceof PDFName ? filter.toString().slice(1) : filter instanceof PDFArray && filter.size() === 1 ? String(filter.get(0)).slice(1) : '';
+    if (W * H < 160000 || !(cs === 'DeviceRGB' || cs === 'DeviceGray') || o.contents.length < 60000) continue;   // small pictures are not worth it
+    let source;
+    try {
+      if (f === 'DCTDecode') source = await createImageBitmap(new Blob([o.contents], { type: 'image/jpeg' }));
+      else if (f === 'FlateDecode' && num('BitsPerComponent') === 8) {
+        const raw = PDFLib.decodePDFRawStream(o).decode(), comps = cs === 'DeviceRGB' ? 3 : 1;
+        if (raw.length < W * H * comps) continue;
+        const id = new ImageData(W, H);
+        for (let i = 0, j = 0; i < W * H; i++, j += comps) { const r = raw[j], g = comps === 3 ? raw[j + 1] : r, b = comps === 3 ? raw[j + 2] : r; id.data.set([r, g, b, 255], i * 4); }
+        source = await createImageBitmap(id);
+      } else continue;
+    } catch { continue; }
+    const k = Math.min(1, maxPx / Math.max(W, H)), w = Math.max(1, Math.round(W * k)), hh = Math.max(1, Math.round(H * k));
+    const c = document.createElement('canvas'); c.width = w; c.height = hh;
+    const g = c.getContext('2d'); g.fillStyle = '#fff'; g.fillRect(0, 0, w, hh); g.drawImage(source, 0, 0, w, hh); source.close?.();
+    const jpeg = new Uint8Array(await (await new Promise(res => c.toBlob(res, 'image/jpeg', q))).arrayBuffer());
+    if (jpeg.length >= o.contents.length * 0.9) continue;
+    ctx.assign(ref, PDFLib.PDFRawStream.of(ctx.obj({ Type: 'XObject', Subtype: 'Image', Width: w, Height: hh, ColorSpace: 'DeviceRGB', BitsPerComponent: 8, Filter: 'DCTDecode' }), jpeg));
+  }
+  return await doc.save({ useObjectStreams: true, updateFieldAppearances: false });
+}
+async function compressPdf() {
+  if (!S.pages.length) return;
+  const level = selectIn([['2400', 'Best quality'], ['1600', 'Balanced'], ['1000', 'Smallest file']], '1600');
+  const v = await dialog({ title: 'Reduce file size', body: h('div', { class: 'stack' }, h('p', { class: 'tool-note', text: 'Large pictures are made smaller and saved as JPEG. Text, drawings and fonts stay as they are, and the result is saved as a copy.' }), field('Pictures', level)), buttons: [{ label: 'Cancel', value: null }, { label: 'Make a smaller copy', value: 'ok', primary: true }] });
+  if (v !== 'ok') return;
+  setBusy(true, 'Making the file smaller…');
+  try {
+    const before = await buildPdf(), out = await shrinkPdf(before, { maxPx: +level.value, q: { 2400: 0.85, 1600: 0.75, 1000: 0.62 }[level.value] });
+    if (out.length >= before.length * 0.95) { toast(`This file is already about as small as it gets (${fmtSize(before.length)}).`); return; }
+    await offerFile(out, baseName() + '-smaller.pdf', 'application/pdf');
+    toast(`The smaller copy is ${fmtSize(out.length)}, down from ${fmtSize(before.length)}.`);
+  } catch (e) { console.error(e); toast(`Couldn't make the file smaller. ${e?.message || ''}`, 'error'); }
+  finally { setBusy(false); }
+}
+
+/* ---------- the text in reading order: lines, paragraphs and headings, for Word and the reflow view ---------- */
+async function pageParagraphs(pdf, n) {
+  const its = (await (await pdf.getPage(n)).getTextContent()).items.filter(it => it.str && it.transform)
+    .map(it => ({ s: it.str, x: it.transform[4], y: it.transform[5], h: Math.hypot(it.transform[2], it.transform[3]) || it.height || 10, w: it.width }));
+  its.sort((a, b) => b.y - a.y || a.x - b.x);
+  const lines = [];
+  for (const it of its) { const ln = lines.at(-1); if (ln && Math.abs(ln.y - it.y) < Math.max(2, ln.h * 0.45)) { ln.parts.push(it); ln.h = Math.max(ln.h, it.h); } else lines.push({ y: it.y, h: it.h, parts: [it] }); }
+  const paras = [];
+  let cur = null;
+  for (const ln of lines) {
+    ln.parts.sort((a, b) => a.x - b.x);
+    let t = '', end = null;
+    for (const p of ln.parts) { if (end !== null && p.x - end > ln.h * 0.2 && !/\s$/.test(t) && !/^\s/.test(p.s)) t += ' '; t += p.s; end = p.x + p.w; }
+    t = t.replace(/\s+/g, ' ').trim(); if (!t) continue;
+    if (cur && cur.lastY - ln.y < cur.h * 1.75 && Math.abs(ln.h - cur.h) < cur.h * 0.2) cur.text += (/-$/.test(cur.text) ? '' : ' ') + t;
+    else { cur = { h: ln.h, text: t }; paras.push(cur); }
+    cur.lastY = ln.y;
+  }
+  return paras;
+}
+// Paragraph sizes against the body text's: much larger is a heading.
+function headingLevel(p, body) { return p.h >= body * 1.5 ? 1 : p.h >= body * 1.18 && p.text.length < 140 ? 2 : 0; }
+const median = list => { const s = [...list].sort((a, b) => a - b); return s.length ? s[s.length >> 1] : 12; };
+
+/* ---------- export to Word: the text, with headings and a page break after each page ---------- */
+async function exportWord() {
+  if (!S.pages.length) return;
+  setBusy(true, 'Making the Word file…');
+  try {
+    const pdf = S.docs[0].pdf, all = [];
+    for (let i = 1; i <= pdf.numPages; i++) all.push(await pageParagraphs(pdf, i));
+    const body = median(all.flat().map(p => p.h)), x = s => s.replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F]/g, '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+    const para = p => { const lv = headingLevel(p, body); return `<w:p>${lv ? `<w:pPr><w:pStyle w:val="Heading${lv}"/></w:pPr>` : ''}<w:r><w:t xml:space="preserve">${x(p.text)}</w:t></w:r></w:p>`; };
+    const W = 'xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"', head = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>';
+    const doc = `${head}<w:document ${W}><w:body>${all.map((ps, i) => ps.map(para).join('') + (i < all.length - 1 ? '<w:p><w:r><w:br w:type="page"/></w:r></w:p>' : '')).join('')}<w:sectPr><w:pgSz w:w="11906" w:h="16838"/><w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440" w:header="708" w:footer="708" w:gutter="0"/></w:sectPr></w:body></w:document>`;
+    const style = (id, name, size, lvl) => `<w:style w:type="paragraph" w:styleId="${id}"><w:name w:val="${name}"/><w:basedOn w:val="Normal"/><w:next w:val="Normal"/><w:pPr><w:keepNext/><w:spacing w:before="240" w:after="120"/><w:outlineLvl w:val="${lvl}"/></w:pPr><w:rPr><w:b/><w:sz w:val="${size}"/></w:rPr></w:style>`;
+    const styles = `${head}<w:styles ${W}><w:style w:type="paragraph" w:default="1" w:styleId="Normal"><w:name w:val="Normal"/><w:pPr><w:spacing w:after="160" w:line="276" w:lineRule="auto"/></w:pPr><w:rPr><w:sz w:val="22"/></w:rPr></w:style>${style('Heading1', 'heading 1', 32, 0)}${style('Heading2', 'heading 2', 26, 1)}</w:styles>`;
+    const R = 'http://schemas.openxmlformats.org', enc = new TextEncoder();
+    const parts = [
+      ['[Content_Types].xml', `${head}<Types xmlns="${R}/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/><Override PartName="/word/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.styles+xml"/></Types>`],
+      ['_rels/.rels', `${head}<Relationships xmlns="${R}/package/2006/relationships"><Relationship Id="rId1" Type="${R}/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/></Relationships>`],
+      ['word/_rels/document.xml.rels', `${head}<Relationships xmlns="${R}/package/2006/relationships"><Relationship Id="rId1" Type="${R}/officeDocument/2006/relationships/styles" Target="styles.xml"/></Relationships>`],
+      ['word/document.xml', doc], ['word/styles.xml', styles],
+    ];
+    if (!all.some(ps => ps.length)) { toast('This document has no text to export. If it is scanned, use Make searchable first.', 'error'); return; }
+    await offerFile(zipStore(parts.map(([name, s]) => ({ name, bytes: enc.encode(s) }))), baseName() + '.docx', 'application/vnd.openxmlformats-officedocument.wordprocessingml.document');
+  } catch (e) { console.error(e); toast(`Couldn't make the Word file. ${e?.message || ''}`, 'error'); }
+  finally { setBusy(false); }
+}
+
+/* ---------- the reflow view: the text in one readable column, like Liquid Mode ---------- */
+async function showReflow() {
+  if (!S.pages.length) return;
+  document.querySelector('.reflow')?.remove();
+  const art = h('article'), size = { v: 17 };
+  const zoom = d => { size.v = clamp(size.v + d, 13, 28); art.style.setProperty('--reflow-size', size.v + 'px'); };
+  const close = () => { el.remove(); document.removeEventListener('keydown', esc, true); $('#viewer').focus?.(); };
+  const esc = e => { if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); close(); } };
+  const el = h('div', { class: 'reflow', role: 'dialog', 'aria-label': 'Reflow view' },
+    h('div', { class: 'reflow-head' }, h('h2', { text: S.fileName }),
+      h('button', { class: 'btn outline sm', type: 'button', text: 'A−', 'aria-label': 'Smaller text', onclick: () => zoom(-1) }),
+      h('button', { class: 'btn outline sm', type: 'button', text: 'A+', 'aria-label': 'Larger text', onclick: () => zoom(1) }),
+      h('button', { class: 'btn icon', type: 'button', 'aria-label': 'Close the reflow view', title: 'Close (Esc)', onclick: close }, icon('close'))),
+    h('div', { class: 'reflow-body' }, art));
+  document.body.append(el); document.addEventListener('keydown', esc, true); el.querySelector('button').focus();
+  const pdf = S.docs[0].pdf, pages = [];
+  for (let i = 1; i <= pdf.numPages; i++) pages.push(await pageParagraphs(pdf, i));
+  const body = median(pages.flat().map(p => p.h));
+  pages.forEach((ps, i) => {
+    art.append(h('div', { class: 'pg', text: `Page ${i + 1}` }));
+    for (const p of ps) { const lv = headingLevel(p, body); art.append(h(lv === 1 ? 'h2' : lv === 2 ? 'h3' : 'p', { text: p.text })); }
+    if (!ps.length) art.append(h('p', { class: 'tool-note', text: 'No text on this page (it may be a picture).' }));
+  });
+}
+
+/* ---------- autofill: your details, kept on this device, placed with one click ---------- */
+const AUTOFILL_KEYS = [['name', 'Name'], ['email', 'Email'], ['phone', 'Phone'], ['address', 'Address'], ['company', 'Company'], ['other', 'Other']];
+function autofillData() { const v = lsGet('inkwell.autofill'); const o = v && typeof v === 'object' ? v : {}; return Object.fromEntries(AUTOFILL_KEYS.map(([k]) => [k, typeof o[k] === 'string' ? o[k].slice(0, 300) : ''])); }
+async function editAutofill() {
+  const d = autofillData(); if (!d.name) d.name = authorName() === 'Inkwell user' ? '' : authorName();
+  const ins = Object.fromEntries(AUTOFILL_KEYS.map(([k, label]) => [k, k === 'address' ? h('textarea', { class: 'field-input', rows: 3, 'aria-label': label }) : textIn(d[k], { 'aria-label': label })]));
+  ins.address.value = d.address;
+  const v = await dialog({ title: 'Your details for forms', body: h('div', { class: 'stack' }, h('p', { class: 'tool-note', text: 'Kept on this device only. With the Text tool on, Autofill places any of them with one click.' }), ...AUTOFILL_KEYS.map(([k, label]) => field(label, ins[k]))), buttons: [{ label: 'Cancel', value: null }, { label: 'Save', value: 'ok', primary: true }] });
+  if (v !== 'ok') return;
+  lsSet('inkwell.autofill', Object.fromEntries(AUTOFILL_KEYS.map(([k]) => [k, ins[k].value.trim().slice(0, 300)])));
+  toast('Your details are saved on this device.');
+}
+function autofillMenu(anchor) {
+  const d = autofillData(), items = AUTOFILL_KEYS.filter(([k]) => d[k]).map(([k, label]) => ({ label: `${label}: ${d[k].replace(/\s+/g, ' ')}`, run: () => startPlacement({ kind: 'text', text: d[k], size: S.style.text.size, font: S.style.text.font, color: S.style.text.color, label: label.toLowerCase() }) }));
+  popMenu(anchor, [...(items.length ? [...items, { sep: true }] : []), { label: items.length ? 'Edit your details…' : 'Add your details…', run: editAutofill }], { align: 'left' });
+}
+
+/* ---------- the accessibility check ---------- */
+async function accessibilityCheck() {
+  if (!S.pages.length) return;
+  setBusy(true, 'Checking the document…');
+  let rows = [];
+  try {
+    const doc = await PDFDocument.load(await buildPdf(), { updateMetadata: false }), cat = doc.catalog, pdf = S.docs[0].pdf;
+    const title = doc.getTitle() || '', lang = cat.lookup(PDFName.of('Lang')), vp = cat.lookupMaybe(PDFName.of('ViewerPreferences'), PDFDict);
+    const shows = vp?.lookup(PDFName.of('DisplayDocTitle'))?.asBoolean?.() === true || !!S.meta?.showTitle;
+    const mark = cat.lookupMaybe(PDFName.of('MarkInfo'), PDFDict)?.lookup(PDFName.of('Marked'))?.asBoolean?.() === true, tree = !!cat.get(PDFName.of('StructTreeRoot'));
+    const n = pdf.numPages, sample = Math.min(n, 30); let empty = 0;
+    for (let i = 1; i <= sample; i++) { const tc = await (await pdf.getPage(i)).getTextContent(); if (tc.items.reduce((s, it) => s + (it.str || '').trim().length, 0) < 10) empty++; }
+    const fields = doc.getForm().getFields(), untitled = fields.filter(f => !f.acroField.dict.get(PDFName.of('TU'))).length;
+    const withAnnots = doc.getPages().filter(pg => pg.node.Annots()?.size()), unordered = withAnnots.filter(pg => pg.node.get(PDFName.of('Tabs')) !== PDFName.of('S')).length && !S.meta?.tabOrder;
+    const outline = !!cat.get(PDFName.of('Outlines')), langText = S.meta?.lang || (lang ? (lang.decodeText?.() ?? String(lang)) : '');
+    rows = [
+      [title ? 'ok' : 'bad', 'Document title', title ? `“${title}”` : 'Screen readers announce the file name instead.', title ? null : ['Set a title…', () => showProperties()]],
+      [shows ? 'ok' : 'warn', 'Title shown in the window', shows ? 'Readers show the title, not the file name.' : 'Readers show the file name.', shows ? null : ['Show the title', async () => { await ensureMeta(); S.meta = { ...S.meta, showTitle: true }; markDirty(); }]],
+      [langText ? 'ok' : 'bad', 'Language', langText ? `Set to ${langText}.` : 'Screen readers cannot tell which language to speak.', langText ? null : ['Set the language…', setLanguage]],
+      [mark && tree ? 'ok' : 'bad', 'Tags (structure for screen readers)', mark && tree ? 'The document is tagged.' : 'The document is not tagged. Tag it in the app that made it (for example, export from Word with tags on).', null],
+      [empty ? 'bad' : 'ok', 'Real text', empty ? `${empty} of the first ${sample} pages have no text: they are pictures of text.` : 'The pages have real text.', empty ? ['Make searchable', () => makeSearchable()] : null],
+      [n <= 20 || outline ? 'ok' : 'warn', 'Bookmarks', outline ? 'The document has bookmarks.' : n <= 20 ? 'Short documents do not need bookmarks.' : 'Long documents are easier to move around with bookmarks.', null],
+      [untitled ? 'warn' : 'ok', 'Form field descriptions', !fields.length ? 'There are no form fields.' : untitled ? `${untitled} of ${fields.length} fields have no description for screen readers.` : 'Every field has a description.', null],
+      [unordered ? 'warn' : 'ok', 'Tab order', !withAnnots.length ? 'No links, fields or comments to move between.' : unordered ? 'Tab moves between links and fields in no set order.' : 'Tab follows the document’s structure.', unordered ? ['Use the structure order', async () => { await ensureMeta(); S.meta = { ...S.meta, tabOrder: true }; markDirty(); }] : null],
+    ];
+  } catch (e) { console.error(e); toast(`Couldn't check the document. ${e?.message || ''}`, 'error'); return; }
+  finally { setBusy(false); }
+  const sym = { ok: '✓', warn: '!', bad: '✕' }, label = { ok: 'Passed', warn: 'Worth a look', bad: 'Needs fixing' };
+  const list = h('ul', { class: 'tool-list' }, ...rows.map(([st, name, detail, fix]) => h('li', {},
+    h('span', { class: 'st ' + st, role: 'img', 'aria-label': label[st], text: sym[st] }),
+    h('span', { class: 'tx' }, name, h('small', { text: detail })),
+    fix ? h('button', { class: 'btn outline sm', type: 'button', text: fix[0], onclick: async e => { const b = e.currentTarget; await fix[1](); if (fix[0].endsWith('…')) return; b.disabled = true; b.textContent = 'Done, saved with the document'; } }) : null)));
+  await dialog({ title: 'Accessibility check', size: '', body: h('div', { class: 'stack' }, h('p', { class: 'tool-note', text: `${rows.filter(r => r[0] === 'ok').length} of ${rows.length} checks passed. Fixes are written when you save.` }), list), buttons: [{ label: 'Close', value: true, primary: true }] });
+}
+async function ensureMeta() {
+  if (S.meta) return;
+  const info = (await S.docs[0].pdf.getMetadata().catch(() => null))?.info || {};
+  S.meta = { title: info.Title || '', author: info.Author || '', subject: info.Subject || '', keywords: info.Keywords || '' };
+}
+async function setLanguage() {
+  const sel = selectIn([['en-GB', 'English (UK)'], ['en-US', 'English (US)'], ['fr', 'French'], ['de', 'German'], ['it', 'Italian'], ['es', 'Spanish'], ['pt', 'Portuguese'], ['nl', 'Dutch'], ['lb', 'Luxembourgish'], ['ru', 'Russian'], ['zh', 'Chinese'], ['sq', 'Albanian']], (navigator.language || 'en-GB'));
+  const v = await dialog({ title: 'Document language', body: h('div', { class: 'stack' }, field('The language the document is written in', sel)), buttons: [{ label: 'Cancel', value: null }, { label: 'Set', value: 'ok', primary: true }] });
+  if (v !== 'ok') return;
+  await ensureMeta(); S.meta = { ...S.meta, lang: sel.value }; markDirty();
+}
+
+/* ---------- redaction, form fields, links and crop: boxes drawn with their tools ---------- */
+const BOX_TOOLS = new Set(['redact', 'field', 'link']);
+const FIELD_KINDS = [['text', 'Text'], ['multiline', 'Several lines'], ['check', 'Check box'], ['choice', 'Choice list'], ['signature', 'Signature']];
+function toolOptions(kind, a) {
+  const note = t => h('span', { class: 'tool-hint', text: t }), btn = (text, onclick, primary) => h('button', { class: 'btn sm ' + (primary ? 'primary' : 'outline'), type: 'button', text, onclick });
+  if (kind === 'redact') {
+    const n = redactions().length;
+    return [note(n ? `${n} area${n === 1 ? '' : 's'} marked.` : 'Drag over what to remove, or find it.'), btn('Find text to redact…', findToRedact), btn(`Apply redactions${n ? ' (' + n + ')' : ''}`, applyRedactions, true)];
+  }
+  if (kind === 'field') {
+    if (a) return [note(`${FIELD_KINDS.find(k => k[0] === a.ftype)?.[1] || 'Text'} field “${a.name}”.`), btn('Field settings…', () => editBoxProps(S.selected.key, a.id))];
+    return [h('div', { class: 'seg mini', role: 'group', 'aria-label': 'Kind of field' }, ...FIELD_KINDS.map(([k, label]) => h('button', { class: 'btn', type: 'button', text: label, 'aria-pressed': String((S.fieldKind || 'text') === k), onclick: () => { S.fieldKind = k; updateOptions(); } }))),
+      note('Drag where the field goes.'), btn('Find the blanks', detectFields)];
+  }
+  if (kind === 'link') return a ? [note(a.url || (a.page ? `Goes to page ${a.page}.` : 'Goes nowhere yet.')), btn('Link settings…', () => editBoxProps(S.selected.key, a.id))] : [note('Drag over the area that should be a link.')];
+  return [note('Drag over the part of the page to keep.')];
+}
+function nextFieldName(ftype) {
+  const used = new Set(S.pages.flatMap(p => p.annots.filter(x => x.kind === 'field').map(x => x.name)));
+  const base = { check: 'Check box', choice: 'Choice', signature: 'Signature', multiline: 'Text' }[ftype] || 'Text';
+  let i = 1; while (used.has(`${base} ${i}`)) i++;
+  return `${base} ${i}`;
+}
+// The settings of a form field or a link. A new link left without a target is removed: it would go nowhere.
+async function editBoxProps(key, id, isNew = false) {
+  const p = pageByKey(key), a = p?.annots.find(x => x.id === id); if (!a) return;
+  const set = patch => commitAnnots(key, pg => { pg.annots = pg.annots.map(x => x.id === id ? touched({ ...x, ...patch }) : x); });
+  if (a.kind === 'field') {
+    const type = selectIn(FIELD_KINDS, a.ftype || 'text'), name = textIn(a.name), tip = textIn(a.tip || '', { placeholder: 'Read out by screen readers' });
+    const opts = h('textarea', { class: 'field-input', rows: 4, placeholder: 'One choice on each line' }); opts.value = (a.options || []).join('\n');
+    const req = h('input', { type: 'checkbox', checked: !!a.required }), fo = field('Choices', opts);
+    const sync = () => { fo.hidden = type.value !== 'choice'; };
+    type.addEventListener('change', sync); sync();
+    const v = await dialog({ title: isNew ? 'New form field' : 'Form field', body: h('div', { class: 'stack' }, field('Kind', type), field('Name', name, 'Each field has its own name.'), fo, field('Description', tip), h('label', { class: 'check' }, req, 'Must be filled in')), buttons: [{ label: isNew ? 'Keep as it is' : 'Cancel', value: null }, { label: 'Save', value: 'ok', primary: true }] });
+    if (v !== 'ok') return;
+    const others = new Set(S.pages.flatMap(pg => pg.annots.filter(x => x.kind === 'field' && x.id !== id).map(x => x.name)));
+    let nm = name.value.trim().replace(/\./g, '_') || nextFieldName(type.value); const base = nm; let k = 2; while (others.has(nm)) nm = `${base} ${k++}`;
+    set({ ftype: type.value, name: nm, tip: tip.value.trim(), required: req.checked, options: opts.value.split('\n').map(s => s.trim()).filter(Boolean).slice(0, 200) });
+    return;
+  }
+  if (a.kind === 'link') {
+    const n = S.pages.length, kind = selectIn([['url', 'A web address'], ['page', 'A page of this document']], a.page ? 'page' : 'url');
+    const url = textIn(a.url || '', { placeholder: 'https://example.org' }), page = h('input', { class: 'field-input', type: 'number', min: 1, max: n, value: a.page || 1 });
+    const fu = field('Web address', url), fp = field('Page', page, `1 to ${n}`), sync = () => { fu.hidden = kind.value !== 'url'; fp.hidden = kind.value !== 'page'; };
+    kind.addEventListener('change', sync); sync();
+    const v = await dialog({ title: isNew ? 'New link' : 'Link', body: h('div', { class: 'stack' }, field('Goes to', kind), fu, fp), buttons: [{ label: 'Cancel', value: null }, { label: 'Save', value: 'ok', primary: true }] });
+    if (v === 'ok') {
+      if (kind.value === 'page') { const pn = Math.floor(+page.value); if (pn >= 1 && pn <= n) { set({ url: '', page: pn }); return; } toast(`Type a page from 1 to ${n}.`, 'error'); }
+      else {
+        let u = url.value.trim(); if (/^www\./i.test(u)) u = 'https://' + u;
+        if (/^(https?:\/\/|mailto:)\S+$/i.test(u)) { set({ url: encodeURI(decodeURI(u)), page: 0 }); return; }
+        toast('Type a web address that starts with https://, or an email address as mailto:name@example.org.', 'error');
+      }
+    }
+    if (isNew) commitAnnots(key, pg => { pg.annots = pg.annots.filter(x => x.id !== id); });
+  }
+}
+function addFormField(doc, pg, a) {
+  const form = doc.getForm(), taken = new Set(form.getFields().map(f => f.getName()));
+  let name = String(a.name || 'Field').replace(/\./g, '_'); const base = name; let k = 2; while (taken.has(name)) name = `${base} ${k++}`;
+  const r = { x: a.x0, y: a.y0, width: a.x1 - a.x0, height: a.y1 - a.y0, borderColor: rgb(0.6, 0.64, 0.72), borderWidth: 1 };
+  if (a.ftype === 'signature') {   // a signature field: readers offer to sign it
+    const ctx = doc.context, ref = ctx.register(ctx.obj({ FT: 'Sig', T: PDFHexString.fromText(name), Type: 'Annot', Subtype: 'Widget', Rect: [a.x0, a.y0, a.x1, a.y1], F: 4, P: pg.ref, ...(a.tip ? { TU: PDFHexString.fromText(a.tip) } : {}) }));
+    pg.node.addAnnot(ref); form.acroForm.addField(ref);
+    return;
+  }
+  let f;
+  if (a.ftype === 'check') { f = form.createCheckBox(name); f.addToPage(pg, r); }
+  else if (a.ftype === 'choice') { f = form.createDropdown(name); f.addOptions(a.options?.length ? a.options : [' ']); f.addToPage(pg, r); }
+  else { f = form.createTextField(name); if (a.ftype === 'multiline') f.enableMultiline(); f.addToPage(pg, { ...r, font: undefined }); }
+  if (a.tip) f.acroField.dict.set(PDFName.of('TU'), PDFHexString.fromText(a.tip));
+  if (a.required) f.enableRequired();
+}
+function addLinkAnnot(doc, pg, a) {
+  const ctx = doc.context, target = a.page ? doc.getPages()[a.page - 1] : null;
+  if (!a.url && !target) return;
+  const d = ctx.obj({ Type: 'Annot', Subtype: 'Link', Rect: [a.x0, a.y0, a.x1, a.y1], Border: [0, 0, 0], F: 4 });
+  if (a.url) d.set(PDFName.of('A'), ctx.obj({ Type: 'Action', S: 'URI', URI: PDFString.of(a.url) }));
+  else d.set(PDFName.of('Dest'), ctx.obj([target.ref, PDFName.of('XYZ'), null, null, null]));
+  pg.node.addAnnot(ctx.register(d));
+}
+// Blanks in the document's text ("______") become text fields over them.
+async function detectFields() {
+  let added = 0;
+  const found = [];
+  for (const p of S.pages) {
+    if (p.doc === null) continue;
+    const tc = await (await getProxy(p)).getTextContent();
+    for (const it of tc.items) {
+      const t = it.transform; if (!it.str || !t || Math.abs(t[1]) > 1e-3 || Math.abs(t[2]) > 1e-3) continue;
+      const size = Math.hypot(t[2], t[3]) || 10;
+      for (const m of it.str.matchAll(/_{5,}/g)) {
+        const k = it.width / it.str.length, x0 = t[4] + m.index * k, x1 = x0 + m[0].length * k;
+        if (p.annots.some(a => a.kind === 'field' && a.x0 < x1 && a.x1 > x0 && Math.abs(a.y0 - t[5]) < size)) continue;
+        found.push({ p, box: { x0: r2(x0), y0: r2(t[5] - size * 0.15), x1: r2(x1), y1: r2(t[5] + size * 1.1) } });
+      }
+    }
+  }
+  if (!found.length) { toast('No blanks (lines of underscores) were found. Drag where each field goes instead.'); return; }
+  commitStructure(() => { for (const { p, box } of found) { p.annots = [...p.annots, { id: nid(), type: 'box', kind: 'field', ...box, ftype: 'text', name: nextFieldName('text') }]; added++; } });
+  toast(`Added ${added} text field${added === 1 ? '' : 's'} over the blanks. Check them, then save.`);
+}
+// Crop: the area dragged, on this page, every page or some pages.
+async function cropTo(key, box) {
+  const i = S.pages.findIndex(p => p.key === key), n = S.pages.length; if (i < 0) return;
+  const scope = selectIn([['this', `This page (${i + 1})`], ['all', 'Every page'], ['range', 'Some pages']], 'this'), range = textIn('', { placeholder: 'Such as 1-4' }), fr = field('Pages', range);
+  const sync = () => { fr.hidden = scope.value !== 'range'; }; scope.addEventListener('change', sync); sync();
+  const v = await dialog({ title: 'Crop pages', body: h('div', { class: 'stack' }, h('p', { class: 'tool-note', text: 'Everything outside the area you dragged is hidden when the pages are shown and printed.' }), field('Crop', scope), fr), buttons: [{ label: 'Cancel', value: null }, { label: 'Crop', value: 'ok', primary: true }] });
+  if (v !== 'ok') return;
+  const which = scope.value === 'this' ? [i] : scope.value === 'all' ? [...Array(n).keys()] : pagesIn(range.value, n);
+  if (!which || !which.length) { rangeError(n); return; }
+  await applyToDocument('Cropping…', async bytes => {
+    const doc = await PDFDocument.load(bytes, { updateMetadata: false });
+    for (const j of which) {
+      const pg = doc.getPage(j), mb = pg.getMediaBox();
+      const x0 = Math.max(box.x0, mb.x), y0 = Math.max(box.y0, mb.y), x1 = Math.min(box.x1, mb.x + mb.width), y1 = Math.min(box.y1, mb.y + mb.height);
+      if (x1 - x0 >= 18 && y1 - y0 >= 18) pg.setCropBox(x0, y0, x1 - x0, y1 - y0);
+    }
+    return await doc.save();
+  }, `Cropped ${which.length === 1 ? 'the page' : which.length + ' pages'}. Save to keep it.`);
+}
+
+/* ---------- redaction: marked areas removed for good ---------- */
+const redactions = () => S.pages.flatMap((p, i) => p.annots.filter(a => a.type === 'box' && a.kind === 'redact').map(a => ({ i, p, a })));
+const REDACT_FINDS = [
+  ['email', 'Email addresses', /[\w.+-]+@[\w-]+(?:\.[\w-]+)+/g],
+  ['phone', 'Phone numbers', /\+?\d[\d ().-]{7,}\d/g],
+  ['card', 'Card numbers', /\b\d(?:[ -]?\d){12,18}\b/g],
+  ['iban', 'Bank account numbers (IBAN)', /\b[A-Z]{2}\d{2}(?: ?[A-Z0-9]{4}){2,7}(?: ?[A-Z0-9]{1,3})?\b/g],
+];
+async function findToRedact() {
+  const words = h('textarea', { class: 'field-input', rows: 4, placeholder: 'Words or phrases, one on each line' });
+  const boxes = REDACT_FINDS.map(([k, label]) => { const i = h('input', { type: 'checkbox', 'data-k': k }); return [i, h('label', { class: 'check' }, i, label)]; });
+  const v = await dialog({ title: 'Find text to redact', body: h('div', { class: 'stack' }, field('Find', words), ...boxes.map(b => b[1]), h('p', { class: 'tool-note', text: 'Each match is marked. Check the marks, then choose Apply redactions.' })), buttons: [{ label: 'Cancel', value: null }, { label: 'Mark them', value: 'ok', primary: true }] });
+  if (v !== 'ok') return;
+  const esc = s => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const res = [...words.value.split('\n').map(s => s.trim()).filter(Boolean).map(s => new RegExp(esc(s).replace(/\s+/g, '\\s+'), 'gi')),
+    ...boxes.filter(([i]) => i.checked).map(([i]) => REDACT_FINDS.find(f => f[0] === i.dataset.k)[2])];
+  if (!res.length) { toast('Type something to find, or tick a kind of information.', 'error'); return; }
+  setBusy(true, 'Finding…');
+  const found = [];
+  try {
+    for (const p of S.pages) {
+      if (p.doc === null) continue;
+      const tc = await (await getProxy(p)).getTextContent();
+      for (const it of tc.items) {
+        const t = it.transform; if (!it.str?.trim() || !t) continue;
+        const size = Math.hypot(t[2], t[3]) || 10, flat = Math.abs(t[1]) < 1e-3 && Math.abs(t[2]) < 1e-3, k = it.width / it.str.length;
+        for (const re of res) for (const m of it.str.matchAll(new RegExp(re.source, re.flags))) {
+          if (re === REDACT_FINDS[1][2] && m[0].replace(/\D/g, '').length < 8) continue;   // too few digits for a phone number
+          const box = flat ? { x0: r2(t[4] + m.index * k - 1), y0: r2(t[5] - size * 0.25), x1: r2(t[4] + (m.index + m[0].length) * k + 1), y1: r2(t[5] + size * 0.95) }
+            : { x0: r2(Math.min(t[4], t[4] + t[0] * it.width / size) - size), y0: r2(t[5] - size), x1: r2(Math.max(t[4], t[4] + t[0] * it.width / size) + size), y1: r2(t[5] + size * 2) };   // turned text: its whole line
+          found.push({ p, box });
+        }
+      }
+    }
+  } finally { setBusy(false); }
+  if (!found.length) { toast('Nothing matching was found.'); return; }
+  commitStructure(() => { for (const { p, box } of found) p.annots = [...p.annots, { id: nid(), type: 'box', kind: 'redact', ...box }]; });
+  if (S.tool !== 'redact') setTool('redact'); else updateOptions();
+  toast(`Marked ${found.length} match${found.length === 1 ? '' : 'es'}. Check them, then apply the redactions.`);
+}
+// Invisible text (rendering mode 3) along a line, stretched to its width, so a page made a picture can still be
+// searched, selected and read aloud.
+function invisibleText(pg, font, fontKey, text, { x, y, size, width, rot = 0 }) {
+  const t = encodable(font, text); if (!t.trim()) return;
+  const natural = font.widthOfTextAtSize(t, size), sx = natural > 0 && width > 0 ? clamp(width / natural, 0.2, 5) : 1;
+  const r = rot * Math.PI / 180, c = Math.cos(r), s = Math.sin(r);
+  pg.pushOperators(PDFLib.pushGraphicsState(), PDFLib.beginText(), PDFLib.setFontAndSize(fontKey, size), PDFLib.setTextRenderingMode(PDFLib.TextRenderingMode.Invisible),
+    PDFLib.setTextMatrix(sx * c, sx * s, -s, c, x, y), PDFLib.showText(font.encodeText(t)), PDFLib.endText(), PDFLib.popGraphicsState());
+}
+async function applyRedactions() {
+  const marks = redactions();
+  if (!marks.length) { toast('Mark something first: drag over it with Redact on, or use Find text to redact.', 'error'); return; }
+  const strip = h('input', { type: 'checkbox', checked: true });
+  const v = await dialog({ title: `Apply ${marks.length} redaction${marks.length === 1 ? '' : 's'}?`, body: h('div', { class: 'stack' },
+    h('p', { text: 'What is marked is removed for good. Each page with a mark becomes a picture of itself with black boxes, so nothing under them can be recovered. The rest of its text is kept, invisible, so it can still be searched and copied; its comments and form fields become part of the picture.' }),
+    h('label', { class: 'check' }, strip, 'Also remove the document’s hidden information (title, author, keywords)')),
+    buttons: [{ label: 'Cancel', value: null }, { label: 'Apply redactions', value: 'ok', primary: true, danger: true }] });
+  if (v !== 'ok') return;
+  const byPage = new Map(); for (const { i, a } of marks) { if (!byPage.has(i)) byPage.set(i, []); byPage.get(i).push(a); }
+  await applyToDocument('Redacting…', async bytes => {
+    const src = await pdfjsLib.getDocument({ data: bytes.slice(), isEvalSupported: false, ...PDFJS_ASSETS }).promise;
+    try {
+      const doc = await PDFDocument.load(bytes, { updateMetadata: false }), font = await doc.embedFont(StandardFonts.Helvetica), removed = [];
+      for (const [i, boxes] of [...byPage].sort((x, y) => x[0] - y[0])) {
+        const page = await src.getPage(i + 1), vp = page.getViewport({ scale: 2.5, rotation: 0 });
+        const c = document.createElement('canvas'); c.width = Math.ceil(vp.width); c.height = Math.ceil(vp.height);
+        const g = c.getContext('2d'); g.fillStyle = '#fff'; g.fillRect(0, 0, c.width, c.height);
+        await page.render({ canvasContext: g, viewport: vp, annotationMode: pdfjsLib.AnnotationMode.ENABLE_STORAGE }).promise;
+        g.fillStyle = '#000';
+        for (const b of boxes) { const [x0, y0, x1, y1] = vp.convertToViewportRectangle([b.x0, b.y0, b.x1, b.y1]); g.fillRect(Math.min(x0, x1), Math.min(y0, y1), Math.abs(x1 - x0), Math.abs(y1 - y0)); }
+        const jpeg = new Uint8Array(await (await new Promise(res => c.toBlob(res, 'image/jpeg', 0.92))).arrayBuffer());
+        const old = doc.getPage(i), [vx0, vy0, vx1, vy1] = page.view, w = vx1 - vx0, hh = vy1 - vy0;
+        const np = doc.insertPage(i, [w, hh]); np.setMediaBox(vx0, vy0, w, hh); np.setRotation(old.getRotation());
+        np.drawImage(await doc.embedJpg(jpeg), { x: vx0, y: vy0, width: w, height: hh });
+        const fontKey = np.node.newFontDictionary(font.name, font.ref), hit = (b, q) => b.x0 < q[2] && b.x1 > q[0] && b.y0 < q[3] && b.y1 > q[1];
+        for (const it of (await page.getTextContent()).items) {
+          const t = it.transform; if (!it.str?.trim() || !t) continue;
+          const size = Math.hypot(t[2], t[3]) || 10, ang = Math.atan2(t[1], t[0]), c = Math.cos(ang), s = Math.sin(ang);
+          // the line's corners, turned with it, give its box on the page; a line touching a mark is left out whole
+          const pts = [[0, -0.25], [it.width, -0.25], [it.width, 1], [0, 1]].map(([u, k]) => [t[4] + u * c - k * size * s, t[5] + u * s + k * size * c]);
+          const q = [Math.min(...pts.map(pt => pt[0])), Math.min(...pts.map(pt => pt[1])), Math.max(...pts.map(pt => pt[0])), Math.max(...pts.map(pt => pt[1]))];
+          if (!boxes.some(b => hit(b, q))) invisibleText(np, font, fontKey, it.str, { x: t[4], y: t[5], size, width: it.width, rot: ang * 180 / Math.PI });
+        }
+        doc.removePage(i + 1); removed.push(old);
+      }
+      purgeRemovedPages(doc, removed);   // the old pages, and everything only they used, leave the file
+      if (strip.checked) { for (const k of ['Title', 'Author', 'Subject', 'Keywords', 'Creator', 'Producer']) doc.getInfoDict().delete(PDFName.of(k)); doc.catalog.delete(PDFName.of('Metadata')); }
+      return await doc.save();
+    } finally { src.destroy(); }
+  }, `Redacted ${marks.length} area${marks.length === 1 ? '' : 's'}. Save to keep it.`);
+  if (S.tool === 'redact') setTool('select');
+}
+
+/* ---------- make searchable: text recognition on scanned pages, kept as an invisible layer ---------- */
+async function makeSearchable() {
+  if (!S.pages.length) return;
+  if (!ocrOk()) { toast("Text recognition is part of the desktop app.", "error"); return; }
+  setBusy(true, 'Looking for scanned pages…');
+  const todo = [];
+  try {
+    for (const p of S.pages) {
+      if (p.doc === null) continue;
+      const tc = await (await getProxy(p)).getTextContent();
+      if (tc.items.reduce((s, it) => s + (it.str || '').trim().length, 0) < 20 && await drawsImage(p)) todo.push(p);
+    }
+  } finally { setBusy(false); }
+  if (!todo.length) { toast('Every page already has text that can be searched.'); return; }
+  if (!(await confirmDialog({ title: `Recognise the text on ${todo.length} page${todo.length === 1 ? '' : 's'}?`, body: `This runs on this computer and takes a few seconds a page. The languages are the ones chosen in Preferences (${ocrLangs().join(', ')}).`, ok: 'Recognise' }))) return;
+  const results = new Map();
+  for (const p of todo) { const r = await recognise(p); if (r?.lines?.length) results.set(p.key, r); }
+  if (!results.size) { toast('No text was recognised on those pages.', 'error'); return; }
+  const idx = new Map(S.pages.map((p, i) => [p.key, i]));
+  await applyToDocument('Adding the text…', async bytes => {
+    const doc = await PDFDocument.load(bytes, { updateMetadata: false }), font = await doc.embedFont(StandardFonts.Helvetica);
+    for (const [key, r] of results) {
+      const pg = doc.getPage(idx.get(key)), fontKey = pg.node.newFontDictionary(font.name, font.ref);
+      for (const ln of r.lines) invisibleText(pg, font, fontKey, ln.text, { x: ln.x, y: ln.y, size: ln.size, width: ln.rot % 180 ? ln.box[3] - ln.box[1] : ln.box[2] - ln.box[0], rot: ln.rot || 0 });
+    }
+    return await doc.save();
+  }, `${results.size} page${results.size === 1 ? ' is' : 's are'} now searchable. Save to keep it.`);
+}
+
+/* ---------- compare: what changed from another version, word by word ---------- */
+// Words with their boxes in page space, from the text pdf.js reads.
+async function pageWords(pdf, n) {
+  const out = [];
+  for (const it of (await (await pdf.getPage(n)).getTextContent()).items) {
+    const t = it.transform; if (!it.str?.trim() || !t) continue;
+    const size = Math.hypot(t[2], t[3]) || 10, flat = Math.abs(t[1]) < 1e-3 && Math.abs(t[2]) < 1e-3, k = it.width / it.str.length;
+    for (const m of it.str.matchAll(/\S+/g)) out.push({ t: m[0], box: flat ? [t[4] + m.index * k, t[5] - size * 0.2, t[4] + (m.index + m[0].length) * k, t[5] + size * 0.85] : null });
+  }
+  return out;
+}
+// The longest run of words both share, and what is left over on each side: [['=' | '-' | '+', index]].
+function diffWords(A, B) {
+  const n = A.length, m = B.length;
+  if (n * m > 6e6) return [...A.map((_, i) => ['-', i]), ...B.map((_, j) => ['+', j])];   // too large to line up word by word
+  const L = new Uint32Array((n + 1) * (m + 1)), at = (i, j) => i * (m + 1) + j;
+  for (let i = n - 1; i >= 0; i--) for (let j = m - 1; j >= 0; j--) L[at(i, j)] = A[i] === B[j] ? L[at(i + 1, j + 1)] + 1 : Math.max(L[at(i + 1, j)], L[at(i, j + 1)]);
+  const ops = []; let i = 0, j = 0;
+  while (i < n && j < m) { if (A[i] === B[j]) { ops.push(['=', i]); i++; j++; } else if (L[at(i + 1, j)] >= L[at(i, j + 1)]) ops.push(['-', i++]); else ops.push(['+', j++]); }
+  while (i < n) ops.push(['-', i++]);
+  while (j < m) ops.push(['+', j++]);
+  return ops;
+}
+async function compareFiles() {
+  if (!S.pages.length) return;
+  const [f] = await pickFiles('application/pdf,.pdf', false); if (!f) return;
+  setBusy(true, 'Comparing…');
+  let other;
+  try {
+    try { other = await pdfjsLib.getDocument({ data: f.bytes.slice(), isEvalSupported: false, ...PDFJS_ASSETS }).promise; }
+    catch (e) { toast(`Couldn't read ${f.name}. ${openErrorText(e)}`, 'error'); return; }
+    const mine = S.docs[0].pdf, n = Math.max(mine.numPages, other.numPages), boxes = new Map(), changes = [];
+    for (let i = 1; i <= n; i++) {
+      const a = i <= other.numPages ? await pageWords(other, i) : [], b = i <= mine.numPages ? await pageWords(mine, i) : [];
+      const ops = diffWords(a.map(w => w.t), b.map(w => w.t)), key = S.pages[i - 1]?.key;
+      let del = [], ins = [];
+      const flush = () => { if (del.length || ins.length) changes.push({ page: i, removed: del.join(' '), added: ins.join(' ') }); del = []; ins = []; };
+      for (const [op, k] of ops) {
+        if (op === '=') { flush(); continue; }
+        if (op === '-') del.push(a[k].t); else { ins.push(b[k].t); if (key && b[k].box) { if (!boxes.has(key)) boxes.set(key, []); boxes.get(key).push(b[k].box); } }
+      }
+      flush();
+    }
+    S.compare = { name: f.name, boxes, changes };
+    for (const p of S.pages) renderOverlays(p);
+    showCompareChip();
+    if (!changes.length) toast(`No differences in the text from ${f.name}.`);
+    else listChanges();
+  } finally { setBusy(false); other?.destroy(); }
+}
+function drawCompare(p, v, vp) {
+  for (const b of S.compare?.boxes.get(p.key) || []) { const [l, t, r, bt] = boxView({ x0: b[0], y0: b[1], x1: b[2], y1: b[3] }, vp); v.hl.append(sv('rect', { x: l, y: t, width: r - l, height: bt - t, class: 'cmp-add' })); }
+}
+function showCompareChip() {
+  document.querySelector('.cmp-chip')?.remove();
+  if (!S.compare) return;
+  const n = S.compare.changes.length;
+  document.body.append(h('div', { class: 'cmp-chip', role: 'status' }, h('span', { class: 'dot', 'aria-hidden': 'true' }),
+    h('span', { text: `${n} difference${n === 1 ? '' : 's'} from ${S.compare.name}` }),
+    h('button', { class: 'btn outline sm', type: 'button', text: 'List', onclick: listChanges }),
+    h('button', { class: 'btn sm', type: 'button', text: 'Clear', onclick: () => { S.compare = null; document.querySelector('.cmp-chip')?.remove(); for (const p of S.pages) renderOverlays(p); } })));
+}
+async function listChanges() {
+  const c = S.compare; if (!c) return;
+  const list = h('ul', { class: 'tool-list' }, ...c.changes.slice(0, 500).map(ch => h('li', {},
+    h('span', { class: 'tx' }, `Page ${ch.page}`, ch.removed ? h('small', { text: `Removed: ${ch.removed}` }) : null, ch.added ? h('small', { text: `Added: ${ch.added}` }) : null),
+    h('button', { class: 'btn outline sm', type: 'button', text: 'Show', onclick: e => { e.currentTarget.closest('.modal')?.querySelector('.sheet-head .btn')?.click(); goToPage(Math.min(ch.page, S.pages.length) - 1); } }))));
+  await dialog({ title: `Differences from ${c.name}`, size: '', body: h('div', { class: 'stack' }, h('p', { class: 'tool-note', text: 'This document compared with the other one: words added here are shaded green on the pages.' }), list), buttons: [{ label: 'Close', value: true, primary: true }] });
+}
+
+/* ---------- All tools: one panel with every tool, grouped ---------- */
+const ALL_TOOLS = [
+  ['Organise', [['combine', 'Combine files', 'combine'], ['split', 'Split or extract pages', 'split'], ['crop', 'Crop pages', 'crop']]],
+  ['Add to pages', [['header-footer', 'Header, footer, page numbers', 'header'], ['bates', 'Bates numbering', 'bates'], ['watermark', 'Watermark', 'watermark'], ['link', 'Add a link', 'link']]],
+  ['Protect', [['protect', 'Protect with a password', 'lock'], ['redact', 'Redact', 'redact']]],
+  ['Forms', [['prepare-form', 'Prepare a form', 'form'], ['autofill', 'Your details (autofill)', 'autofill']]],
+  ['Scan and convert', [['make-searchable', 'Make searchable', 'scan'], ['export-word', 'Export to Word', 'word'], ['compress', 'Reduce file size', 'compress']]],
+  ['Review', [['compare', 'Compare files', 'compare'], ['accessibility', 'Accessibility check', 'access'], ['reflow', 'Reflow view', 'reflow']]],
+  ['Measure and date', [['measure', 'Measure', 'ruler'], ['date', 'Today’s date', 'date']]],
+];
+const MODE_TOOLS = { crop: 'crop', link: 'link', redact: 'redact', 'prepare-form': 'field', measure: 'measure' };
+function toggleTool(t) { setTool(S.tool === t ? 'select' : t); }
+const TOOL_COMMANDS = {
+  combine: () => combineFiles(), split: () => splitDocument(), crop: () => toggleTool('crop'), 'header-footer': () => addHeaderFooter(), bates: () => addBates(),
+  watermark: () => addWatermark(), link: () => toggleTool('link'), protect: () => protectPdf(), redact: () => toggleTool('redact'), 'prepare-form': () => toggleTool('field'),
+  autofill: () => editAutofill(), 'make-searchable': () => makeSearchable(), 'export-word': () => exportWord(), compress: () => compressPdf(),
+  compare: () => compareFiles(), accessibility: () => accessibilityCheck(), reflow: () => showReflow(), measure: () => toggleTool('measure'), date: () => $('#btnDate').click(),
+};
+const NEEDS_DOC = new Set(Object.keys(TOOL_COMMANDS).filter(k => k !== 'combine' && k !== 'autofill'));
+let closeToolsPanel = null;
+function openAllTools(anchor) {
+  if (closeToolsPanel) { closeToolsPanel(); return; }
+  const close = () => { panel.remove(); document.removeEventListener('pointerdown', outside, true); anchor.setAttribute('aria-expanded', 'false'); closeToolsPanel = null; };
+  const outside = e => { if (!panel.contains(e.target) && !anchor.contains(e.target)) close(); };
+  const panel = h('div', { class: 'tools-panel', role: 'dialog', 'aria-label': 'All tools' },
+    ...ALL_TOOLS.map(([title, list]) => h('section', { class: 'tools-sec' }, h('h3', { text: title }),
+      h('div', { class: 'tools-grid' }, ...list.map(([cmd, label, ic]) => h('button', {
+        class: 'tool-tile', type: 'button', 'data-cmd': cmd, disabled: NEEDS_DOC.has(cmd) && !S.pages.length,
+        'aria-pressed': MODE_TOOLS[cmd] ? String(S.tool === MODE_TOOLS[cmd]) : null,
+        onclick: () => { close(); TOOL_COMMANDS[cmd](); },
+      }, icon(ic), h('span', { text: label })))))));
+  panel.addEventListener('keydown', e => {
+    if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); close(); anchor.focus(); return; }
+    const tiles = $$('.tool-tile:not(:disabled)', panel), i = tiles.indexOf(document.activeElement);
+    if (i >= 0 && ['ArrowDown', 'ArrowRight', 'ArrowUp', 'ArrowLeft'].includes(e.key)) { e.preventDefault(); tiles[(i + (e.key === 'ArrowDown' || e.key === 'ArrowRight' ? 1 : tiles.length - 1)) % tiles.length].focus(); }
+  });
+  document.body.append(panel);
+  const r = anchor.getBoundingClientRect(), pw = panel.offsetWidth;
+  Object.assign(panel.style, { left: clamp(r.right - pw, 8, innerWidth - pw - 8) + 'px', top: r.bottom + 6 + 'px' });
+  anchor.setAttribute('aria-expanded', 'true');
+  document.addEventListener('pointerdown', outside, true);
+  closeToolsPanel = close;
+  panel.querySelector('.tool-tile:not(:disabled)')?.focus();
+}
+
 /* ================= global events ================= */
 viewer.addEventListener('pointerdown', e => {
   if (S.editing && !e.target.closest('.t-annot.editing')) finishEdit(S.editing.el);
@@ -4366,10 +5246,8 @@ for (const b of $$('#optMark [data-markkind]')) b.addEventListener('click', () =
 $('#btnStamp').addEventListener('click', () => placing('stamp') ? setTool('select') : openStamps());
 $('#btnInitials').addEventListener('click', () => placing('initials') ? setTool('select') : signMenu($('#btnInitials'), 'initials'));
 // More tools: Measure and today's date, which few people need every day
-$('#btnMoreTools').addEventListener('click', e => popMenu(e.currentTarget, [
-  { label: 'Measure distance, perimeter or area', keys: 'M', check: true, on: S.tool === 'measure', disabled: !S.pages.length, run: () => setTool(S.tool === 'measure' ? 'select' : 'measure') },
-  { label: "Place today's date", check: true, on: placing('date'), disabled: !S.pages.length, run: () => $('#btnDate').click() },
-], { align: 'left' }));
+$('#btnMoreTools').addEventListener('click', e => openAllTools(e.currentTarget));
+$('#optAutofill').addEventListener('click', e => autofillMenu(e.currentTarget));
 $('#optDate').addEventListener('click', () => $('#btnDate').click());
 for (const b of $$('#optShape [data-shape]')) b.addEventListener('click', () => { if (S.poly) finishPoly(); S.shape = b.dataset.shape; if (S.tool !== 'shape') setTool('shape'); else updateOptions(); });
 $('#btnImage').addEventListener('click', () => { if (placing('image')) setTool('select'); else if (S.pages.length) $('#imageInput').click(); });
@@ -4580,6 +5458,7 @@ const COMMANDS = {
   preferences: () => showPreferences(), 'read-aloud': () => speech.on ? stopReading() : readAloud(false),
   properties: () => showProperties(), 'export-text': () => exportText(), 'export-images': () => exportImages(), 'save-flattened': () => saveFlattened(), shortcuts: () => showShortcuts(), about: () => showAbout(),
 };
+Object.assign(COMMANDS, TOOL_COMMANDS);   // the Pro tools, from the Tools menu and the All tools panel
 function runCommand(cmd) {
   if (typeof cmd !== 'string' || modalStack.length) return;
   if (cmd.startsWith('recent:')) { if (native) openRecent(cmd.slice(7)); return; }

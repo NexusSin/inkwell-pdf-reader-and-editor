@@ -473,3 +473,48 @@ html.reading .toolbar,html.reading .sidebar,html.reading .cpanel,html.reading cl
 
 /* ---------- typed signatures: many styles, in a scrolling grid ---------- */
 #fontPick{display:grid;grid-template-columns:repeat(auto-fill,minmax(190px,1fr));gap:8px;max-height:252px;overflow-y:auto;padding:2px}
+
+/* ---------- All tools, and the Pro tools' dialogs ---------- */
+.tools-panel{position:fixed;z-index:150;width:min(620px,calc(100vw - 16px));max-height:calc(100vh - 90px);overflow:auto;padding:16px;display:grid;gap:14px;
+  background:var(--chrome);color:var(--text);border:1px solid var(--line);border-radius:14px;box-shadow:0 18px 44px var(--shadow)}
+.tools-sec{display:grid;gap:6px}
+.tools-sec h3{margin:0;font-size:12.5px;font-weight:600;color:var(--muted)}
+.tools-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(180px,1fr));gap:4px}
+.tool-tile{display:flex;align-items:center;gap:10px;padding:8px 10px;border:1px solid transparent;border-radius:10px;background:none;color:inherit;font:inherit;font-size:13.5px;text-align:left;cursor:pointer}
+.tool-tile:hover,.tool-tile:focus-visible{background:var(--chrome-2);border-color:var(--line);outline:none}
+.tool-tile .i{color:var(--ink)}
+.tool-tile[aria-pressed="true"]{background:var(--ink-soft);color:var(--ink)}
+.tool-field{display:grid;gap:4px;font-size:13px;min-width:0}
+.tool-field > span:first-child{color:var(--muted);font-weight:500}
+.tool-field .field-input{height:36px;font-size:14px}
+.tool-hint{font-size:12px;color:var(--muted)}
+.tool-note{margin:0;font-size:13px;color:var(--muted)}
+.tool-row{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:10px}
+.hf-grid{display:grid;grid-template-columns:repeat(3,1fr);gap:10px}
+.tool-list{list-style:none;margin:0;padding:0;display:grid;gap:6px;max-height:min(52vh,460px);overflow:auto}
+.tool-list li{display:flex;align-items:flex-start;gap:10px;padding:8px 10px;border:1px solid var(--line);border-radius:10px;background:var(--chrome)}
+.tool-list .st{flex:none;width:22px;height:22px;border-radius:50%;display:grid;place-items:center;font-size:12px;font-weight:700;color:#fff}
+.st.ok{background:#1D7A46}.st.warn{background:#C25E00}.st.bad{background:#B3261E}
+.tool-list .tx{flex:1;min-width:0;font-size:13.5px}
+.tool-list .tx small{display:block;color:var(--muted);font-size:12.5px}
+.file-order{list-style:none;margin:0;padding:0;display:grid;gap:4px;max-height:300px;overflow:auto}
+.file-order li{display:flex;align-items:center;gap:6px;padding:6px 8px;border:1px solid var(--line);border-radius:9px;background:var(--chrome)}
+.file-order li span{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:13.5px}
+.reflow{position:fixed;inset:0;z-index:120;display:grid;grid-template-rows:auto 1fr;background:var(--chrome)}
+.reflow-head{display:flex;align-items:center;gap:8px;padding:8px 16px;border-bottom:1px solid var(--line)}
+.reflow-head h2{flex:1;margin:0;font-size:15px;font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.reflow-body{overflow:auto;padding:28px 16px 80px}
+.reflow-body article{max-width:68ch;margin:0 auto;font-size:var(--reflow-size,17px);line-height:1.6;color:var(--text)}
+.reflow-body h2,.reflow-body h3{line-height:1.25;margin:1.4em 0 .5em}
+.reflow-body .pg{margin:2.4em 0 1em;font-size:12px;color:var(--muted);border-top:1px solid var(--line);padding-top:6px}
+
+/* ---------- redaction marks, form fields, links; differences from another version ---------- */
+rect.k-redact{fill:rgb(179 38 30 / .16);stroke:#B3261E;stroke-width:1.5;stroke-dasharray:6 3}
+rect.k-field{fill:rgb(36 64 176 / .07);stroke:var(--ink-paper);stroke-width:1.2;stroke-dasharray:4 3}
+rect.k-link{fill:rgb(36 64 176 / .05);stroke:#1F3A93;stroke-width:1.2;stroke-dasharray:2 2}
+text.k-label{font:600 10px var(--font-ui);fill:var(--ink-paper);pointer-events:none}
+rect.cmp-add{fill:rgb(29 122 70 / .28);stroke:rgb(29 122 70 / .7);stroke-width:1}
+.opt-tool{gap:8px}
+.cmp-chip{position:fixed;left:50%;transform:translateX(-50%);bottom:calc(84px + env(safe-area-inset-bottom,0px));z-index:40;display:flex;align-items:center;gap:8px;padding:6px 8px 6px 14px;
+  background:var(--chrome);color:var(--text);border:1px solid var(--line);border-radius:999px;box-shadow:0 8px 24px var(--shadow);font-size:13px;max-width:calc(100vw - 32px)}
+.cmp-chip .dot{width:10px;height:10px;border-radius:3px;background:rgb(29 122 70 / .6);flex:none}

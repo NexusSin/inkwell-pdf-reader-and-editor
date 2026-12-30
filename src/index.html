@@ -75,6 +75,23 @@
   <symbol id="i-strike" viewBox="0 0 24 24"><path d="M4 12h16M16.5 7.5C16 5.5 14.3 4.5 12 4.5c-2.8 0-4.5 1.4-4.5 3.4M7.5 16c.4 2.2 2.2 3.5 4.7 3.5 2.8 0 4.6-1.5 4.6-3.6"/></symbol>
   <symbol id="i-star" viewBox="0 0 24 24"><path d="M12 3.5l2.6 5.4 5.9.8-4.3 4.1 1 5.8L12 16.9l-5.2 2.7 1-5.8-4.3-4.1 5.9-.8z" fill="currentColor"/></symbol>
   <symbol id="i-square" viewBox="0 0 24 24"><rect x="6" y="6" width="12" height="12" rx="1.5" fill="currentColor"/></symbol>
+  <symbol id="i-combine" viewBox="0 0 24 24"><rect x="3.5" y="4" width="8" height="10" rx="1.5"/><rect x="12.5" y="10" width="8" height="10" rx="1.5"/><path d="M11.5 9h3l-1.5-1.5M14.5 9l-1.5 1.5"/></symbol>
+  <symbol id="i-split" viewBox="0 0 24 24"><rect x="4" y="3.5" width="16" height="17" rx="2"/><path d="M4 12h16" stroke-dasharray="2 2"/></symbol>
+  <symbol id="i-crop" viewBox="0 0 24 24"><path d="M7 3v14h14M3 7h14v14"/></symbol>
+  <symbol id="i-header" viewBox="0 0 24 24"><rect x="4" y="3.5" width="16" height="17" rx="2"/><path d="M7.5 7h9M7.5 17h5"/></symbol>
+  <symbol id="i-bates" viewBox="0 0 24 24"><rect x="4" y="3.5" width="16" height="17" rx="2"/><path d="M10 16l1-8M13 16l1-8M8.5 10.5h7M8 13.5h7"/></symbol>
+  <symbol id="i-watermark" viewBox="0 0 24 24"><rect x="4" y="3.5" width="16" height="17" rx="2"/><path d="M7.5 15.5l9-7" stroke-dasharray="2.5 2"/></symbol>
+  <symbol id="i-link" viewBox="0 0 24 24"><path d="M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1"/></symbol>
+  <symbol id="i-lock" viewBox="0 0 24 24"><rect x="5" y="10.5" width="14" height="10" rx="2"/><path d="M8 10.5V8a4 4 0 0 1 8 0v2.5M12 14.5v2"/></symbol>
+  <symbol id="i-redact" viewBox="0 0 24 24"><rect x="4" y="3.5" width="16" height="17" rx="2"/><rect x="7" y="8" width="10" height="3" fill="currentColor"/><path d="M7 15h6"/></symbol>
+  <symbol id="i-form" viewBox="0 0 24 24"><rect x="3.5" y="5" width="17" height="5" rx="1.2"/><rect x="3.5" y="14" width="10" height="5" rx="1.2"/><path d="M16.5 15.5l1.5 1.5 3-3"/></symbol>
+  <symbol id="i-autofill" viewBox="0 0 24 24"><circle cx="9" cy="8" r="3.5"/><path d="M3.5 19c.8-3.2 3-5 5.5-5s4.7 1.8 5.5 5M16 9h5M16 12.5h5M18 16h3"/></symbol>
+  <symbol id="i-scan" viewBox="0 0 24 24"><path d="M4 8V5.5A1.5 1.5 0 0 1 5.5 4H8M16 4h2.5A1.5 1.5 0 0 1 20 5.5V8M20 16v2.5a1.5 1.5 0 0 1-1.5 1.5H16M8 20H5.5A1.5 1.5 0 0 1 4 18.5V16M8 10h8M8 14h5"/></symbol>
+  <symbol id="i-word" viewBox="0 0 24 24"><rect x="4" y="3.5" width="16" height="17" rx="2"/><path d="M7.5 8.5l1.5 7 3-6 3 6 1.5-7"/></symbol>
+  <symbol id="i-compress" viewBox="0 0 24 24"><path d="M12 3v6M9 6.5l3 3 3-3M12 21v-6M9 17.5l3-3 3 3M4 12h16"/></symbol>
+  <symbol id="i-compare" viewBox="0 0 24 24"><rect x="3.5" y="4" width="7.5" height="16" rx="1.5"/><rect x="13" y="4" width="7.5" height="16" rx="1.5"/><path d="M6 9h2.5M15.5 9h2.5M6 13h2.5M15.5 13h2.5" /></symbol>
+  <symbol id="i-access" viewBox="0 0 24 24"><circle cx="12" cy="4.8" r="1.8"/><path d="M5 9l7 1.5L19 9M12 10.5V15l-3 5.5M12 15l3 5.5"/></symbol>
+  <symbol id="i-reflow" viewBox="0 0 24 24"><path d="M4 6h16M4 10h16M4 14h11M4 18h7"/></symbol>
 </svg>
 
 <div class="app" id="app">
@@ -124,11 +141,12 @@
       <button class="btn signbtn" type="button" id="btnSign" aria-pressed="false" title="Sign (S)"><svg class="i"><use href="#i-sign"/></svg><span>Sign</span></button>
       <button class="btn" type="button" id="btnInitials" aria-pressed="false" title="Initials (I)" aria-label="Initials"><span class="initials-ico" aria-hidden="true">AB</span><span class="tool-label">Initials</span></button>
       <span class="tsep" role="separator" aria-hidden="true"></span>
-      <button class="btn" type="button" id="btnMoreTools" aria-haspopup="menu" aria-pressed="false" title="More tools: measure, today's date" aria-label="More tools"><svg class="i"><use href="#i-more"/></svg></button>
+      <button class="btn" type="button" id="btnMoreTools" aria-haspopup="dialog" aria-pressed="false" title="All tools: combine, protect, redact, compare and more" aria-label="All tools"><svg class="i"><use href="#i-more"/></svg><span class="tool-label">All tools</span></button>
     </div>
   </div>
   <div class="opts" id="opts" role="toolbar" aria-label="Tool options" hidden>
       <span class="opt-title" id="optTitle"></span>
+      <div class="row opt-tool" id="optTool" hidden></div>
       <div class="swatches" id="swatches" role="radiogroup" aria-label="Color"></div>
       <button class="sw sw-more" id="swMore" type="button" aria-haspopup="dialog" title="More colors" aria-label="More colors"></button>
       <label class="opt" id="optSizeWrap"><span id="optSizeLabel">Size</span><select id="optSize"></select></label>
@@ -161,6 +179,7 @@
         <button class="btn" type="button" data-markkind="square" title="Filled square" aria-label="Filled square"><svg class="i"><use href="#i-square"/></svg></button>
       </div>
       <button class="btn outline sm" id="optDate" type="button" hidden title="Place today's date on the page">Today's date</button>
+      <button class="btn outline sm" id="optAutofill" type="button" hidden aria-haspopup="menu" title="Place your name, email or address from your saved details">Autofill</button>
   </div>
 
   <div class="workspace">

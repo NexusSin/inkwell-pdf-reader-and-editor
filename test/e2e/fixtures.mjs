@@ -139,4 +139,19 @@ export async function buildFixtures() {
   sparse.addPage([612, 792]).drawText('Chapter 3', { x: 240, y: 420, size: 28, font: await sparse.embedFont(StandardFonts.Helvetica) });
   writeFileSync(join(dir, 'sparse.pdf'), await sparse.save());
   writeFileSync(join(dir, 'forms.pdf'), await (await formsDoc()).save());
+  writeFileSync(join(dir, 'photo.pdf'), await photoDoc());
 }
+
+// A page with one large photo-like picture (soft gradients with grain, stored losslessly), for Reduce file size.
+async function photoDoc() {
+  const doc = await PDFDocument.create(), W = 1500, H = 1100, px = new Uint8Array(W * H * 3);
+  let seed = 7; const rnd = () => (seed = (seed * 1103515245 + 12345) % 2147483648) / 2147483648;
+  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+    const i = (y * W + x) * 3, g = (rnd() - 0.5) * 36;
+    px[i] = Math.max(0, Math.min(255, 40 + x / W * 180 + g)); px[i + 1] = Math.max(0, Math.min(255, 90 + y / H * 120 + g)); px[i + 2] = Math.max(0, Math.min(255, 200 - x / W * 90 + g));
+  }
+  const ctx = doc.context, img = ctx.register(ctx.flateStream(px, { Type: 'XObject', Subtype: 'Image', Width: W, Height: H, ColorSpace: 'DeviceRGB', BitsPerComponent: 8 }));
+  const pg = doc.addPage([612, 450]);
+  pg.node.set(PDFName.of('Resources'), ctx.obj({ XObject: { Photo: img } }));
+  pg.node.set(PDFName.of('Contents'), ctx.register(ctx.flateStream('q 612 0 0 450 0 0 cm /Photo Do Q')));
+  return await doc.save();}

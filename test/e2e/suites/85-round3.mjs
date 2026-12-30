@@ -32,13 +32,13 @@ export async function run(b, t) {
   await ev(`T.tool('shape')`);
   t.ok('round3: with Shapes on, the tools row does not scroll sideways', await ev(`(() => { const tb = document.querySelector('.toolbar'); return tb.scrollWidth <= tb.clientWidth + 1 && !document.querySelector('#opts').hidden && document.querySelector('#optTitle').textContent === 'Shape'; })()`));
   await ev(`document.querySelector('#btnMoreTools').click()`);
-  await waitFor(`!!document.querySelector('.menu')`);
-  t.ok("round3: More tools offers Measure and today's date", await ev(`[...document.querySelectorAll('.menu .menu-item .ml')].map(x => x.textContent).join('|')`) === "Measure distance, perimeter or area|Place today's date");
-  await ev(`document.querySelector('.menu').dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))`);
-  t.ok('round3: Escape in the menu closes it and leaves the tool on', await ev(`!document.querySelector('.menu') && document.querySelector('#viewer').dataset.tool === 'shape'`));
-  await ev(`document.querySelector('#btnMoreTools').click()`); await waitFor(`!!document.querySelector('.menu')`);
+  await waitFor(`!!document.querySelector('.tools-panel')`);
+  t.ok("round3: All tools offers Measure and today's date among the tools", await ev(`(() => { const l = [...document.querySelectorAll('.tools-panel .tool-tile span')].map(x => x.textContent); return l.includes('Measure') && l.includes('Today’s date') && l.length >= 19; })()`));
+  await ev(`document.querySelector('.tools-panel').dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))`);
+  t.ok('round3: Escape in the panel closes it and leaves the tool on', await ev(`!document.querySelector('.tools-panel') && document.querySelector('#viewer').dataset.tool === 'shape'`));
+  await ev(`document.querySelector('#btnMoreTools').click()`); await waitFor(`!!document.querySelector('.tools-panel')`);
   await ev(`document.querySelector('#btnMoreTools').click()`);
-  t.ok('round3: pressing a menu button again closes its menu', await ev(`!document.querySelector('.menu') && document.querySelector('#btnMoreTools').getAttribute('aria-expanded') === 'false'`));
+  t.ok('round3: pressing the button again closes the panel', await ev(`!document.querySelector('.tools-panel') && document.querySelector('#btnMoreTools').getAttribute('aria-expanded') === 'false'`));
 
   // ---- a shape just drawn is selected, with eight handles, while the tool stays on; its handles size it
   await ev(`T.drag(0, [0.2, 0.55], [0.4, 0.65])`);

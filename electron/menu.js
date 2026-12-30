@@ -13,6 +13,11 @@ const COMMANDS = [
   'go-to-page', 'prev-view', 'next-view', 'read-aloud', 'shortcuts', 'about',
 ];
 
+// The Tools menu's commands (the page's All tools panel has the same ones).
+const TOOL_COMMANDS = ['combine', 'split', 'crop', 'header-footer', 'bates', 'watermark', 'link', 'protect', 'redact', 'prepare-form', 'autofill',
+  'make-searchable', 'export-word', 'compress', 'compare', 'accessibility', 'reflow'];
+COMMANDS.push(...TOOL_COMMANDS);
+
 // "&" marks the mnemonic in menu labels on Linux and Windows, so a literal one is doubled.
 const escapeLabel = s => String(s).replace(/&/g, '&&');
 
@@ -133,6 +138,33 @@ function buildTemplate({ isPackaged, platform, recent, windows, send, focusWindo
       ],
     },
     {
+      label: '&Tools',
+      submenu: [
+        cmd('&Combine Files…', 'combine'),
+        cmd('&Split or Extract Pages…', 'split'),
+        cmd('C&rop Pages', 'crop'),
+        { type: 'separator' },
+        cmd('&Header, Footer and Page Numbers…', 'header-footer'),
+        cmd('&Bates Numbering…', 'bates'),
+        cmd('&Watermark…', 'watermark'),
+        cmd('Add a &Link', 'link'),
+        { type: 'separator' },
+        cmd('&Protect with a Password…', 'protect'),
+        cmd('Re&dact', 'redact'),
+        { type: 'separator' },
+        cmd('Prepare a &Form', 'prepare-form'),
+        cmd('Your &Details (Autofill)…', 'autofill'),
+        { type: 'separator' },
+        cmd('Make &Searchable', 'make-searchable'),
+        cmd('&Export to Word…', 'export-word'),
+        cmd('Reduce File Si&ze…', 'compress'),
+        { type: 'separator' },
+        cmd('Co&mpare Files…', 'compare'),
+        cmd('&Accessibility Check…', 'accessibility'),
+        cmd('Re&flow View', 'reflow'),
+      ],
+    },
+    {
       label: '&Window',
       submenu: [
         { role: 'minimize' },
@@ -170,4 +202,4 @@ function buildMenu(opts) {
   return Menu.buildFromTemplate(buildTemplate(opts));
 }
 
-module.exports = { COMMANDS, buildTemplate, buildMenu, commandsIn, escapeLabel };
+module.exports = { COMMANDS, TOOL_COMMANDS, buildTemplate, buildMenu, commandsIn, escapeLabel };
