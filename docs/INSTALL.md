@@ -22,8 +22,15 @@ All builds are 64-bit (x86_64). Inkwell keeps your settings, saved signatures an
 sh Inkwell-PDF-Setup-x86_64.run
 ```
 
-The wizard uses dialog windows when your desktop has `zenity`, a text interface (`whiptail`) in a terminal, or
-plain questions otherwise. It asks how to install:
+On a desktop with Python's GTK bindings (`python3-gi` and GTK's introspection files, which most desktops have) the
+wizard is a setup window: Welcome, License, Options, Installing (with a progress bar and a short log) and Finished, where
+**Open Inkwell PDF now** starts the app. The Options page asks who the install is for (just you, or everyone on
+the computer), whether Inkwell becomes your default PDF app, and whether to put a shortcut on your desktop. It only
+offers what works on your system, and explains what doesn't. Steps that need administrator rights still go
+through your system's own password dialog (`pkexec`); the window never sees your password.
+
+Without the GTK bindings, or with `--no-gui`, the wizard uses dialog windows when your desktop has `zenity`, a text
+interface (`whiptail`) in a terminal, or plain questions otherwise. It asks how to install:
 
 - **As a system package (.deb)**, on Debian, Ubuntu, Mint and Pop!_OS. apt installs it into `/opt/Inkwell PDF`,
   sets up Chromium's sandbox helper, and on Ubuntu 24.04 and later adds an AppArmor profile so the app can use
@@ -46,6 +53,8 @@ same way.
 | `--appimage` | use the AppImage even where the .deb would be used |
 | `--from-source` | build first (`npm ci && npm run dist:linux`; needs Node.js 22) |
 | `--default-viewer` / `--no-default-viewer` | answer the default-PDF-app question in advance |
+| `--desktop-shortcut` | also put a shortcut on your desktop (the setup window asks; removed again by `--uninstall`) |
+| `--no-gui` | use the dialog-box, `whiptail` or terminal wizard instead of the setup window |
 | `--skip-apparmor` | on Ubuntu 24.04+, install the AppImage without an AppArmor profile (you then allow the app yourself) |
 | `--dry-run` | print every step it would take, change nothing |
 | `--uninstall` | remove everything the installer added, and put back your previous default PDF app |
@@ -56,6 +65,14 @@ AppImage installed for everyone, the wizard explains this and offers to add a pr
 program file (`/etc/apparmor.d/inkwell-pdf-appimage`). It doesn't add one for an install in your home folder,
 because anything running as you could replace that program file; there it asks you to choose the .deb or an
 install for everyone instead. It never turns the sandbox off.
+
+**Previews of PDFs.** File managers that use freedesktop thumbnailers (GNOME Files and the GNOME desktop, Nemo,
+Caja, Thunar) can show each PDF with a picture of its first page. The `.deb` installs a thumbnailer for this in
+`/usr/share/thumbnailers`; the wizard puts the same one in `~/.local/share/thumbnailers` for an install just for
+you, or `/usr/local/share/thumbnailers` for everyone. It runs `pdftoppm` from `poppler-utils`: the `.deb` recommends
+that package, so apt installs it; elsewhere install it yourself if you have no previews (the thumbnailer is
+skipped while `pdftoppm` is missing). If another PDF thumbnailer is installed, such as Papers' or Evince's, your
+file manager may use that one instead; the pictures look much the same. Uninstalling removes the thumbnailer.
 
 **No libfuse2?** AppImages normally mount themselves with FUSE 2. Where `libfuse2` is missing, the wizard unpacks
 the AppImage instead, so you don't need to install anything.
@@ -77,9 +94,15 @@ To make Inkwell the default PDF app later: `xdg-mime default inkwell-pdf.desktop
 
 ## Windows
 
-Run `Inkwell-PDF-Setup.exe`. The installer asks whether to install just for you or for everyone on the computer
-(everyone needs administrator approval), and where. It adds Start-menu and desktop shortcuts and registers
-Inkwell as an app that opens PDF files.
+Run `Inkwell-PDF-Setup.exe`. The setup wizard welcomes you, shows the license, asks whether to install just for you
+or for everyone on the computer (everyone needs administrator approval), and where. It adds Start-menu and desktop
+shortcuts and registers Inkwell as an app that opens PDF files.
+
+**Previews of PDFs.** File Explorer shows no picture of a PDF's first page unless an app provides one. Inkwell's
+installer adds a small thumbnail handler (`resources\inkwell-thumbnails.dll`) that draws the first page with
+Windows' own PDF renderer. It is registered for Inkwell's file type only, so you see the previews once Inkwell is
+your default PDF app, and other PDF apps' previews are left alone. Explorer keeps thumbnails in a cache, so files
+it has already shown may keep their old icon for a while. Uninstalling removes the handler.
 
 Windows doesn't let an installer make itself the default PDF app. On the last page, tick **Make Inkwell PDF my
 default PDF app** to open Settings > Default apps, then choose Inkwell PDF for `.pdf`.
@@ -131,8 +154,20 @@ npm run dist            # the packages for the system you're on
 npm run smoke           # starts the app hidden and checks the protocol, CSP, voice, text recognition and bridge
 ```
 
+On Windows, build the File Explorer thumbnail handler before `npm run dist:win`, with Visual Studio's C++ tools and
+the Windows SDK (which has the C++/WinRT headers) and CMake:
+
+```powershell
+cmake -S native/windows-thumbnails -B native/windows-thumbnails/out -A x64
+cmake --build native/windows-thumbnails/out --config Release
+```
+
+electron-builder then puts `native/windows-thumbnails/out/bin/inkwell-thumbnails.dll` in the app's resources. A
+build without it works, but has no previews. The release workflow always builds it and stops if it fails.
+
 Where AppArmor blocks the sandbox of the development copy of Electron (Ubuntu 24.04 and later, started from a
 normal terminal), run the smoke test as `npm run smoke -- --no-sandbox`. Packaging settings are in
-`electron-builder.yml`; the icons are made from `build/icon.svg` with `node build/make-icons.mjs` (needs Google
+`electron-builder.yml`; the icons and the installer pictures (the Windows installer's side and header bitmaps, the
+Linux setup window's side panel) are made from `build/icon.svg` with `node build/make-icons.mjs` (needs Google
 Chrome), and the results are committed. Tagging a commit `v<version>` builds and publishes a release
 (`.github/workflows/release.yml`).
