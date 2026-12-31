@@ -315,7 +315,9 @@ between paragraphs) in the new language; the copy may have more or fewer pages f
 - **Reading a flowing document** (`trStructure`, `trElements`). The body size and line pitch are the document's most
   common ones. Running heads and footers repeat at the same place on most pages (`trFurniture`); page numbers in
   them are noticed. Two columns are found from the gap between them (`trGutter`, `trColumns`); a page whose columns
-  cannot be told apart is read with the document's gutter. The frame (top, bottom, columns) is the pages' usual one.
+  cannot be told apart is read with the document's gutter. The frame (top, bottom, columns) is the pages' usual one;
+  a page whose text lies inside it (a table of contents, all of whose lines are set in) is read with it, so its text
+  keeps its place, while a page whose text block is moved across keeps its own.
   On each page, **bands** are what moves whole: tables (ruled, or a grid of boxes with cells), figures (pictures and
   drawings, with their labels), display mathematics (lines mostly in math fonts, set in, or set in and ending in an
   equation number at the margin), code (lines in a typewriter face, not the rest of an address broken off the line
@@ -330,25 +332,43 @@ between paragraphs) in the new language; the copy may have more or fewer pages f
   Citations and references to numbered things ("[1, 2]", "(3)", "Table 1"'s "1": links with no letters) go to the
   model as plain text, which it keeps in place, and get their links back after (`trRelink`); a code in a look of its
   own ("RQ2." in italics) travels as a placeholder. A line of a formula whose only letters are names like "min" is
-  not translated. **Names** travel as placeholders too (`trProtectNames`): identifiers and words in camel case or with
-  digits or pluses (DistributedBag, P3D-DFS, N-Queens, MPI+OpenMP, UPC++), addresses (web, DOI, e-mail), a
-  reference's authors (what comes before its title; their last "and" is translated), organisations (capitalised
-  words ending in Laboratory, Project, Forum...), and capitalised words the document never writes in lower case,
-  counted where they follow a lower-case word among words mostly in lower case (not at a sentence's start, not in a
-  title), and not before a number ("Table 2" and "Section 4" are translated) (`trDocNames`). Names next to each
-  other or joined by "du", "of" and the like are one placeholder. Other words in another font, colour or link are
-  `<span class="sN">`; `trTidy` joins a phrase split around a small word and drops stray tags. A paragraph whose
-  placeholders do not all come back once is translated piece by piece between its atoms. A word split by a hyphen
-  at a line's end is joined again unless the document's other words show it is a hyphenated pair.
+  not translated. **Names** are found by `trProtectNames`: identifiers and words in camel case or with digits or
+  pluses (DistributedBag, P3D-DFS, N-Queens, MPI+OpenMP, UPC++), addresses (web, DOI, e-mail), a reference's authors
+  (what comes before its title; their last "and" is translated), organisations (capitalised words ending in
+  Laboratory, Project, Forum...), and capitalised words the document never writes in lower case, counted where they
+  follow a lower-case word among words mostly in lower case (not at a sentence's start, not in a title), and not
+  before a number ("Table 2" and "Section 4" are translated) (`trDocNames`). Acronyms (HPC, MPI, PhD, GPUs:
+  `trAcronym`) and a title's capitalised compound ("Work-Stealing") are not names. Names next to each other or joined
+  by "du", "of" and the like are one. Authors and addresses always go as placeholders; the other names go as words
+  first, so the model builds the sentence around them as the language wants ("Hyrje në High Performance Computing"
+  becomes "Introduction to High Performance Computing", "sistemet HPC" "HPC systems"). Each must come back written
+  as it was, as many times (`trLostNames`); a paragraph that lost or translated one ("chapelle" for Chapel, "UPC ++")
+  is translated again with only that name as a placeholder, then those lost in that go, and at the fourth go every
+  name (`trTranslateFlow`, `trFlowView`). Short words between two placeholders that the model dropped ("r = q − 1
+  for q ∈ {1, 2}") are put back between them, translated on their own (`trKeepBetween`). Other words in another
+  font, colour or link are `<span class="sN">`; `trTidy` joins a phrase split around a small word and drops stray
+  tags. A paragraph whose placeholders do not all come back once is translated piece by piece between its atoms. A
+  word split by a hyphen at a line's end is joined again unless the document's other words show it is a hyphenated
+  pair; a compound of capitals or digits ("P3D-" and "DFS") goes on as one word, its hyphen kept.
 - **Fonts** (`trFontFor`), for each look: the PDF's own embedded font when it is TrueType or OpenType, has a Unicode
   character map and draws every character of the translation; otherwise the font installed on this computer with
-  the same PostScript name (subset prefix dropped: `translation.font`, `electron/fonts.js`: `fc-list` on Linux, the
-  name tables of the Windows font folders on Windows); otherwise the same family and style by a looser name
-  ("LMRoman10" is "LM Roman 10"), or a known stand-in (Computer Modern for Latin Modern, Liberation for
-  Times/Helvetica/Arial, Carlito for Calibri); otherwise a generic face in the same weight and slant. A font counts
-  only if it draws every character of the text, measured against a generated font that has every code point as an
-  empty glyph. The summary names every original font and what its text got ("Fonts as in the original: …", "Fonts in
-  place of the original's: …"). Chromium embeds a font with CFF outlines (Latin Modern's .otf files, many PDFs' own
+  the same PostScript name or full name (subset prefix dropped; "TimesNewRomanPSMT", Word's "TimesNewRoman,Bold" as
+  "Times New Roman Bold": `translation.font`, `electron/fonts.js`: `fc-list` on Linux, the name tables of the Windows
+  font folders on Windows; the list is read again when a name is missing and it is more than two minutes old);
+  otherwise a known stand-in of the same design or the same metrics, best first, in the same weight and slant
+  (`TR_FAM`, `trStandIns`): Latin Modern for Computer Modern; TeX Gyre Pagella, P052 or URW Palladio for Book
+  Antiqua and Palatino; Liberation Serif, Tinos, TeX Gyre Termes or Nimbus Roman for Times; Liberation Sans, Arimo,
+  TeX Gyre Heros or Nimbus Sans for Arial and Helvetica (Liberation Sans Narrow or Nimbus Sans Narrow for their narrow
+  widths; other widths and Cambria Math have none); Liberation Mono, Cousine or Nimbus Mono PS for Courier;
+  Carlito for Calibri, Caladea for Cambria, Gelasio for Georgia; TeX Gyre Schola or C059 for Century Schoolbook; TeX
+  Gyre Bonum or URW Bookman for Bookman; TeX Gyre Adventor or URW Gothic for Century Gothic and Avant Garde; EB
+  Garamond for Garamond; DejaVu Sans for Verdana; OpenSymbol or DejaVu Sans for Symbol; otherwise the family by name
+  through the browser; otherwise a generic face in the same weight and slant. A font counts only if it draws every
+  character of the text, measured against a generated font that has every code point as an empty glyph. The summary
+  names every original font and what its text got ("Fonts as in the original, installed on this computer: …", "…,
+  from the PDF itself: …", "Fonts in place of the original's: BookAntiqua → TeX Gyre Pagella (TeXGyrePagella-Regular),
+  same design"), and, when the best stand-in is not installed, which one would match better and, on Linux, the
+  package that adds it ("Calibri → Carlito, same metrics (on Linux, the fonts-crosextra-carlito package)"). Chromium embeds a font with CFF outlines (Latin Modern's .otf files, many PDFs' own
   fonts) as a Type 3 font, drawings other editors cannot edit text in; so typeset rewrites each such font with
   TrueType outlines before printing (`electron/cff2ttf.js`: the Type 2 charstrings are read, subroutines included,
   each cubic curve becomes quadratic ones within a quarter of a font unit per thousand, and every other table is kept
@@ -415,8 +435,11 @@ between paragraphs) in the new language; the copy may have more or fewer pages f
   to `test/e2e/out/` (`translated-fr.png`, `translated-ar.png`, `latex-paper-fr-*.png`, `latex-paper-twocol-fr-*.png`).
 - **Tables of contents** are read as tables: lines ending in a page number at a common tab stop (right or left
   edge), set apart by a gap or dot leaders, with the lines among them that have no number (an entry that wraps: its
-  words join the next line's). Each entry is translated in its place, the numbers stay in their column, and dot
-  leaders are drawn again to fill from the entry's new end to its number (`trTocLeader`). A page number alone at a
+  words join the next line's). An entry's number and its title are cells of their own when a tab stop parts them,
+  even one narrower than a column gap ("2.1.1    Menaxhimi i Memories"), so each level's numbers, titles and page
+  numbers start where the original's did; a cell may grow to the next thing on its own line. Each entry is
+  translated in its place, the numbers stay in their column, and dot leaders are drawn again to fill from the
+  entry's new end to its number (`trTocLeader`). A page number alone at a
   page's foot is furniture even close to the text, as Word sets it; small text raised or lowered off its line (a
   citation set as a superscript) stays as drawn.
 

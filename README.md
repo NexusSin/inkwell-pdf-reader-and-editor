@@ -34,7 +34,8 @@ modelled on the free tools of traditional PDF readers. Everything runs on your c
 - **Translated copies.** Save translated copy writes a new PDF in the chosen language whose text keeps the original's
   fonts, sizes, colours, bold and italic words, alignment, indents and line spacing. Longer text flows on to new pages
   of the same size rather than being made smaller. Formulas, code, tables, figures, footnotes, links and bookmarks
-  come along, names stay as written, and the summary names any font that had to be replaced. The fonts are embedded
+  come along, names stay as written, and the summary names any font that had to be replaced, by what (a font of the
+  same design or the same metrics), and which package would add a closer one. The fonts are embedded
   as real fonts, so the copy can be edited afterwards. A PDF that opens without a password but is marked “no changes”
   (as some exports to PDF do) can be edited and translated once you confirm it is yours; saving it keeps its
   protection as it was. Scanned pages are kept as they are and listed.

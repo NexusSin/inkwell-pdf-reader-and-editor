@@ -119,13 +119,16 @@ Acrobat Reader cannot change a PDF's own text; that is an Acrobat Pro tool. Inkw
   needed and only after you agree; Preferences lists them, with Remove. The PDF is not changed.
 - **Save translated copy (desktop app):** a new PDF in the chosen language whose text keeps every property of the
   original's: the same fonts (the document's own, or the same font installed on this computer, found by its
-  PostScript name; the summary names any font that had to be replaced, and what replaced it), the same size (never
+  PostScript or full name; otherwise a font of the same design or the same metrics, such as TeX Gyre Pagella for
+  Book Antiqua or Liberation Serif for Times New Roman; the summary names any font that had to be replaced, what
+  replaced it and how it matches, and, when a closer match is not installed, the Linux package that adds it), the same size (never
   made smaller), colour, bold and italic words, alignment (justified text stays justified), first-line and hanging
   indents, line spacing and space between paragraphs. The fonts are embedded as real fonts, so the copy's text can
   be edited in other PDF editors too. When the translation is longer, the text flows on, column to column, onto new
   pages of the same size and margins; the summary says how many pages there were and are. Formulas, equations and
   code stay exactly as drawn; names (people, projects, products, identifiers, addresses, the authors of each
-  reference) are kept as written; algorithms are translated line by line, their keywords the same way throughout,
+  reference) are kept as written, while the sentence around them is translated in the new language's word order;
+  a table of contents keeps each level's numbers, titles and page numbers at their tab stops; algorithms are translated line by line, their keywords the same way throughout,
   with their formulas as drawn; tables keep their columns, with cells growing to fit; figures and tables that do not
   fit at the foot of a page go to the top of the next while the text fills the page; running heads and footers repeat, with page numbers counted again; footnotes, links, internal
   references and bookmarks follow their text. Forms, slides and posters keep their pages. Scanned pages are kept and

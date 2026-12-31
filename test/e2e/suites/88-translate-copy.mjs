@@ -12,6 +12,7 @@ import { join } from 'node:path';
 import { desktopBridge } from '../mocks.mjs';
 import { ROOT, sleep } from '../harness.mjs';
 import { PAGE_HELPERS } from './30-comments.mjs';
+import { TOC_ROWS, TOC_TITLE_X } from '../fixtures.mjs';
 import { fetchModelPair } from '../../../scripts/translation.mjs';
 
 const q = s => JSON.stringify(s);
@@ -154,6 +155,25 @@ export async function run(b, t) {
   await ev(`[...document.querySelectorAll('.modal .sheet-foot .btn')].find(x => x.textContent === 'Done').click()`);
   await clean('scanned pages');
 
+  // ---- a table of contents: each level's numbers, titles and page numbers stay at their tab stops
+  await desktop('toc-fr', ['fr_en']);
+  await ev(`document.querySelector('#trCopyPdf').click()`);
+  await summary();
+  const tocBlocks = await ev(`window.__native.typeset.flatMap(r => r.pages.flatMap(p => p.blocks.map(b => ({ x: +b.x.toFixed(1), y: Math.round(b.y), text: b.spans.map(s => s.text).join('').trim() }))))`);
+  const rowsOut = [...tocBlocks.reduce((m, b) => m.set(b.y, [...(m.get(b.y) || []), b]), new Map())].sort((a, b2) => a[0] - b2[0]).map(([, bs]) => bs.sort((a, b2) => a.x - b2.x)).filter(bs => /^([0-9]|v)$/.test(bs.at(-1).text));
+  const tocOff = TOC_ROWS.map(([num, x, , page], k) => {
+    const bs = rowsOut[k] || [], want = num ? [x, TOC_TITLE_X[x], 520] : [x, 520];
+    return bs.length === want.length && bs.every((b, j) => Math.abs(b.x - want[j]) < 1) && bs.at(-1).text === page && (num ? bs[0].text === num : /^\p{L}+$/u.test(bs[0].text)) ? null : { k, want, got: bs };
+  }).filter(Boolean);
+  t.ok('translated copy: a table of contents keeps each level\'s number, title and page number where they were, a one-word entry whole',
+    rowsOut.length === TOC_ROWS.length && !tocOff.length && !/gestion|mémoire/.test(tocBlocks.map(b => b.text).join(' ')), JSON.stringify({ rows: rowsOut.length, off: tocOff.slice(0, 3) }));
+  // the paragraph in Calibri, not embedded: Carlito stands in for it (same metrics), or the summary names the package
+  const tocSum = (await dialogOf('.tr-summary'))?.text || '', carlito = !!(await createRequire(import.meta.url)('../../../electron/fonts.js').find('Carlito-Regular'));
+  t.ok(`translated copy: a font that is not installed is set in its stand-in, and the summary says which and how it matches (${carlito ? 'Carlito installed' : 'Carlito not installed'})`,
+    carlito ? /Calibri → Carlito \(Carlito-Regular\), same metrics/.test(tocSum) : /Calibri → Carlito, same metrics \(on Linux, the fonts-crosextra-carlito package\)/.test(tocSum), tocSum);
+  await ev(`[...document.querySelectorAll('.modal .sheet-foot .btn')].find(x => x.textContent === 'Done').click()`);
+  await clean('table of contents');
+
   // ---- a LaTeX paper into French: its own fonts, sizes, justified lines, mathematics and links
   await desktop('latex-paper', ['en_fr'], 'fr');
   await ev(`document.querySelector('#trCopyPdf').click()`);
@@ -166,7 +186,7 @@ export async function run(b, t) {
   const words = [...new Set(A.items.filter(i => /\p{L}{3}/u.test(i.s) && !/Math|Mono/.test(i.f) && i.z > 0.75 * body).map(i => i.f))];   // (not a formula's subscripts)
   const here = []; for (const f of words) if (await installed.find(f)) here.push(f);
   t.ok('translated copy (LaTeX): each original font is asked for by its PostScript name, and the summary names them',
-    words.every(f => fontCalls.includes(f)) && here.every(f => new RegExp(`Fonts as in the original: [^\n]*\\b${f}\\b`).test(lx?.text)), JSON.stringify({ words, here, fontCalls, text: lx?.text }));
+    words.every(f => fontCalls.includes(f)) && here.every(f => new RegExp(`Fonts as in the original[^:\n]*: [^\n]*\\b${f}\\b`).test(lx?.text)), JSON.stringify({ words, here, fontCalls, text: lx?.text }));
   const blocks = await ev(`window.__native.typeset.flatMap(r => r.pages.flatMap(p => p.blocks.map(b => ({ size: b.size, align: b.align, nowrap: !!b.nowrap }))))`);
   const sizes = new Set(A.items.map(i => +i.z.toFixed(3)));
   t.ok('translated copy (LaTeX): every line is set at a size the original has, one line per block, justified lines filled',

@@ -1,39 +1,50 @@
 'use strict';
-// Installed fonts, found by PostScript name, for translated copies (docs/ARCHITECTURE.md, "Translated copies"). A PDF
-// names each font it uses ("ABCDEF+LMRoman10-Regular"); when its own copy of the font cannot draw the translation (a
-// subset holds only the letters the original needed), the copy uses the same font from this computer, so the
-// translated text keeps the original's typeface exactly. Linux asks fontconfig for the list; Windows reads the name
-// table of each file in its font folders. The page only ever names a font; it never sees a path.
+// Installed fonts, found by PostScript name or full name, for translated copies (docs/ARCHITECTURE.md, "Translated
+// copies"). A PDF names each font it uses ("ABCDEF+LMRoman10-Regular", "TimesNewRomanPSMT", or Word's
+// "TimesNewRoman,Bold"); when its own copy of the font cannot draw the translation (a subset holds only the letters the
+// original needed), the copy uses the same font from this computer, so the translated text keeps the original's
+// typeface exactly. Linux asks fontconfig for the list; Windows reads the name table of each file in its font folders.
+// The page only ever names a font; it never sees a path.
 const { execFile } = require('node:child_process');
 const fs = require('node:fs');
 const fsp = fs.promises;
 const path = require('node:path');
 
-const NAME = /^[A-Za-z0-9][A-Za-z0-9._+-]{0,126}$/;
+const NAME = /^[A-Za-z0-9][A-Za-z0-9._+, -]{0,126}$/;   // (a comma and spaces: Word writes "TimesNewRoman,Bold")
 const MAX_BYTES = 32 * 1048576;
 const FILE = /\.(ttf|otf|ttc|otc)$/i;   // what Chromium can load (Type 1 files cannot be)
 const norm = n => String(n).toLowerCase().replace(/[^a-z0-9]/g, '');
 
-// PostScript name -> [{ file, index }] (index: the face in a collection). Kept once built; an index that came back
-// empty (fontconfig missing or too slow) is built again next time.
-let indexP = null;
-function index() {
-  indexP ??= (process.platform === 'win32' ? windowsIndex() : process.platform === 'linux' ? linuxIndex() : Promise.resolve(new Map())).catch(err => {
-    console.error('fonts:', err.message);
-    return new Map();
-  }).then(map => { if (!map.size) indexP = null; return map; });
+// PostScript name -> [{ file, index }] (index: the face in a collection), and under "~" the name with case, spaces and
+// punctuation taken out, for the PostScript name and the full name alike ("~timesnewromanbold" is "Times New Roman
+// Bold", TimesNewRomanPS-BoldMT). Kept once built; an index that came back empty (fontconfig missing or too slow) is
+// built again next time, and so is one that misses a name and is more than two minutes old: the person may have
+// just installed the font the summary asked for.
+let indexP = null, indexAt = 0, building = false;
+function index(fresh = false) {
+  if (fresh && !building && Date.now() - indexAt > 120000) indexP = null;   // (never two builds at once)
+  if (!indexP) {
+    building = true;
+    indexP = (process.platform === 'win32' ? windowsIndex() : process.platform === 'linux' ? linuxIndex() : Promise.resolve(new Map())).catch(err => {
+      console.error('fonts:', err.message);
+      return new Map();
+    }).then(map => { building = false; indexAt = Date.now(); if (!map.size) indexP = null; return map; });
+  }
   return indexP;
 }
-function add(map, ps, file, i) {
-  if (!ps || !FILE.test(file)) return;
-  for (const key of [ps, `~${norm(ps)}`]) { if (!map.has(key)) map.set(key, []); map.get(key).push({ file, index: i, ps }); }
+// (a name longer than a request may be can never be asked for, so it is not kept)
+function add(map, ps, file, i, fulls = []) {
+  if (!ps || ps.length > 127 || !FILE.test(file)) return;
+  const keys = new Set([ps, `~${norm(ps)}`, ...fulls.filter(f => f && f.length <= 127).map(f => `~${norm(f)}`)]);
+  for (const key of keys) { if (key === '~') continue; if (!map.has(key)) map.set(key, []); map.get(key).push({ file, index: i, ps }); }
 }
 
 function linuxIndex() {
   return new Promise(resolve => {
-    execFile('fc-list', ['--format', '%{postscriptname}\\t%{index}\\t%{file}\\n'], { maxBuffer: 32 * 1048576, timeout: 20000 }, (err, out) => {
+    execFile('fc-list', ['--format', '%{postscriptname}\\t%{index}\\t%{file}\\t%{fullname}\\n'], { maxBuffer: 32 * 1048576, timeout: 20000 }, (err, out) => {
       const map = new Map();
-      if (!err) for (const line of String(out).split('\n')) { const [ps, i, file] = line.split('\t'); if (file && path.isAbsolute(file)) add(map, ps, file, Number(i) || 0); }
+      // (fontconfig lists a full name in each language the font has one for, separated by commas)
+      if (!err) for (const line of String(out).split('\n')) { const [ps, i, file, full = ''] = line.split('\t'); if (file && path.isAbsolute(file)) add(map, ps, file, Number(i) || 0, full.split(',')); }
       resolve(map);
     });
   });
@@ -61,15 +72,17 @@ async function psNames(file) {
       if (!name) continue;
       const t = await read(name.off, name.len); if (t.length < 6) continue;
       const count = t.readUInt16BE(2), strings = t.readUInt16BE(4);
-      let ps = '';
+      // name ID 6 is the PostScript name, ID 4 the full name; a Windows (3) record in US English is preferred, then
+      // any Windows one, then a Mac one
+      const got = { 4: ['', -1], 6: ['', -1] };
       for (let k = 0; k < count && 6 + k * 12 + 12 <= t.length; k++) {
-        const o = 6 + k * 12, pid = t.readUInt16BE(o), id = t.readUInt16BE(o + 6), len = t.readUInt16BE(o + 8), off = strings + t.readUInt16BE(o + 10);
-        if (id !== 6 || off + len > t.length) continue;
-        const raw = t.subarray(off, off + len);
-        ps = pid === 3 || pid === 0 ? Buffer.from(raw).swap16().toString('utf16le') : raw.toString('latin1');
-        if (pid === 3) break;
+        const o = 6 + k * 12, pid = t.readUInt16BE(o), lang = t.readUInt16BE(o + 4), id = t.readUInt16BE(o + 6), len = t.readUInt16BE(o + 8), off = strings + t.readUInt16BE(o + 10);
+        const rank = pid === 3 ? (lang === 0x409 ? 3 : 2) : 1;
+        if ((id !== 6 && id !== 4) || off + len > t.length || got[id][1] >= rank) continue;
+        const raw = t.subarray(off, off + len - (pid === 3 || pid === 0 ? len % 2 : 0));
+        got[id] = [pid === 3 || pid === 0 ? Buffer.from(raw).swap16().toString('utf16le') : raw.toString('latin1'), rank];
       }
-      faces.push([ps.replace(/\0/g, ''), i]);
+      faces.push([got[6][0].replace(/\0/g, ''), i, got[4][0].replace(/\0/g, '')]);
     }
     return faces;
   } finally {
@@ -84,7 +97,7 @@ async function windowsIndex() {
     for (const name of await fsp.readdir(dir).catch(() => [])) {
       if (!FILE.test(name)) continue;
       const file = path.join(dir, name);
-      for (const [ps, i] of await psNames(file).catch(() => [])) add(map, ps, file, i);
+      for (const [ps, i, full] of await psNames(file).catch(() => [])) add(map, ps, file, i, [full]);
     }
   }
   return map;
@@ -112,20 +125,26 @@ function faceOf(buf, i) {
   return out;
 }
 
-// An installed font by PostScript name: exactly, else ignoring case, spaces and punctuation ("LMRoman10-Regular" and
-// "lmroman10regular"). { name, bytes } or null. The last few answers are kept, since a document asks for the same
-// fonts page after page.
+// An installed font by PostScript name: exactly, else ignoring case, spaces and punctuation, by PostScript name or full
+// name ("LMRoman10-Regular" and "lmroman10regular"; "TimesNewRoman,Bold" and "Times New Roman Bold"). { name, bytes }
+// or null. The last few answers are kept, since a document asks for the same fonts page after page (a miss is not
+// kept: the font may be installed in the meantime).
 const recent = new Map();
 async function find(name) {
   if (typeof name !== 'string' || !NAME.test(name)) throw new Error('Bad font request.');
-  if (!recent.has(name)) {
-    recent.set(name, lookUp(name).catch(() => null));
+  // (kept under the loose form of the name, so that other spellings of one font share an answer)
+  const key = `~${norm(name)}`;
+  if (!recent.has(key)) {
+    const p = lookUp(name).catch(() => null).then(v => { if (!v && recent.get(key) === p) recent.delete(key); return v; });
+    recent.set(key, p);
     if (recent.size > 16) recent.delete(recent.keys().next().value);
   }
-  return recent.get(name);
+  return recent.get(key);
 }
 async function lookUp(name) {
-  const idx = await index(), hits = idx.get(name) || idx.get(`~${norm(name)}`);
+  const get = idx => idx.get(name) || idx.get(`~${norm(name)}`);
+  let hits = get(await index());
+  if (!hits) hits = get(await index(true));
   for (const { file, index: i, ps } of hits || []) {
     try {
       const st = await fsp.stat(file);

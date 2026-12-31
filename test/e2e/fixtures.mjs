@@ -4,7 +4,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { PDFDocument, StandardFonts, rgb, PDFName, PDFString, PDFHexString, PDFArray, PDFNumber, TextRenderingMode,
+import { PDFDocument, StandardFonts, rgb, PDFName, PDFString, PDFHexString, PDFArray, PDFNumber, PDFDict, TextRenderingMode,
   pushGraphicsState, popGraphicsState, beginText, endText, setFontAndSize, setTextRenderingMode, setTextMatrix, showText } from 'pdf-lib';
 
 const dir = join(dirname(fileURLToPath(import.meta.url)), 'fixtures');
@@ -164,6 +164,7 @@ export async function buildFixtures() {
   const sparse = await PDFDocument.create();
   sparse.addPage([612, 792]).drawText('Chapter 3', { x: 240, y: 420, size: 28, font: await sparse.embedFont(StandardFonts.Helvetica) });
   writeFileSync(join(dir, 'sparse.pdf'), await sparse.save());
+  writeFileSync(join(dir, 'toc-fr.pdf'), await tocDoc());
   writeFileSync(join(dir, 'forms.pdf'), await (await formsDoc()).save());
   writeFileSync(join(dir, 'photo.pdf'), await photoDoc());
   writeFileSync(join(dir, 'report.pdf'), await reportDoc());
@@ -185,6 +186,38 @@ export async function buildFixtures() {
   writeFileSync(join(dir, 'xmp.pdf'), await withXmp.save({ useObjectStreams: false }));
   enc('xmp.pdf', 'enc-meta.pdf', ['--encrypt', '', 'owner-pw', '256', '--modify=none', '--cleartext-metadata']);
   enc('french.pdf', 'enc-french.pdf', ['--object-streams=generate', '--encrypt', '', 'owner-pw', '128', '--use-aes=y', '--modify=none', '--extract=n']);
+}
+
+// A table of contents in French, as Word sets one: each level's number, title and page number at tab stops of their
+// own, the third level's title one em after its number (narrower than a gap between columns), and a one-word entry;
+// below it a paragraph in a font named Calibri and not embedded, which a translated copy sets in Carlito.
+export const TOC_ROWS = [
+  [null, 72, 'Préface', 'v'], ['1.', 90, 'Introduction générale', '1'], ['1.1', 117, 'Le cadre de l’étude', '1'],
+  ['1.1.1', 126, 'La gestion de la mémoire', '2'], ['1.1.2', 126, 'Les algorithmes et les structures de données', '3'],
+  ['1.2', 117, 'Les objectifs de l’étude', '4'], ['2.', 90, 'Étude de la littérature', '5'], ['2.1', 117, 'Le cadre théorique', '6'],
+  ['2.1.1', 126, 'Les systèmes de mémoire partagée', '7'],
+];
+export const TOC_TITLE_X = { 72: 72, 90: 108, 117: 151, 126: 162 };
+async function tocDoc() {
+  const doc = await PDFDocument.create(), font = await doc.embedFont(StandardFonts.TimesRoman), bold = await doc.embedFont(StandardFonts.TimesRomanBold);
+  const sans = await doc.embedFont(StandardFonts.Helvetica);
+  const pg = doc.addPage([612, 792]);
+  pg.drawText('Table des matières', { x: 72, y: 720, size: 16, font: bold });
+  TOC_ROWS.forEach(([num, x, title, page], k) => {
+    const y = 684 - k * 18;
+    if (num) pg.drawText(num, { x, y, size: 12, font });
+    pg.drawText(title, { x: TOC_TITLE_X[x], y, size: 12, font });
+    pg.drawText(page, { x: 520, y, size: 12, font });
+  });
+  // (and a paragraph, so that the page's language is plain to see)
+  ['Ce mémoire présente les résultats de notre étude sur la gestion de la mémoire dans les systèmes de calcul à',
+    'haute performance, ainsi que les algorithmes que nous avons développés et les mesures que nous avons faites.']
+    .forEach((l, j) => pg.drawText(l, { x: 72, y: 480 - j * 15, size: 11, font: sans }));
+  pg.drawText('i', { x: 304, y: 50, size: 12, font });
+  // (pdf-lib writes a standard font's dictionary when it saves: it is renamed in the saved file)
+  const again = await PDFDocument.load(await doc.save());
+  again.context.enumerateIndirectObjects().forEach(([, o]) => { if (o instanceof PDFDict && o.get(PDFName.of('BaseFont'))?.toString() === '/Helvetica') o.set(PDFName.of('BaseFont'), PDFName.of('Calibri')); });
+  return await again.save();
 }
 
 // A page with one large photo-like picture (soft gradients with grain, stored losslessly), for Reduce file size.
