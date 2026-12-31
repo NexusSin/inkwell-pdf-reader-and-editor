@@ -489,9 +489,11 @@ between paragraphs) in the new language; the copy may have more or fewer pages f
   missing away; each request is ended, worker and all, when its answer is late (a dictionary's patterns, from
   outside, could hang it). Not checked: words the original has anywhere, names, abbreviations, codes, addresses. An
   unknown word is fixed only when the fix is plain (one candidate a letter away, the document's own word where there
-  are several, never next to another unknown word); otherwise its sentence is translated again, alone and clause by
-  clause, and a wording with no unknown word and every name kept replaces it; what is left is listed in the summary
-  by page ("Words to check"), found again in the saved copy, and highlighted there with a note if the Translate
+  are several, never next to another unknown word) and the document supports it: every page is translated first, and
+  the fix, or another form of it, must be a word the translation uses elsewhere or the original has. Otherwise its
+  sentence is translated again, alone and clause by clause, and a wording with no unknown word and every name kept
+  replaces it; what is left is listed in the summary by page ("Words to check"), with an unsupported fix as a
+  suggestion ("Decorement (maybe: Decrement?)"), found again in the saved copy, and highlighted there with a note if the Translate
   panel's "Highlight words to check in the copy" is on. A language with no dictionary, a dictionary not downloaded,
   or one that knows too few of the words (another script) means no check, and the summary says why.
 - **Documents set by a word processor.** Figures float as LaTeX places them only in documents TeX made (the producer

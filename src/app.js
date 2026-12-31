@@ -9922,8 +9922,10 @@ function trJoinPages(job, Pa, Pb) {
   const head = last?.mergedInto || last;
   if (head && first && trContinues(job, Pa, head, Pb, first)) trJoinParas(Pb, head, first);
 }
-async function trFlowPage(job, P) {
-  const ctx = job.lib.context;
+// A flowing page's words: its paragraphs, table cells, heads and feet, translated, and their words read for the
+// spelling check (trSpellCollect). The copy does this for every page first, so that the check settles its fixes
+// against the whole translation (trSpellSettle), then sets and places each page (trFlowPage).
+async function trFlowWords(job, P) {
   trPrepFlowPage(job, P);
   const els = P.els.filter(e => !e.merged);
   const paras = els.filter(e => e.type === 'para'), cells = els.filter(e => e.rows).flatMap(b => b.rows.flatMap(r => r.cells)).filter(c => !c.mergedCell);
@@ -9947,8 +9949,13 @@ async function trFlowPage(job, P) {
   // what is not translated keeps its words, with the spaces its formulas had around them
   for (const q of all) if (!q.out) q.out = trSpaceAtoms(q.parts.map(p => (p.k === 'atom' ? { atom: p.atom } : { look: p.look === q.look ? null : p.look, text: p.text })));
   for (const q of all) trRelink(job, q);
-  // the words checked against the dictionary, before the lines are set (a fix may change where they break)
-  await trSpellParas(job, [...words, ...titled].filter(q => q.out), P.i + 1);
+  // the words read against the dictionary (fixed once every page is translated, before any line is set)
+  await trSpellCollect(job, [...words, ...titled].filter(q => q.out), P.i + 1);
+  P.work = { els, paras, cells, furn, all, words, titled };
+}
+// A flowing page set and placed: fonts, lines, and each element after the one before (trFlowWords came first).
+async function trFlowPage(job, P) {
+  const ctx = job.lib.context, { els, paras, cells, furn, all, words, titled } = P.work;
   // in pseudocode, the words after a keyword go on in lower case where the original's did ("si moins de", not "si Moins")
   for (const q of cells) if (q.algo && q.out) q.out.forEach((p, k) => {
     const n = q.out[k + 1], src = p.atom?.word && q.parts[q.parts.findIndex(x => x.atom === p.atom) + 1];
@@ -10327,7 +10334,7 @@ function trStructure(job, pages) {
 // clause, and a wording with no unknown word is kept; what stays unknown is listed in the summary ("Words to check"),
 // and, if asked, marked in the copy. Never touched: a word the original itself has (English terms and names in an
 // Albanian thesis), names and abbreviations, numbers, codes and addresses.
-const TR_SPELL = { loadMs: 30000, lookMs: 20000, retries: 12, unknownShare: 0.3 };
+const TR_SPELL = { loadMs: 30000, lookMs: 20000, retries: 40, unknownShare: 0.3 };
 // Damerau's distance (a letter changed, added or dropped, or two side by side swapped), for short words.
 function trDamerau(a, b) {
   if (Math.abs(a.length - b.length) > 2 || a.length > 40 || b.length > 40) return 9;
@@ -10350,9 +10357,11 @@ function trCaseLike(w, x) {
 // to "Refraining", as "Refining" is one edit away too); else, with none of those, exactly one of the dictionary's
 // suggestions one edit away ("Algorithts", "Escalability"); else, with nothing one edit away, exactly one word with two
 // letters missing ("hieraries"). The word's case is kept; a suggestion that is a name (capitalised in the dictionary)
-// does not replace a word in lower case. `seen(word)`: whether the document (the original, or the translation so far)
-// uses a word.
-function trSpellChoice(info, seen = () => false) {
+// does not replace a word in lower case. `seen(word)`: whether the document (the original, or the translation) uses a
+// word; `uses(word)`: how often the translation does (one used three times as often as all the others together is
+// the document's word); `beside(word)`: whether the translation has it next to the same word elsewhere ("memory
+// alocation" is "memory allocation", which the thesis writes, not "memory location").
+function trSpellChoice(info, seen = () => false, uses = () => 0, beside = () => false) {
   const w = info?.w;
   if (!w || info.ok) return null;
   const low = w.toLowerCase(), near = [...new Set([...(info.missing || []), ...(info.doubled || [])])];
@@ -10360,7 +10369,7 @@ function trSpellChoice(info, seen = () => false) {
   let pick = null;
   if (near.length === 1) {
     const others = one.filter(x => x !== near[0]);
-    if (!others.length || (seen(near[0]) && !others.some(seen))) pick = near[0];
+    if (!others.length || (seen(near[0]) && (!others.some(seen) || uses(near[0]) >= 3 * others.reduce((n, x) => n + uses(x), 0) || (beside(near[0]) && !others.some(beside))))) pick = near[0];
   } else if (!near.length) {
     if (one.length === 1) pick = one[0];
     else if (!one.length && info.missing2?.length === 1) pick = info.missing2[0];
@@ -10393,7 +10402,7 @@ function trSpellWords(text, ctx) {
 
 // The checker for a copy: its worker loaded with the language's dictionary, or the reason there is none.
 async function trSpellStart(job, pages) {
-  const sp = { ready: false, why: '', cache: new Map(), fixes: [], flagged: [], retried: 0, checked: 0, unknown: 0, seen: new Set(), source: new Set() };
+  const sp = { ready: false, why: '', cache: new Map(), fixes: [], flagged: [], retried: 0, checked: 0, unknown: 0, seen: new Set(), uses: new Map(), pairs: new Set(), source: new Set() };
   const entry = [...(tr.list?.values() || [])].find(p => p.to === job.to && p.dict)?.dict;
   if (!entry) { sp.why = `there is no spelling dictionary for ${trName(job.to)}`; return sp; }
   if (!entry.downloaded) { sp.why = `the ${trName(job.to)} spelling dictionary is not on this computer`; return sp; }
@@ -10432,46 +10441,68 @@ async function trSpellLook(sp, words) {
   return words.map(w => sp.cache.get(w) || { w, ok: true });
 }
 
-// A page's translated paragraphs checked: plain fixes made, sentences with another unknown word translated again,
-// the rest noted for the summary. `page`: the page number to name (the original's).
-async function trSpellParas(job, paras, page) {
+// A page's translated paragraphs read against the dictionary: the words it knows noted (what the translation uses),
+// those it does not kept for trSpellSettle, with where they are. `page`: the page number to name (the original's).
+async function trSpellCollect(job, paras, page) {
   const sp = job.spell;
   if (!sp?.ready) return;
   const where = [];
-  for (const q of paras) (q.out || []).forEach((p, k) => { if (!p.atom && p.text) for (const t of trSpellWords(p.text, sp)) where.push({ q, k, ...t }); });
+  for (const q of paras) (q.out || []).forEach((p, k) => { if (!p.atom && p.text) for (const t of trSpellWords(p.text, sp)) where.push({ q, k, page, ...t }); });
   if (!where.length) return;
   let info;
   try { info = new Map((await trSpellLook(sp, where.map(x => x.w))).map(x => [x.w, x])); } catch (e) { sp.why = e?.message; trSpellStop(sp); return; }
   const bad = where.filter(x => !info.get(x.w)?.ok);
   sp.checked += where.length; sp.unknown += bad.length;
-  // (the words the translation uses, so far: a fix the document uses is the likelier one)
-  for (const x of where) if (info.get(x.w)?.ok) sp.seen.add(x.w.toLowerCase());
-  for (const q of paras) for (const p of q.out || []) if (!p.atom && p.text) for (const m of p.text.matchAll(/\p{L}+/gu)) sp.seen.add(m[0].toLowerCase());
-  const seen = x => sp.seen.has(x) || sp.source.has(x);
+  // (a dictionary that knows few of the words is not this text's: another script or spelling, so nothing is changed)
+  if (where.length >= 40 && bad.length > TR_SPELL.unknownShare * where.length) { sp.why = `the ${trName(job.to)} dictionary does not match the translation's words`; trSpellStop(sp); sp.pending = []; return; }
+  for (const x of where) if (info.get(x.w)?.ok) { const w = x.w.toLowerCase(), st = trStem(w); sp.seen.add(w); sp.uses.set(st, (sp.uses.get(st) || 0) + 1); }
+  // (and which words it sets side by side)
+  for (const q of paras) for (const p of q.out || []) if (!p.atom && p.text) { const t = [...p.text.matchAll(/\p{L}+/gu)]; for (let i = 1; i < t.length; i++) if (/^\s+$/.test(p.text.slice(t[i - 1].index + t[i - 1][0].length, t[i].index))) sp.pairs.add(`${t[i - 1][0]} ${t[i][0]}`.toLowerCase()); }
+  (sp.pending ??= []).push(...bad);
+}
+// A word's stem, for finding the document's own use of a fix in another form: "latencies" and "latency", "allocate"
+// and "allocation", "Algorithms" and "algorithm".
+function trStem(w) {
+  const low = String(w || '').toLowerCase();
+  for (const end of ['ations', 'ation', 'ating', 'ated', 'ates', 'ate', 'ments', 'ment', 'ities', 'ity', 'ings', 'ing', 'ions', 'ion', 'ies', 'ied', 'ers', 'er', 'ed', 'es', 'als', 'al', 'ly', 's', 'e', 'y'])
+    if (low.endsWith(end) && low.length - end.length >= 4) return low.slice(0, -end.length);
+  return low;
+}
+// The unknown words of the whole translation settled, before any page is set. A word with a plain fix (trSpellChoice)
+// is fixed only where the document supports the fix: the word, or another form of it, is one the translation uses
+// elsewhere or the original has ("lattency" is "latency", which the thesis uses throughout). A fix it does not support
+// would hide the mistake behind a real word ("Decorement" for "decoherence" is no "Decrement"): its sentence is
+// translated again instead, and if that does not settle it, the word is listed with the fix as a suggestion. A word
+// with no plain fix has its sentence translated again too, else it is listed.
+async function trSpellSettle(job) {
+  const sp = job.spell, bad = sp?.pending || [];
+  if (!sp?.ready || !bad.length) return;
+  sp.pending = [];
+  const stems = new Set([...sp.seen, ...sp.source].map(trStem));
+  const supported = w => sp.seen.has(w) || sp.source.has(w) || stems.has(trStem(w));
   // (a word next to another unknown one, joined by a space or a hyphen, is part of a phrase the dictionary does not
   // know, "avant-garde": not fixed, only listed)
   const next = (a, b) => a.q === b.q && a.k === b.k && /^[\s-]+$/.test(a.q.out[a.k].text.slice(a.e, b.s));
   const inPhrase = x => bad.some(y => y !== x && (next(x, y) || next(y, x)));
-  // (a dictionary that knows few of the words is not this text's: another script or spelling, so nothing is changed)
-  if (where.length >= 40 && bad.length > TR_SPELL.unknownShare * where.length) { sp.why = `the ${trName(job.to)} dictionary does not match the translation's words`; trSpellStop(sp); return; }
-  const edits = new Map();   // q -> piece -> [{ s, e, to }]
-  const left = [];
+  const edits = new Map(), left = [];   // q -> piece -> [{ s, e, to }]
   for (const x of bad) {
-    const to = inPhrase(x) ? null : trSpellChoice(info.get(x.w), seen);
-    if (!to) { left.push(x); continue; }
+    const text = x.q.out[x.k].text, before = /(\p{L}+)\s+$/u.exec(text.slice(0, x.s))?.[1]?.toLowerCase(), after = /^\s+(\p{L}+)/u.exec(text.slice(x.e))?.[1]?.toLowerCase();
+    const beside = w => (before && sp.pairs.has(`${before} ${w}`)) || (after && sp.pairs.has(`${w} ${after}`));
+    const pick = inPhrase(x) ? null : trSpellChoice(sp.cache.get(x.w), supported, w => sp.uses.get(trStem(w)) || 0, beside);
+    if (!pick || !supported(pick.toLowerCase())) { left.push({ ...x, maybe: pick }); continue; }
     const m = edits.get(x.q) || new Map(); edits.set(x.q, m);
-    (m.get(x.k) || m.set(x.k, []).get(x.k)).push({ s: x.s, e: x.e, to });
-    if (!sp.fixes.some(f => f.page === page && f.before === x.w)) sp.fixes.push({ page, before: x.w, after: to });
+    (m.get(x.k) || m.set(x.k, []).get(x.k)).push({ s: x.s, e: x.e, to: pick });
+    if (!sp.fixes.some(f => f.page === x.page && f.before === x.w)) sp.fixes.push({ page: x.page, before: x.w, after: pick });
   }
   for (const [q, m] of edits) for (const [k, list] of m) {
     let t = q.out[k].text;
     for (const ed of list.sort((a, b) => b.s - a.s)) t = t.slice(0, ed.s) + ed.to + t.slice(ed.e);
     q.out[k] = { ...q.out[k], text: t };
   }
-  // the rest: their sentence again, alone or clause by clause
+  // the rest: their sentence again, alone or clause by clause; else listed
   for (const x of left) {
-    if (sp.retried < TR_SPELL.retries && sp.ready && await trSpellRetry(job, x.q, x.w, page)) continue;
-    if (!sp.flagged.some(f => f.page === page && f.word === x.w)) sp.flagged.push({ page, word: x.w });
+    if (sp.retried < TR_SPELL.retries && sp.ready && await trSpellRetry(job, x.q, x.w, x.page)) continue;
+    if (!sp.flagged.some(f => f.page === x.page && f.word === x.w)) sp.flagged.push({ page: x.page, word: x.w, ...(x.maybe ? { maybe: x.maybe } : {}) });
   }
 }
 // The sentence of a paragraph's translation that holds `w`, translated again from the original's sentence of the same
@@ -10528,13 +10559,13 @@ async function trSpellFind(bytes, words) {
   return found;
 }
 // A highlight over each word to check, with a note saying why, on the copy's pages.
-function trSpellMark(lib, found) {
+function trSpellMark(lib, found, maybe = new Map()) {
   const ctx = lib.context, pages = lib.getPages();
   for (const f of found) {
     const pg = pages[f.page - 1]; if (!pg) continue;
     const [x0, y0, x1, y1] = f.rect;
     const annot = ctx.obj({ Type: 'Annot', Subtype: 'Highlight', Rect: [x0, y0, x1, y1], QuadPoints: [x0, y1, x1, y1, x0, y0, x1, y0], C: [1, 0.85, 0.2], CA: 0.45, F: 4,
-      T: PDFHexString.fromText('Inkwell'), Contents: PDFHexString.fromText(`Check the spelling of "${f.word}": the dictionary does not know it.`) });
+      T: PDFHexString.fromText('Inkwell'), Contents: PDFHexString.fromText(`Check the spelling of "${f.word}": the dictionary does not know it.${maybe.has(f.word) ? ` Maybe: ${maybe.get(f.word)}?` : ''}`) });
     const ref = ctx.register(annot), annots = pg.node.lookup(PDFName.of('Annots'));
     if (annots instanceof PDFArray) annots.push(ref); else pg.node.set(PDFName.of('Annots'), ctx.obj([ref]));
   }
@@ -10604,6 +10635,19 @@ async function trSaveCopy() {
       order.push(...made.map(page => ({ page })));
       job.flow = { pages: [] }; run = [];
     };
+    // every flowing page's words first (a paragraph that runs on into the next page joined to it), then the spelling
+    // fixes, settled against the whole translation
+    for (let i = 0; i < n && !job.stop; i++) {
+      const p = P[i];
+      if (p.kind !== 'flow') continue;
+      trPrepFlowPage(job, p);
+      if (p.els?.length && p.els.every(e => e.refEntry || e.footnote)) continue;
+      card.page(i, n);
+      if (P[i + 1]?.kind === 'flow') { trPrepFlowPage(job, P[i + 1]); trJoinPages(job, p, P[i + 1]); }
+      await trFlowWords(job, p);
+    }
+    if (job.stop) { toast('Stopped. Nothing was saved.'); return; }
+    await trSpellSettle(job);
     for (let i = 0; i < n; i++) {
       if (job.stop) break;
       card.page(i, n);
@@ -10613,8 +10657,6 @@ async function trSaveCopy() {
       if (p.kind === 'flow' && p.els?.length && p.els.every(e => e.refEntry || e.footnote)) { await closeRun(); order.push({ pg: p.pg }); continue; }
       if (p.kind === 'flow') {
         job.sources.push(p); run.push(p);
-        trPrepFlowPage(job, p);
-        if (P[i + 1]?.kind === 'flow') { trPrepFlowPage(job, P[i + 1]); trJoinPages(job, p, P[i + 1]); }
         await trFlowPage(job, p);
         continue;
       }
@@ -10687,7 +10729,7 @@ async function trSaveCopy() {
     if (job.spell?.flagged.length) {
       card.say('Finding the words to check…');
       try { job.spell.found = await trSpellFind(out, job.spell.flagged.map(f => f.word)); } catch (e) { console.warn('spelling', e); }
-      if (tr.markSpell && job.spell.found?.length) { trSpellMark(lib, job.spell.found); out = await lib.save(); job.spell.marked = true; }
+      if (tr.markSpell && job.spell.found?.length) { trSpellMark(lib, job.spell.found, new Map(job.spell.flagged.filter(f => f.maybe).map(f => [f.word, f.maybe]))); out = await lib.save(); job.spell.marked = true; }
     }
     if (job.stop) { toast('Stopped. Nothing was saved.'); return; }
     card.close(); card = null;
@@ -10782,7 +10824,9 @@ async function trCopySummary(job, r, n) {
     const fixed = sp.fixes.filter(f => !f.sentence), again = sp.fixes.filter(f => f.sentence);
     if (fixed.length) notes.push(`Spelling fixed: ${some(fixed.map(f => `p${f.page} ${f.before} → ${f.after}`))}.`);
     if (again.length) notes.push(`Translated again for a word the dictionary did not know: ${some(again.map(f => `p${f.page} ${f.before}`))}.`);
-    const seen = new Set(), left = (sp.found?.length ? sp.found : sp.flagged).map(f => `p${f.page} ${f.word}`).filter(x => !seen.has(x) && seen.add(x));
+    // (with the fix the dictionary would make, where the document does not support it: "Decorement (maybe: Decrement?)")
+    const maybe = new Map(sp.flagged.filter(f => f.maybe).map(f => [f.word, f.maybe]));
+    const seen = new Set(), left = (sp.found?.length ? sp.found : sp.flagged).map(f => `p${f.page} ${f.word}${maybe.has(f.word) ? ` (maybe: ${maybe.get(f.word)}?)` : ''}`).filter(x => !seen.has(x) && seen.add(x));
     if (left.length) notes.push(`Words to check: ${some(left, 60)}.${sp.marked ? ' They are highlighted in the copy.' : ''}`);
     if (sp.why) notes.push(`The spelling check stopped part way: ${sp.why}.`);
   }
@@ -11178,4 +11222,4 @@ setupDesktop();
 
 // For the tests (test/e2e/suites/88-translate-copy.mjs), which import this module again and so reach the copy's
 // abbreviation rules, plain text functions, to check them sentence by sentence (the page itself exports nothing).
-export { trAcronymText, trLongFormsIn, trTableAbbr, trNoRepeats, trSpellChoice, trSpellSkip, trSpellWords, trSpellStart, trSpellParas, trSpellStop, trSpellCall };
+export { trAcronymText, trLongFormsIn, trTableAbbr, trNoRepeats, trSpellChoice, trSpellSkip, trSpellWords, trSpellStart, trSpellCollect, trSpellSettle, trSpellStop, trSpellCall };

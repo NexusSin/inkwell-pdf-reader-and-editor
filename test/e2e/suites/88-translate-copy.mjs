@@ -274,8 +274,13 @@ export async function run(b, t) {
     // does not know; and a misspelling one edit from two words, Refining and Refraining, which is listed, not guessed)
     ['Genomic topologies stay uncontained in neighbouring modelling, avant-garde work. Refrining algorithms helps.',
       'Genomic topologies stay uncontained in neighbouring modelling, avant-garde work. Refrining algorithms helps.'],
-    // (the document's own words elsewhere, which settle "tbles" and "alocation" between their one-letter neighbours)
-    ['The hash tables are described with the memory allocation.', 'The hash tables are described with the memory allocation.'],
+    // (the document's own words elsewhere, in this form or another, which support each fix above, and settle "tbles"
+    // and "alocation" between their one-letter neighbours)
+    ['Latency, scalability and hash tables matter: we allocate memory with an algorithm, measure percentiles, check applicability and predictability, and keep a hierarchy.',
+      'Latency, scalability and hash tables matter: we allocate memory with an algorithm, measure percentiles, check applicability and predictability, and keep a hierarchy.'],
+    // (a fix one edit away that the document does not support, a real word that would hide the mistake: not made, the
+    // word listed with it as a suggestion; "Decorement" was "decoherence", "coalescy" "coalescing")
+    ['Quantum Decorement is hard, as is the coalescy of memory access.', 'Quantum Decorement is hard, as is the coalescy of memory access.'],
   ];
   const spelt = await ev(`(async () => {
     const m = await import('/app/app.js'), job = { from: 'sq', to: 'en' };
@@ -284,13 +289,14 @@ export async function run(b, t) {
     if (!job.spell.ready) return { why: job.spell.why };
     job.spell.retried = 99;   // (no translating again here: that needs the model)
     const paras = ${q(SPELL)}.map(([t]) => ({ out: [{ look: null, text: t }], parts: [{ k: 'text', text: t }] }));
-    await m.trSpellParas(job, paras, 7);
+    await m.trSpellCollect(job, paras, 7);
+    await m.trSpellSettle(job);
     const sp = job.spell; m.trSpellStop(sp);
     return { out: paras.map(p => p.out[0].text), fixes: sp.fixes, flagged: sp.flagged };
   })()`);
   SPELL.forEach(([src, want], k) => t.ok(`translated copy (spelling): "${src.slice(0, 50)}…" ${src === want ? 'is left as it is' : 'is fixed'}`, spelt.out?.[k] === want, JSON.stringify({ got: spelt.out?.[k], want, why: spelt.why })));
-  t.ok('translated copy (spelling): each fix is listed with its page, and what stays unknown is listed to check',
-    spelt.fixes?.length === 11 && spelt.fixes.every(f => f.page === 7) && JSON.stringify(spelt.flagged) === JSON.stringify(['stationry', 'avant', 'garde', 'Refrining'].map(word => ({ page: 7, word }))), JSON.stringify({ fixes: spelt.fixes, flagged: spelt.flagged }));
+  t.ok('translated copy (spelling): each fix the document supports is made and listed with its page; one it does not support is not made, and the word is listed to check with the fix as a suggestion',
+    spelt.fixes?.length === 11 && spelt.fixes.every(f => f.page === 7) && JSON.stringify(spelt.flagged) === JSON.stringify([...['stationry', 'avant', 'garde', 'Refrining'].map(word => ({ page: 7, word })), { page: 7, word: 'Decorement', maybe: 'Decrement' }, { page: 7, word: 'coalescy', maybe: 'coalesce' }]), JSON.stringify({ fixes: spelt.fixes, flagged: spelt.flagged }));
   const choice = await ev(`import('/app/app.js').then(m => [
     m.trSpellChoice({ w: 'stationry', ok: false, missing: ['stationary', 'stationery'], doubled: [], sugg: ['stationary', 'stationery'], missing2: [] }),
     m.trSpellChoice({ w: 'paris', ok: false, missing: [], doubled: [], sugg: ['Paris'], missing2: [] }),
