@@ -799,6 +799,10 @@ async function updateChecks({ ok, page, waitFor, fixtures, internals }) {
     ['another processor', { platform: 'linux', arch: 'arm64', execPath: '/opt/Morax/morax', env: {}, isFile: () => true, readText: () => LIST }, null],
   ].filter(([, o, want]) => updater.detectInstall({ arch: 'x64', packaged: true, ...o }).kind !== want).map(([name]) => name);
   ok('updates: how this copy was installed', !kinds.length, kinds.join(', '));
+  // (Inkwell 1.4.0's package, which its updater moved to Morax: still dpkg's inkwell-pdf, replaced at the next update)
+  const bridged = updater.detectInstall({ arch: 'x64', packaged: true, platform: 'linux', execPath: '/opt/Morax/morax', env: {}, isFile: () => true,
+    readText: p => p.endsWith('/inkwell-pdf.list') ? LIST : '' });
+  ok('updates: a .deb still named inkwell-pdf is updated with the morax package', bridged.kind === 'deb' && bridged.package === 'inkwell-pdf', JSON.stringify(bridged));
 
   const names = [['windows', '1.4.0', 'Morax-Setup.exe'], ['deb', 'v1.4.0', 'morax_1.4.0_amd64.deb'], ['appimage', '1.4.0', 'Morax-x86_64.AppImage'],
     ['deb', '../1.4.0', null], ['deb', '1.4.0/x', null], ['mac', '1.4.0', null]].filter(([k, v, want]) => updater.assetName(k, v) !== want);
@@ -812,10 +816,14 @@ async function updateChecks({ ok, page, waitFor, fixtures, internals }) {
     ['https://evil.example/x', 'redirect', false], ['https://api.github.com.evil.example/', 'api', false], [`https://u:p@github.com/${R}/releases/download/v1/x`, 'asset', false],
     [`https://github.com:8443/${R}/releases/download/v1/x`, 'asset', false], ['https://release-assets.githubusercontent.com/x', 'api', false], ['file:///etc/passwd', 'asset', false],
     [`https://github.com/${R}/releases/download/v1.4.0/x`, 'redirect', true], ['https://github.com/someone/else/releases/download/v1/x', 'redirect', false],
+    // (the repository's path after a rename to morax, where GitHub sends the old one)
+    ['https://github.com/NexusSin/morax/releases/download/v1.5.0/Morax-Setup.exe', 'asset', true], ['https://github.com/NexusSin/morax/releases/download/v1.5.0/x', 'redirect', true],
+    ['https://api.github.com/repositories/1/releases/latest', 'api', true], ['https://github.com/NexusSin/moraxx/releases/download/v1/x', 'asset', false],
   ].filter(([u, kind, want]) => updater.allowedUrl(u, kind, null) !== want);
   const rel = { tag: 'v1.4.0' }, at = (name, tag = 'v1.4.0') => ({ name, url: `https://github.com/${R}/releases/download/${tag}/${name}` });
   const pinned = [[at('SHA256SUMS'), true], [at('SHA256SUMS', 'v1.3.0'), false], [{ name: 'SHA256SUMS', url: `https://github.com/${R}/releases/download/v1.4.0/other` }, false],
-    [{ name: 'x', url: 'https://objects.githubusercontent.com/v1.4.0/x' }, false]].filter(([a, want]) => updater.ofRelease(a, rel, null) !== want);
+    [{ name: 'x', url: 'https://objects.githubusercontent.com/v1.4.0/x' }, false],
+    [{ name: 'x', url: 'https://github.com/NexusSin/morax/releases/download/v1.4.0/x' }, true]].filter(([a, want]) => updater.ofRelease(a, rel, null) !== want);
   ok('updates: requests go to GitHub over HTTPS only, files to this release', !urls.length && !pinned.length, JSON.stringify({ urls, pinned }));
 
   const sums = updater.parseSums(`${'ab'.repeat(32)}  Morax-Setup.exe\r\n${'CD'.repeat(32)} *morax_1.4.0_amd64.deb\nabc  short\n${'ef'.repeat(32)}  ../etc/passwd\n`);
