@@ -7588,7 +7588,7 @@ async function trCopyPage(job, P) {
         .sort((a, b) => (a.x1 - a.x0) * (a.y1 - a.y0) - (b.x1 - b.x0) * (b.y1 - b.y0))[0];   // the innermost: the cell, not its row
       const [fl, fr] = frame ? [frame.x0, frame.x1] : [l, r];
       // (a line that shares its middle with other lines of the page, starting elsewhere, is centred: a title page's)
-      const peers = blocks.filter(o => o !== B && o.upright && Math.abs((o.u0 + o.u1) / 2 - mid) < 1.5 && Math.abs(o.u0 - B.u0) > 3).length;
+      const peers = blocks.filter(o => o !== B && o.upright !== false && Math.abs((o.u0 + o.u1) / 2 - mid) < 3 && Math.abs(o.u0 - B.u0) > 3).length;
       B.align = peers >= 2 || (Math.abs(mid - (fl + fr) / 2) < Math.max(B.size, 0.03 * (fr - fl)) && B.u0 - fl > 2 * B.size) ? 'center'
         : (B.rtl || B.u0 - fl > 0.3 * (fr - fl)) && Math.abs(B.u1 - fr) < 1.5 * B.size ? 'right' : 'left';
     }
