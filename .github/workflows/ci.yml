@@ -33,8 +33,8 @@ jobs:
           key: models-${{ hashFiles('scripts/kokoro-model.mjs', 'scripts/translation.mjs', 'electron/translation-models.json') }}
           restore-keys: models-
       - run: npm ci
-      - name: Install qpdf (the tests check password-protected copies with it)
-        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends qpdf
+      - name: Install qpdf and pdftotext (the tests check password-protected and translated copies with them)
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends qpdf poppler-utils
       - name: End-to-end tests (headless Chrome)
         run: npm test
       - name: Check the installer scripts
