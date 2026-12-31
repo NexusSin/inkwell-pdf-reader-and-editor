@@ -203,7 +203,7 @@ step and never touches the network itself, so the CSP stays as it is.
   date" show nothing. File > Check for Updates asks at any time and shows every outcome. With the setting off, nothing
   reaches the network unless the person picks Check for Updates. The web edition has no bridge, so none of this.
 - **The network.** `GET https://api.github.com/repos/NexusSin/inkwell-pdf-reader-and-editor/releases/latest` through
-  Electron's `net` in a session of its own (`inkwell-updates`, in memory, no cookies or cache, permissions refused, a
+  Electron's `net` in a session of its own (`morax-updates`, in memory, no cookies or cache, permissions refused, a
   fixed user agent and language). The windows' session still refuses everything but `app://`. Requests go to
   `api.github.com`, release files only from that release's own downloads
   (`github.com/NexusSin/inkwell-pdf-reader-and-editor/releases/download/<tag>/<name>`), and redirects only to GitHub's
@@ -232,6 +232,15 @@ step and never touches the network itself, so the CSP stays as it is.
   and Morax never sees it. Then Morax restarts. After an install that failed at that point, the next try waits a
   few seconds. The AppImage: the new file is copied next to the old one, checked again, made executable and renamed
   over it (not in a folder other people can write to), then Morax restarts from it.
+- **From Inkwell PDF.** Morax was Inkwell PDF up to 1.4.0, whose updater asks for `Inkwell-PDF-Setup.exe`,
+  `inkwell-pdf_<version>_amd64.deb` and `Inkwell-PDF-x86_64.AppImage`. `release.yml` uploads the Morax installers
+  under those names too, with their `SHA256SUMS` lines; the `.deb` of that name is the morax package rebuilt as
+  `inkwell-pdf` (`scripts/make-compat-deb.sh`), since that updater installs with `--no-remove` and so cannot replace
+  a package. It keeps `/opt/Inkwell PDF/inkwell-pdf` as a script that starts `/opt/Morax/morax`, which that updater
+  restarts. Morax's own next update of such an install fetches the `morax` package and names `inkwell-pdf-` for
+  removal. On first start `electron/migrate.js` moves the old userData folder and, on Linux, the default PDF app and
+  an old `~/.local` install's leftovers. Updates accept both `NexusSin/inkwell-pdf-reader-and-editor` and
+  `NexusSin/morax` in the API answer's file addresses and GitHub's redirects, so the repository can be renamed.
 - **Tests.** `MORAX_UPDATE_URL` replaces the releases URL in a development copy only (a packaged app ignores it);
   its origin is then allowed for every request. The smoke test serves a release on 127.0.0.1 with it and installs an
   AppImage over a file in its own folder; the e2e tests use the mock bridge in `test/e2e/mocks.mjs`.
@@ -270,7 +279,7 @@ comments list and All tools, one at a time. The PDF is never changed.
 - **Downloading.** The first time a language is needed, the page asks ("French translation needs a one-time download
   of about 24 MB. Download?") and shows a progress bar with Cancel. `electron/translation.js` downloads the files from
   `https://firefox-settings-attachments.cdn.mozilla.net/main-workspace/translations-models-v2/` only, the addresses in
-  the pinned list, through Electron's `net` in a session of its own (`inkwell-translation`, in memory, no cookies or
+  the pinned list, through Electron's `net` in a session of its own (`morax-translation`, in memory, no cookies or
   cache, permissions refused, a fixed user agent and language, redirects refused). A file must have the listed size and
   SHA-256; it is unpacked (Zstandard) and checked again. A pair is written into a new folder and renamed into place, so
   `userData/translation-models/<from>_<to>` always holds a whole model, with `pair.json` written last. A download stops
@@ -399,7 +408,7 @@ between paragraphs) in the new language; the copy may have more or fewer pages f
 - **Setting the text** (`electron/typeset.js`). The page sends the pages' lines as data, a few pages at a time,
   through `translation.typeset`. Main checks every field (ranges, lists, a family-name pattern, sizes, counts),
   writes the HTML itself, with every piece of text escaped, and prints it in a hidden window: no preload, JavaScript
-  off, sandboxed, no permissions, devtools off, its own in-memory session (`inkwell-typeset`) that answers one
+  off, sandboxed, no permissions, devtools off, its own in-memory session (`morax-typeset`) that answers one
   `app://typeset/<random>` address with the HTML and refuses every other request but `data:` (the fonts). The HTML
   carries `default-src 'none'; style-src 'unsafe-inline'; font-src data:; img-src 'none'`, in a header and a meta tag.
   Each page is a `<section>` of the page's size with a named `@page` rule; `printToPDF` (no margins, no background)

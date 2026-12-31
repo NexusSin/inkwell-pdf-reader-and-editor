@@ -14,6 +14,21 @@ has these files:
 All builds are 64-bit (x86_64). Morax keeps your settings, saved signatures and recent files in
 `~/.config/Morax` on Linux and `%APPDATA%\Morax` on Windows. Uninstalling leaves that folder alone.
 
+### Coming from Inkwell PDF
+
+Morax was called Inkwell PDF up to version 1.4.0. Installing Morax over it, by any of the ways below or by Inkwell's
+own Check for Updates, replaces it:
+
+- On its first start Morax moves the settings, signatures, stamps, recent files and downloaded translation models
+  from `~/.config/Inkwell PDF` (Windows: `%APPDATA%\Inkwell PDF`) to its own folder, and says so once.
+- Linux: the `morax` package replaces the `inkwell-pdf` package. Where Inkwell was the default PDF app, Morax becomes
+  it, and the menu entry, icons and previews an Inkwell "just for me" install left in `~/.local` are removed. The
+  install wizard replaces an Inkwell install of any kind and keeps its default-app and desktop-shortcut choices.
+- Windows: the installer updates the Inkwell install, moves it to a `Morax` folder beside the old one and removes
+  the old folder, Start menu entry and Default apps entry.
+- After Inkwell 1.4.0 updates itself to Morax, open Morax from your menu if it does not open again by itself.
+  Releases carry copies of the installers under Inkwell's file names for that version's updater.
+
 ## Linux
 
 ### The install wizard (recommended)
