@@ -206,6 +206,8 @@ export const TOC_ROWS = [
   // next line, and the page number is on that line)
   ['2.2', 117, 'L’influence de la gestion de la mémoire sur la performance générale et durable du', null], [null, 151, 'système informatique', '8'],
   ['2.2.1', 126, 'Les ressources utilisées', '9'],
+  // (and one whose translation fits on one line: its page number comes up to that line, and the rows below close up)
+  ['2.3', 117, 'Les effets', null], [null, 151, 'de la mémoire', '10'], ['2.3.1', 126, 'Les mesures', '11'],
 ];
 export const TOC_TITLE_X = { 72: 72, 90: 108, 117: 151, 126: 162 };
 async function tocDoc() {
@@ -222,7 +224,7 @@ async function tocDoc() {
   // (and a paragraph, so that the page's language is plain to see)
   ['Ce mémoire présente les résultats de notre étude sur la gestion de la mémoire dans les systèmes de calcul à',
     'haute performance, ainsi que les algorithmes que nous avons développés et les mesures que nous avons faites.']
-    .forEach((l, j) => pg.drawText(l, { x: 72, y: 430 - j * 15, size: 11, font: sans }));
+    .forEach((l, j) => pg.drawText(l, { x: 72, y: 380 - j * 15, size: 11, font: sans }));
   pg.drawText('i', { x: 304, y: 50, size: 12, font });
   // (pdf-lib writes a standard font's dictionary when it saves: it is renamed in the saved file)
   const again = await PDFDocument.load(await doc.save());
@@ -239,6 +241,7 @@ export const ABBR_SQ = [
   'Organizata Botërore e Shëndetësisë (OBSH) publikon raporte të rëndësishme çdo vit. Sipas OBSH, shëndeti publik në Europë po përmirësohet ngadalë.',
   'Sistemet High Performance Computing (HPC) përdoren gjerësisht në kërkimin shkencor. Qendrat HPC janë të shtrenjta, por ato kursejnë shumë kohë.',
   'Agjencia NASA dhe funksioni MPI_Init përmenden këtu vetëm si emra, që nuk duhet të ndryshojnë kurrë në asnjë gjuhë.',
+  'Arkitekturat NUMA (Qasja Jo e Barabartë në Memorje) janë të zakonshme në serverët e mëdhenj të sotëm.',
 ];
 export const ABBR_EN = [
   'Artificial intelligence (AI) is changing how we work and learn every day. Many large companies now use AI in their daily work and in their products.',

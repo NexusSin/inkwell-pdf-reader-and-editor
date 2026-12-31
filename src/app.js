@@ -8234,6 +8234,20 @@ const TR_ABBR = [
   { en: 'OECD', fr: 'OCDE', de: 'OECD', es: 'OCDE', it: 'OCSE', pt: 'OCDE', sq: 'OECD' },
   { en: 'SME', fr: 'PME', de: 'KMU', es: 'PYME', it: 'PMI', pt: 'PME', sq: 'NVM' },
 ];
+// The long forms of common technical, scientific and organisational abbreviations in English, for a copy made in
+// English when the document itself does not spell one out in English: one long form per abbreviation, everywhere.
+const TR_EXPAND = {
+  NUMA: 'Non-Uniform Memory Access', HPC: 'High Performance Computing', NVM: 'Non-Volatile Memory', HBM: 'High Bandwidth Memory', DMA: 'Direct Memory Access',
+  FPGA: 'Field-Programmable Gate Array', ReRAM: 'Resistive Random-Access Memory', DRAM: 'Dynamic Random-Access Memory', SRAM: 'Static Random-Access Memory',
+  DVFS: 'Dynamic Voltage and Frequency Scaling', PUE: 'Power Usage Effectiveness', MTTF: 'Mean Time To Failure', MTTR: 'Mean Time To Repair', MTBF: 'Mean Time Between Failures',
+  SoA: 'Structure of Arrays', AoS: 'Array of Structures', MPP: 'Massively Parallel Processing', CFD: 'Computational Fluid Dynamics', GPU: 'Graphics Processing Unit',
+  CPU: 'Central Processing Unit', TPU: 'Tensor Processing Unit', RAM: 'Random-Access Memory', SSD: 'Solid-State Drive', HDD: 'Hard Disk Drive', HMC: 'Hybrid Memory Cube',
+  SCM: 'Storage Class Memory', ML: 'Machine Learning', AI: 'Artificial Intelligence', HPL: 'High Performance Linpack', HPCG: 'High Performance Conjugate Gradient',
+  NPB: 'NAS Parallel Benchmarks', MPI: 'Message Passing Interface', DSM: 'Distributed Shared Memory', PCM: 'Phase-Change Memory', PDE: 'Partial Differential Equation',
+  EDP: 'Energy-Delay Product', API: 'Application Programming Interface', OS: 'Operating System', SIMD: 'Single Instruction, Multiple Data', TLB: 'Translation Lookaside Buffer',
+  ECC: 'Error-Correcting Code', IoT: 'Internet of Things', PGAS: 'Partitioned Global Address Space', CXL: 'Compute Express Link', TM: 'Transactional Memory',
+  QPU: 'Quantum Processing Unit', PCA: 'Principal Component Analysis', NN: 'Neural Network', DL: 'Deep Learning', IT: 'Information Technology',
+};
 // Words a long form's initials pass over ("Organizata Botërore e Shëndetësisë": O, B, SH), in the languages the
 // models translate most; they may also give their letter ("Internet of Things", IoT).
 const TR_FUNCTION_WORDS = new Set(('of the and for in on to a an with by at from ' + 'e i të së në dhe me për nga mbi ose si ' + 'de du des la le les l d et pour en à au aux sur par ' +
@@ -8300,7 +8314,8 @@ function trInitials(long) {
 async function trAbbreviations(job, pages) {
   job.abbr = new Map();
   for (const P of pages) P.abbr = job.abbr;   // (read where names are found: a definition's long form is translated)
-  const found = trFindAbbreviations(pages); if (!found.size) return;
+  const found = trFindAbbreviations(pages);
+  if (!found.size) { if (job.to === 'en') for (const [k, v] of Object.entries(TR_EXPAND)) if (v) job.abbr.set(k, { to: k, long: v, src: null, canon: v }); return; }
   const list = [...found];
   let longs = [];
   try { longs = await trTranslate(job.from, job.to, list.map(([, l]) => l)); } catch { return; }
@@ -8315,8 +8330,17 @@ async function trAbbreviations(job, pages) {
     // (an English abbreviation that is not in the table stays: other languages' technical writing uses HPC, CPU and
     // NVM as they are; a local one, the Albanian MJV, takes the initials of its translation, NVM)
     else if (job.from !== 'en' && ini.length >= 2 && ini.length <= 6 && Math.abs(ini.length - letters.length) <= 1 && /^\p{Lu}+$/u.test(ini)) to = ini;
-    job.abbr.set(a, { to, long: t || long, src: long });
+    // (its one long form: the document's own when it already writes it in the new language, else the table's)
+    const own = same || sameWords ? long : null, table = job.to === 'en' ? TR_EXPAND[to.replace(/(?<=\p{Lu})s$/u, '')] : null;
+    job.abbr.set(a, { to, long: t || long, src: long, canon: own || table || null });
   });
+  // the table's abbreviations the document uses without spelling them out in the new language
+  if (job.to === 'en') for (const [k, v] of Object.entries(TR_EXPAND)) if (v && !job.abbr.has(k)) job.abbr.set(k, { to: k, long: v, src: null, canon: v });
+}
+// An abbreviation's one long form, in the number the abbreviation has ("FPGAs": "Field-Programmable Gate Arrays").
+function trCanon(m, a) {
+  if (!m?.canon) return null;
+  return /\p{Lu}s$/u.test(a) && !/s$/.test(m.canon) ? m.canon + 's' : m.canon;
 }
 const TR_ACRO_ENDINGS = {
   sq: { plural: ['të', 've', 'ave', 't'], other: /^(ja|je|në|së|it|in|i|ës|ët|ash|s|ja|n|së|ra|ri)$/ },
@@ -8325,6 +8349,34 @@ const TR_ACRO_ENDINGS = {
   hu: { plural: ['k', 'ek', 'ok'], other: /^(\p{Ll}{1,4})$/u },
   et: { plural: ['d', 'de'], other: /^(\p{Ll}{1,4})$/u },
 };
+// A translated text with each abbreviation's one long form where it is spelled out next to it: "NUMA (Not Equal to
+// Memory)" is "NUMA (Non-Uniform Memory Access)"; and "high-performance computing (HPC)", the model's own words for the
+// long form, the document's ("High Performance Computing (HPC)"). Words are only replaced where they are the long
+// form: in brackets after the abbreviation, or the model's translation of the long form right before it.
+function trCanonApply(job, text) {
+  if (!text || !job?.abbr || !/\(/.test(text)) return text;
+  let out = text;
+  for (const [a, m] of job.abbr) {
+    const c = trCanon(m, a); if (!c) continue;
+    const to = m.to + (/\p{Lu}s$/u.test(a) && !/s$/.test(m.to) ? 's' : ''), ab = to.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    out = out.replace(new RegExp(`(?<![\\p{L}\\p{N}])(${ab})(\\s*)\\(([\\p{L}][\\p{L}\\s'’,-]{2,80})\\)`, 'gu'), (all, x, sp, inner) => (inner.trim().split(/\s+/).length >= 2 ? `${x}${sp}(${c})` : all));
+    // ("(NVM)" the model set somewhere else in the sentence goes back right after its long form)
+    for (const form of [c, m.long, m.src].filter(Boolean)) {
+      const f = String(form).trim().split(/\s+/).map(w => w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('[\\s-]+');
+      const at = new RegExp(`(?<![\\p{L}])${f}["”’']?`, 'iu').exec(out), mark = new RegExp(`\\s*\\(${ab}\\)`, 'u').exec(out);
+      if (!at) continue;
+      if (mark && mark.index !== at.index + at[0].length && !(mark.index >= at.index && mark.index < at.index + at[0].length)) {
+        const without = out.slice(0, mark.index) + out.slice(mark.index + mark[0].length), at2 = new RegExp(`(?<![\\p{L}])${f}["”’']?`, 'iu').exec(without);
+        if (at2) out = without.slice(0, at2.index + at2[0].length) + ` (${to})` + without.slice(at2.index + at2[0].length);
+      }
+      break;
+    }
+    const said = String(m.long || '').trim(); if (!said || /\p{N}/u.test(said)) continue;
+    const words = said.split(/\s+/).map(w => w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('[\\s-]+');
+    out = out.replace(new RegExp(`(?<![\\p{L}])${words}(\\s*\\(${ab}\\))`, 'giu'), (all, tail) => c + tail);
+  }
+  return out;
+}
 // A translated text with the document's abbreviations in the new language's form: whole words, with their plural or
 // possessive ("IA", "IAs", "IA's"); and, from Albanian, an abbreviation's case ending after its hyphen ("HPC-ve",
 // "IA-së") left off, as the new language does not write it.
@@ -8448,6 +8500,7 @@ function trProtectNames(q, names) {
     if (abbr?.size && spans.length) {
       const regions = [];
       for (const [a, m] of abbr) {
+        if (!m.src) continue;
         const long = m.src.split(/\s+/).map(w => w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('\\s+'), ab = a.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
         for (const x of t.matchAll(new RegExp(`(${long})\\s*\\(${ab}\\)`, 'giu'))) regions.push([x.index, x.index + x[1].length]);
         for (const x of t.matchAll(new RegExp(`${ab}\\s*\\((${long})\\)`, 'gu'))) { const at = x.index + x[0].indexOf('(') + 1; regions.push([at, at + x[1].length]); }
@@ -8744,7 +8797,22 @@ async function trTranslateFlow(job, paras) {
   for (const q of paras) {
     if (!q.out) continue;
     // the document's abbreviations in the new language's form, in the words and in the names shown as words
-    for (const p of q.out) { if (!p.atom) p.text = trAbbrApply(job, p.text); else if (p.atom.soft) for (const w of p.atom.word) w.text = trAbbrApply(job, w.text); }
+    for (const p of q.out) { if (!p.atom) p.text = trCanonApply(job, trAbbrApply(job, p.text)); else if (p.atom.soft) for (const w of p.atom.word) w.text = trAbbrApply(job, w.text); }
+    // (an abbreviation kept as a placeholder, its long form in brackets after it in the words that follow)
+    q.out.forEach((p, k) => {
+      const n = q.out[k + 1], a = p.atom?.word?.[0]?.text?.trim(), m = a && job.abbr?.get(a), c = trCanon(m, a);
+      if (c && n && !n.atom) n.text = n.text.replace(/^(\s*)\(([\p{L}][\p{L}\s'’,-]{2,80})\)/u, (all, sp, inner) => (inner.trim().split(/\s+/).length >= 2 ? `${sp}(${c})` : all));
+    });
+    // a citation mark the source set before a stop ("text⁽⁹⁹⁾."), which the model put after it ("text. ⁽⁹⁹⁾"), goes
+    // back before it: the stop follows the mark again
+    q.out.forEach((p, k) => {
+      if (!p.atom?.box) return;
+      const i = q.parts.findIndex(x => x.atom === p.atom), after = q.parts[i + 1], c = after?.k === 'text' ? /^[.,;:]/.exec(after.text)?.[0] : null;
+      const prev = q.out[k - 1], next = q.out[k + 1];
+      if (!c || !prev || prev.atom || !new RegExp(`\\${c}\\s*$`).test(prev.text) || (next && !next.atom && next.text.trimStart().startsWith(c))) return;
+      prev.text = prev.text.replace(new RegExp(`\\s*\\${c}\\s*$`), '');
+      if (next && !next.atom) next.text = c + (/^\s/.test(next.text) || !next.text ? next.text : ' ' + next.text); else q.out.splice(k + 1, 0, { look: null, text: c });
+    });
     // (no space before a stop, a comma or a closing bracket, which the HTML mode sometimes leaves next to a tag)
     for (const p of q.out) if (!p.atom) p.text = p.text.replace(/\s+/g, ' ').replace(/ +([.,)\]])/g, '$1');
     q.out.forEach((p, k) => { if (!p.atom && k && /^ [.,)\]]/.test(p.text)) p.text = p.text.slice(1); });
@@ -8826,19 +8894,27 @@ function trSetLines(job, q, W) {
     if (!p.atom) return;
     const prev = out[k - 1], next = out[k + 1];
     if (prev && !prev.atom && /\S$/.test(prev.text)) prev.text += '\u2060';
+    // (a citation mark set apart from its word by a space keeps to it too: the space does not break)
+    else if (prev && !prev.atom && /\s$/.test(prev.text) && /^[\s[(]*\d/.test(p.atom.text || '')) prev.text = prev.text.replace(/\s+$/, '\u00a0');
     if (next && !next.atom && /^[.,;:!?)\]]/.test(next.text)) next.text = '\u2060' + next.text;
   });
   // A word set against an atom (a citation, a formula), the atom, and the stop after it go into one unbreakable group:
   // the last word of the text before is moved into it, and the stop after (both marked with a word joiner above).
   let glue = null;
-  const group = () => {
+  const group = afterAtom => {
     const last = nodes.at(-1), t = last?.text;
     const g = h('span'); g.style.whiteSpace = 'nowrap';
-    if (t && /\u2060$/.test(t.data)) {
-      const i = t.data.search(/\S+$/), holder = t.parentNode === el ? null : t.parentNode;
+    if (t && t.parentNode && /[\u00a0\u2060]$/.test(t.data)) {
+      // the last word before the atom (and the no-break space or joiner after it) goes into the group; when there is
+      // no word there, only that space, the atom before it (a name, a formula) goes in with it
+      const i = t.data.search(/[^ \t\n\u00a0\u2060]*[\u00a0\u2060]+$/), holder = t.parentNode === el ? null : t.parentNode;
       if (i > 0) { const tail = t.splitText(i); if (holder) { const sp = holder.cloneNode(false); sp.append(tail); g.append(sp); } else g.append(tail); nodes.push({ text: tail, ft: last.ft, link: last.link }); }
-      else g.append(holder || t);
-    }
+      else {
+        const node = holder || t, pre = node.previousSibling;
+        g.append(node);
+        if (!/[^\s\u00a0\u2060]/.test(t.data) && pre && pre.nodeType === 1 && pre !== marker && !pre.classList.contains('trm-box-label')) g.prepend(pre);
+      }
+    } else if (afterAtom && el.lastElementChild && el.lastChild === el.lastElementChild && el.lastElementChild !== marker) g.append(el.lastElementChild);   // (set right after another atom: with it)
     el.append(g);
     return g;
   };
@@ -8846,10 +8922,11 @@ function trSetLines(job, q, W) {
     if (ft === main && link === null) { const t = document.createTextNode(txt); into.append(t); nodes.push({ text: t, ft, link }); }
     else { const sp = h('span', { text: txt }); trApplyFont(sp, ft); into.append(sp); nodes.push({ text: sp.firstChild, ft, link }); }
   };
-  for (const p of out) {
+  for (const [pi, p] of out.entries()) {
+    const afterAtom = !!out[pi - 1]?.atom && !p.atom?.exact;
     if (p.atom?.word) {
       // (a list of names may break across lines: only a citation or a code is glued to its word)
-      const g = p.atom.exact ? el : group();
+      const g = p.atom.exact ? el : group(afterAtom);
       const keep = h('span'); if (!p.atom.exact) keep.style.whiteSpace = 'nowrap';   // a citation is not broken across lines; a list of names may be
       for (const [k, w] of p.atom.word.entries()) {
         const ft = q.fonts.get(w.look) || main, sp = h('span', { text: w.text }); trApplyFont(sp, ft); keep.append(sp);
@@ -8858,7 +8935,7 @@ function trSetLines(job, q, W) {
       g.append(keep); glue = p.atom.exact ? null : g;
       continue;
     }
-    if (p.atom) { const g = group(), a = h('span', { class: 'trm-box' }); a.style.width = p.atom.w + 'pt'; g.append(a); nodes.push({ atom: p.atom, el: a }); glue = g; continue; }
+    if (p.atom) { const g = group(afterAtom), a = h('span', { class: 'trm-box' }); a.style.width = p.atom.w + 'pt'; g.append(a); nodes.push({ atom: p.atom, el: a }); glue = g; continue; }
     const id = /\|L(\d+)$/.exec(p.look ?? q.look), ft = q.fonts.get(p.look ?? q.look) || main, link = id ? +id[1] : null;
     let txt = p.text;
     const lead = glue && /^\u2060\S*/.exec(txt);
@@ -8952,6 +9029,11 @@ function trFloatEnd(els, k) {
   return -1;
 }
 function trFloatHeight(job, els) {
+  // (a figure and its caption from one page: as tall as they were there, and what the caption's translation added)
+  if (els.every(e => e.srcTop != null && e.srcBottom != null) && new Set(els.map(e => e.P || els[0].P)).size === 1 && els[0].srcTop >= els.at(-1).srcBottom) {
+    const grew = els.reduce((h, e) => h + (e.type === 'band' ? e.grow || 0 : Math.max(0, ((e.set?.lines.length || e.lines?.length || 1) - (e.lines?.length || 1)) * e.pitch)), 0);
+    return els[0].srcTop - els.at(-1).srcBottom + grew;
+  }
   return els.reduce((h, e) => h + (e.type === 'band' ? e.box[3] - e.box[1] + (e.grow || 0) : (e.set?.lines.length || 1) * e.pitch + 0.3 * e.size), 0) + job.body * els.length;
 }
 // The floats waiting, placed from here on in their order while they fit (the first one always does, at a region's
@@ -8979,7 +9061,9 @@ function trRegion(job, el) {
 // Where an element goes after the one before: the gap they had, or, from another page or column, the usual space.
 function trTopFor(job, P, el) {
   const fl = job.flow, prev = fl.prev;
-  if (fl.fresh) return fl.y;
+  // (a page's first element, at a new page's top, stands where it stood: a usual top a little lower would push what
+  // fills the original page to the brim onto the next)
+  if (fl.fresh) return el.srcTop != null && P.els?.find(e => !e.footnote && !e.merged) === el ? Math.max(fl.y, Math.min(el.srcTop, P.crop.y1)) : fl.y;
   if (prev && prev.P === P && prev.el.col === el.col && prev.el.srcBottom > el.srcTop - 0.5 && !el.footnote) return fl.y - Math.max(0, prev.el.srcBottom - el.srcTop);
   // (two elements the original had apart, on two pages or around a figure: the space the document usually leaves)
   const kind = e => (e.type === 'band' ? 'b' : e.heading ? 'h' : e.caption ? 'c' : 'p');
@@ -8997,7 +9081,7 @@ function trPlace(job, P, el, next) {
   if (el.col >= 0 && fl.prev?.el.col === -1 && fl.colIdx === 0 && F.cols.length > 1) fl.colTop = top;
   const room = () => top - fl.bottom;
   const height = e => (e.type === 'band' ? e.box[3] - e.box[1] + (e.grow || 0) : (Math.min(2, e.set?.lines.length || 1) - 1) * e.pitch + 1.1 * e.size);
-  if (el.keepNext && next && !fl.fresh && room() < height(el) + (el.keepH ?? height(next)) + job.body) { trNextRegion(job, P); top = fl.y; }
+  if (el.keepNext && next && !fl.fresh && !el.fitChecked && room() < height(el) + (el.keepH != null ? el.keepH : height(next) + job.body)) { trNextRegion(job, P); top = fl.y; }
   const R = () => trRegion(job, el), srcLeft = el.col >= 0 && P.cols[el.col] ? P.cols[el.col].x0 : P.cols[0].x0;
   if (el.type === 'band') {
     const hgt = height(el);
@@ -9042,7 +9126,14 @@ function trPlaceBand(job, P, b, dx, dy) {
     let x = b.box[0];
     for (const c of [...row.cells].sort((m, n) => m.span[0] - n.span[0])) { if (c.span[0] > x) page.draws.push({ P, box: [x, row.y0, c.span[0], row.y1], dx, dy: dy - shift }); x = Math.max(x, c.span[1]); }
     if (x < b.box[2]) page.draws.push({ P, box: [x, row.y0, b.box[2], row.y1], dx, dy: dy - shift });
-    for (const c of row.cells) if (!c.mergedCell) c.set.lines.forEach((line, k) => trPlaceLine(job, P, c, line, c.x0 + dx, c.base + dy - shift - k * c.pitch, c.set.base));
+    // (a contents entry's page number goes on the entry's last line: placed after the entry, from where it ended)
+    const order = [...row.cells].sort((m, n) => (m.pinTo ? 1 : 0) - (n.pinTo ? 1 : 0));
+    for (const c of order) {
+      if (c.mergedCell) continue;
+      const at = c.pinTo?.lastBase ?? c.base + dy - shift;
+      c.set.lines.forEach((line, k) => trPlaceLine(job, P, c, line, c.x0 + dx, at - k * c.pitch, c.set.base));
+      c.lastBase = c.base + dy - shift - (c.set.lines.length - 1) * c.pitch;
+    }
     shift += row.grow;
   }
 }
@@ -9140,7 +9231,8 @@ const trHasProse = b => b.lines.some(l => l.items.filter(it => it.cls === 'text'
 function trTocLeader(job, q, els) {
   const row = els.flatMap(b => b.rows || []).find(r => r.cells.includes(q));
   const entry = row && [...row.cells].filter(c => c !== q && c.span[0] < q.lines[0].x0 && /\p{L}/u.test(c.lines[0].text)).sort((a, b) => b.x0 - a.x0)[0];
-  const from = entry?.set ? entry.x0 + (entry.set.lines[0]?.end ?? 0) + 0.3 * q.size : q.lines[0].x0, to = q.lines[0].x1;
+  const lead = q.pinTo || entry;   // (the entry's last line: where the dots start)
+  const from = lead?.set ? lead.x0 + (lead.set.lines.at(-1)?.end ?? 0) + 0.3 * q.size : q.lines[0].x0, to = q.lines[0].x1;
   const ft = q.fonts.get(q.look), probe = h('span', { text: '.'.repeat(20) });
   trApplyFont(probe, ft); probe.style.fontSize = q.size + 'pt'; probe.style.whiteSpace = 'pre';
   job.host.append(probe);
@@ -9179,7 +9271,7 @@ function trTableCells(P, b, algo = false) {
       const same = chunks.flat().filter(o => o.x0 >= col.x0 - 0.5 && o.x0 <= col.x1);
       const right = same.length > 1 && same.every(o => Math.abs(o.x1 - col.x1) < 1.2) && same.some(o => Math.abs(o.x0 - col.x0) > 1.2);
       const centre = !right && same.length > 1 && same.every(o => Math.abs((o.x0 + o.x1) / 2 - (col.x0 + col.x1) / 2) < 1.2) && same.some(o => Math.abs(o.x0 - col.x0) > 1.2);
-      const line = { y: l.y, size: l.size, items: c.items, x0: c.x0, x1: c.x1, text: c.text };
+      const line = { y: l.y, size: l.size, items: c.items, x0: c.x0, x1: c.x1, text: c.text, P: l.P };
       if (algo) return { type: 'para', cell: true, algo: true, lines: [line], x0: c.x0, x1: b.box[2] - 1, size: l.size, pitch: lines[r + 1] ? Math.min(1.25 * l.size, l.y - lines[r + 1].y) : 1.2 * l.size, indent: 0, hang: true, hangW: 1.5 * l.size, label: null, align: 'left', base: l.y, col: b.col, span: [c.x0 - 1, b.box[2] - 0.5] };
       // (a number set to the right has room to its left: in a stand-in font it may come out a little wider)
       const x0 = right ? Math.min(col.x0, col.x1 - 1.5 * (col.x1 - col.x0) - l.size) : centre ? col.x0 : c.x0, x1 = right ? col.x1 : centre ? col.x1 : b.toc ? Math.max(c.x1, end) : Math.max(col.x1, end);
@@ -9202,7 +9294,18 @@ function trTableCells(P, b, algo = false) {
     a.lines.push(nb.lines[0]); a.x0 = Math.min(a.x0, nb.x0); a.spanRows = (a.spanRows || 1) + 1;
     // (the continuation stays in its row as a cell that is neither translated nor drawn: its place is not the page's to show)
     nb.mergedCell = true;
+    a.headRow = row;
   }
+  // An entry's page number (and its dot leaders) sit on the last line of the entry's text, wherever the translation
+  // ends: on the entry's own row, or on the row it wrapped onto.
+  if (b.toc) b.rows.forEach((row, r) => {
+    const tail = row.cells.filter(c => !c.mergedCell && (pageOnly(c.lines[0].text) || c.leader));
+    if (!tail.length) return;
+    const own = row.cells.filter(c => !c.mergedCell && !tail.includes(c) && /\p{L}{2}/u.test(c.lines[0].text)).sort((x, y) => y.x1 - x.x1)[0];
+    const merged = row.cells.find(c => c.mergedCell) && b.rows.slice(0, r).flatMap(o => o.cells).find(c => c.spanRows && c.lines.includes(row.cells.find(m => m.mergedCell).lines[0]));
+    const entry = merged || own;
+    if (entry) for (const c of tail) c.pinTo = entry;
+  });
 }
 // A flowing page's elements, read once: its paragraphs and bands, its links, its tables' cells. The first column's
 // last paragraph and the second's first are joined when one runs on into the other.
@@ -9363,7 +9466,8 @@ async function trFlowPage(job, P) {
     q.set = trSetLines(job, q, W);
     for (const line of q.set.lines) if (line.atoms.length || line.links.length) trLineGeometry(job, q, line);
     // (a contents entry that wrapped onto lines of its own grows its row only by the lines it needs beyond those)
-    if (q.cell) { const row = els.flatMap(b => b.rows || []).find(r => r.cells.includes(q)); if (row) row.grow = Math.max(row.grow, (q.set.lines.length - (q.spanRows || 1)) * q.pitch); }
+    // (and one whose translation takes fewer lines closes up: the rows below move up)
+    if (q.cell) { const row = els.flatMap(b => b.rows || []).find(r => r.cells.includes(q)); if (row) row.grow = q.spanRows ? Math.min(row.grow || 0, 0) + (q.set.lines.length - q.spanRows) * q.pitch : Math.max(row.grow, (q.set.lines.length - 1) * q.pitch); }
   }
   for (const b of els.filter(e => e.rows)) b.grow = b.rows.reduce((s, r) => s + r.grow, 0);
   P.furn = furn;
@@ -9389,7 +9493,8 @@ async function trFlowPage(job, P) {
     // reading order, with the heading above it, and leaves a gap)
     if (!job.latex && job.frame.cols.length === 1) {   // (two columns keep floats as they were: their figures sit at a column's top)
       if (!fl.fresh && trTopFor(job, P, group[0]) - fl.bottom < trFloatHeight(job, group)) trNextRegion(job, P);
-      group.forEach((e, j) => trPlace(job, P, e, group[j + 1] ?? flowEls[end + 1]));
+      // (the group is known to fit as it was measured: its parts do not ask again, each with a line's spare room)
+      group.forEach((e, j) => { e.fitChecked = true; trPlace(job, P, e, group[j + 1] ?? flowEls[end + 1]); });
       k = end; continue;
     }
     if (fl.floats?.length || (!fl.fresh && trTopFor(job, P, group[0]) - fl.bottom < trFloatHeight(job, group))) {
@@ -9684,8 +9789,15 @@ function trStructure(job, pages) {
   let bottom = Math.min(...flow.map(p => Math.min(...p.lines.map(l => l.y - 0.3 * l.size))));
   const crop = typical[0].crop;
   bottom = Math.min(bottom, crop.y0 + (crop.y1 - top));   // no lower than the top margin is high, mirrored
+  // (a figure may reach lower than any line of text: the usable foot of a page is its lowest content, above the footer)
+  const footTop = p => (p.foots?.length ? Math.max(...p.foots.map(l => l.y + 0.8 * l.size)) : p.crop.y0 + 18);
+  for (const p of flow) for (const g of p.gfx || []) if ((g.kind === 'image' || g.kind === 'form') && g.y0 < bottom && g.y0 > footTop(p) + 2 && g.y1 - g.y0 > 20) bottom = g.y0;
   const foots = flow.flatMap(p => p.foots || []);
-  if (foots.length) bottom = Math.max(bottom, Math.max(...foots.map(l => l.y + 0.8 * l.size)) + job.pitch);
+  // (down to the lowest content the pages have above their footers: a caption may sit just above the page number)
+  // (with a little grace below it, as the copy's lines may sit a point or two lower than the original's, never into the
+  // footer)
+  bottom -= 3;
+  if (foots.length) bottom = Math.max(bottom, Math.max(...foots.map(l => l.y + 0.8 * l.size)) + 2);
   const counts = new Map(); for (const p of flow) counts.set(p.cols.length, (counts.get(p.cols.length) || 0) + 1);
   const ncol = [...counts].sort((a, b) => b[1] - a[1])[0][0], same = flow.filter(p => p.cols.length === ncol);
   // The text block is where most pages have it; a page whose columns come out a little off (a list of references

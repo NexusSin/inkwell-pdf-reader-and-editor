@@ -162,14 +162,15 @@ export async function run(b, t) {
   await summary();
   const tocBlocks = await ev(`window.__native.typeset.flatMap(r => r.pages.flatMap(p => p.blocks.map(b => ({ x: +b.x.toFixed(1), y: Math.round(b.y), text: b.spans.map(s => s.text).join('').trim() }))))`);
   const rowsOut = [...tocBlocks.reduce((m, b) => m.set(b.y, [...(m.get(b.y) || []), b]), new Map())].sort((a, b2) => a[0] - b2[0]).map(([, bs]) => bs.sort((a, b2) => a.x - b2.x)).filter(bs => /^([0-9]|v)$/.test(bs.at(-1).text));
-  const rowsNum = rowsOut.filter(bs => bs.at(-1).text !== '8');   // (the wrapped entry's row: checked below)
+  const rowsNum = rowsOut.filter(bs => !['8', '10', '11'].includes(bs.at(-1).text));   // (the wrapped entries' rows: checked below)
   // (rows with a page number: an entry that wraps has its number on its last line, under its title's first line)
-  const numbered = TOC_ROWS.filter(r => r[3] && (r[0] || r[1] === 72));   // (the wrapped entry's last line: below)
+  const numbered = TOC_ROWS.filter(r => r[3] && (r[0] || r[1] === 72) && r[0] !== '2.3.1');   // (the wrapped entries and the row closed up under one: below)
   const tocOff = numbered.map(([num, x, , page], k) => {
     const bs = rowsNum[k] || [], want = num ? [x, TOC_TITLE_X[x], 520] : [x, 520];
     return bs.length === want.length && bs.every((b, j) => Math.abs(b.x - want[j]) < 1) && bs.at(-1).text === page && (num ? bs[0].text === num : /\p{L}/u.test(bs[0].text) && (x !== 72 || /^\p{L}+$/u.test(bs[0].text))) ? null : { k, want, got: bs };
   }).filter(Boolean);
-  const wrapped = tocBlocks.filter(b => Math.abs(b.x - 151) < 1 && /\p{L}/u.test(b.text)).slice(-2);
+  const y22 = tocBlocks.find(b => b.text === '2.2')?.y ?? 0, y221 = tocBlocks.find(b => b.text === '2.2.1')?.y ?? 0;
+  const wrapped = tocBlocks.filter(b => Math.abs(b.x - 151) < 1 && /\p{L}/u.test(b.text) && b.y >= y22 - 4 && b.y < y221 - 1);
   t.ok('translated copy: a table of contents keeps each level\'s number, title and page number where they were, a one-word entry whole',
     rowsNum.length === numbered.length && !tocOff.length && !/gestion|mémoire|système/.test(tocBlocks.map(b => b.text).join(' ')), JSON.stringify({ rows: rowsOut.length, off: tocOff.slice(0, 3) }));
   t.ok('translated copy: a contents entry that wraps is one entry: its title goes on under itself, its page number on its last line',
@@ -178,6 +179,9 @@ export async function run(b, t) {
   const tocSum = (await dialogOf('.tr-summary'))?.text || '', carlito = !!(await createRequire(import.meta.url)('../../../electron/fonts.js').find('Carlito-Regular'));
   t.ok(`translated copy: a font that is not installed is set in its stand-in, and the summary says which and how it matches (${carlito ? 'Carlito installed' : 'Carlito not installed'})`,
     carlito ? /Calibri → Carlito \(Carlito-Regular\), same metrics/.test(tocSum) : /Calibri → Carlito, same metrics \(on Linux, the fonts-crosextra-carlito package\)/.test(tocSum), tocSum);
+  const t23 = tocBlocks.find(b => b.text === '2.3'), p10 = tocBlocks.find(b => b.text === '10'), p11 = tocBlocks.find(b => b.text === '11'), r231 = tocBlocks.find(b => b.text === '2.3.1');
+  t.ok('translated copy: a contents entry whose translation fits one line has its page number on that line, and the rows below close up',
+    t23 && p10 && r231 && p11 && Math.abs(p10.y - t23.y) < 3 && Math.abs(r231.y - t23.y - 18) < 3 && Math.abs(p11.y - r231.y) < 3, JSON.stringify({ t23, p10, r231, p11 }));
   await ev(`[...document.querySelectorAll('.modal .sheet-foot .btn')].find(x => x.textContent === 'Done').click()`);
   await clean('table of contents');
 
@@ -191,6 +195,7 @@ export async function run(b, t) {
     const wrong = Object.entries(map).filter(([a, b]) => count(a) || count(b) < 2);
     t.ok(`translated copy (abbreviations, ${doc} into ${to}): each defined abbreviation is written in the new language's form, every time, and the summary lists them`,
       !wrong.length && Object.entries(map).every(([a, b]) => sum.includes(`${a} → ${b} (`)) && /^Abbreviations: /m.test(sum), JSON.stringify({ wrong, txt, sum }));
+    if (to === 'en') t.ok('translated copy (abbreviations): one long form per abbreviation: NUMA is "Non-Uniform Memory Access" wherever it is spelled out', /NUMA \(Non-Uniform Memory Access\)/.test(txt), txt);
     t.ok(`translated copy (abbreviations, ${doc} into ${to}): HPC (already the international form), NASA and the code MPI_Init stay as written`,
       count('HPC') >= 2 && count('NASA') === 1 && /MPI_Init/.test(txt) && !/HPC →|NASA →/.test(sum), JSON.stringify({ txt, sum, other }));
     await ev(`[...document.querySelectorAll('.modal .sheet-foot .btn')].find(x => x.textContent === 'Done').click()`);
@@ -207,6 +212,8 @@ export async function run(b, t) {
   const repPages = await pagesText(await exported()), RM = await model(fixture('report-fr.pdf')), CM = await model(await exported());
   const fig = repPages.findIndex(t => /Figure 1/.test(t));
   t.ok('translated copy (word processor): the figure stays under its heading, on the same page, in reading order', fig >= 0 && /1\.1\s+\S[^]*Figure 1/.test(repPages[fig]), JSON.stringify(repPages.map(t => t.slice(0, 120))));
+  const pageOf = (pages, re) => pages.findIndex(t => re.test(t));
+  t.ok('translated copy (word processor): the figure stays on the page it was on', pageOf(repPages, /Figure 1/) === pageOf(await pagesText(fixture('report-fr.pdf')), /Figure 1/), JSON.stringify(repPages.map(t => t.slice(0, 60))));
   t.ok('translated copy (word processor): no line starts with a citation mark or a lone stop', !rep.some(b => /^\(\d+\)|^[.;:]$/.test(b.text)), JSON.stringify(rep.filter(b => /^\(\d+\)|^[.;:]$/.test(b.text))));
   t.ok('translated copy (word processor): running text is justified, never centred', rep.filter(b => b.size === 12 && b.align === 'fill').length > 10 && !rep.some(b => b.size === 12 && b.align === 'center' && b.text.length > 40), JSON.stringify(rep.filter(b => b.align === 'center').slice(0, 5)));
   const bullet = m => m.items.filter(i => i.s.trim() === '•').map(i => i.f);
