@@ -52,7 +52,7 @@ export async function run(b, t) {
 
   // ---- header, footer and page numbers; Bates numbers; a watermark
   await tool('header-footer'); await dialogUp('Header, footer');
-  await setField('Top left', 'Inkwell test header'); await press('Add'); await idle();
+  await setField('Top left', 'Morax test header'); await press('Add'); await idle();
   await tool('bates'); await dialogUp('Bates');
   await setField('Prefix', 'ACME-'); await press('Number the pages'); await idle();
   await tool('watermark'); await dialogUp('Watermark');
@@ -60,7 +60,7 @@ export async function run(b, t) {
   let saved = await save(), txt = await textOf(saved);
   const p = n => txt.filter(x => x.page === n).map(x => x.str).join(' | ');
   t.ok('pro: page numbers on every page', /Page 1 of 3/.test(p(1)) && /Page 3 of 3/.test(p(3)), p(3));
-  t.ok('pro: the header text', /Inkwell test header/.test(p(1)) && /Inkwell test header/.test(p(2)), p(1));
+  t.ok('pro: the header text', /Morax test header/.test(p(1)) && /Morax test header/.test(p(2)), p(1));
   t.ok('pro: Bates numbers run on', /ACME-000001/.test(p(1)) && /ACME-000003/.test(p(3)), p(3));
   t.ok('pro: the watermark', /DRAFT COPY/.test(p(2)), p(2));
   t.ok('pro: the document is still all there', /quick brown fox/.test(p(1)) && txt.some(x => x.page === 3), String(txt.length));

@@ -11,7 +11,7 @@ const dir = join(dirname(fileURLToPath(import.meta.url)), 'fixtures');
 
 async function textDoc(pages, title, size = [612, 792]) {
   const doc = await PDFDocument.create();
-  doc.setTitle(title); doc.setAuthor('Inkwell tests'); doc.setSubject('Test fixture'); doc.setKeywords(['inkwell', 'test']);
+  doc.setTitle(title); doc.setAuthor('Morax tests'); doc.setSubject('Test fixture'); doc.setKeywords(['inkwell', 'test']);
   doc.setCreator('test/e2e/fixtures.mjs'); doc.setProducer('pdf-lib');
   const font = await doc.embedFont(StandardFonts.Helvetica);
   for (let i = 0; i < pages; i++) {
@@ -339,7 +339,7 @@ function sfnt(bytes) {
 
 export async function reportDoc() {
   const doc = await PDFDocument.create(), ctx = doc.context;
-  doc.setTitle('Quarterly report'); doc.setAuthor('Inkwell tests'); doc.setCreator('test/e2e/fixtures.mjs');
+  doc.setTitle('Quarterly report'); doc.setAuthor('Morax tests'); doc.setCreator('test/e2e/fixtures.mjs');
   const std = async (name, key) => { const f = await doc.embedFont(name); return { key, ref: f.ref, width: t => f.widthOfTextAtSize(t, 1000) / 1000, code: t => f.encodeText(t).toString().slice(1, -1) }; };
   const hex = t => [...t].map(c => c.charCodeAt(0).toString(16).padStart(2, '0')).join('');
   // an embedded TrueType font (a simple font with WinAnsi codes for ASCII), whole or with a cut-down character map

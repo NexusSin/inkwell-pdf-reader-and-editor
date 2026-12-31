@@ -9,7 +9,7 @@ export async function run(b, t) {
   const tool = () => ev(`document.querySelector('#viewer').dataset.tool`);
   // first run: no name yet, so the welcome question appears; the answer signs new comments
   await open('app/index.html', { before: desktopBridge({ ready: ['basic'] }) + PAGE_HELPERS + "\ntry { localStorage.removeItem('inkwell.askedName'); localStorage.removeItem('inkwell.author'); } catch {}" });
-  await waitFor(`document.querySelector('.modal:not([hidden]) h2')?.textContent === 'Welcome to Inkwell PDF'`);
+  await waitFor(`document.querySelector('.modal:not([hidden]) h2')?.textContent === 'Welcome to Morax'`);
   await ev(`(() => { const i = document.querySelector('.modal:not([hidden]) input'); i.value = 'Robin Bauer'; i.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })); })()`);
   await waitFor(`!document.querySelector('.modal:not([hidden])')`);
   t.ok('round2: the first run asks for a name and keeps it', await ev(`JSON.parse(localStorage.getItem('inkwell.author')) === 'Robin Bauer'`));

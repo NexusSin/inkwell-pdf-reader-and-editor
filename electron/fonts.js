@@ -142,7 +142,7 @@ async function find(name, { truetype = false } = {}) {
   }
   return recent.get(key);
 }
-// A font with CFF outlines ("OTTO") as TrueType (cff2ttf.js), for a PDF font Inkwell writes itself; null if it cannot be.
+// A font with CFF outlines ("OTTO") as TrueType (cff2ttf.js), for a PDF font Morax writes itself; null if it cannot be.
 function asTrueType(f) {
   if (Buffer.from(f.bytes.buffer, f.bytes.byteOffset, 4).toString('latin1') !== 'OTTO') return f;
   try {

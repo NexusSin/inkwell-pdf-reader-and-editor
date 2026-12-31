@@ -126,7 +126,7 @@ function updateDirty() { $('#dirtyDot').hidden = !S.dirty; $('#btnSave').classLi
 const hasRealDoc = () => S.pages.length > 0 && !S.isSample;
 // the window title and the desktop app's view of this window: unsaved changes, and whether a document is shown
 function syncHost() {
-  document.title = S.fileName ? `${S.dirty && !S.isSample ? '\u2022 ' : ''}${S.fileName} \u2013 Inkwell PDF` : 'Inkwell PDF';
+  document.title = S.fileName ? `${S.dirty && !S.isSample ? '\u2022 ' : ''}${S.fileName} \u2013 Morax` : 'Morax';
   if (native) { native.setDirty(S.dirty && !S.isSample); native.setHasDocument(hasRealDoc()); }
 }
 let editRev = 0;   // bumps on every change, so a save only clears "unsaved" if nothing changed while it ran
@@ -553,7 +553,7 @@ function isComment(a) {
   return a.type === 'markup' || a.type === 'note' || a.type === 'ink' || a.type === 'line' || a.type === 'poly' || a.type === 'textbox'
     || (a.type === 'box' && (a.kind === 'rect' || a.kind === 'oval')) || (a.type === 'image' && !!a.stamp);
 }
-function authorName() { const n = lsGet('inkwell.author'); return typeof n === 'string' && n.trim() ? n.trim().slice(0, 80) : 'Inkwell user'; }
+function authorName() { const n = lsGet('inkwell.author'); return typeof n === 'string' && n.trim() ? n.trim().slice(0, 80) : 'Morax user'; }
 function commentMeta() { const t = new Date().toISOString(); return { author: authorName(), created: t, modified: t, comment: '', replies: [] }; }
 const touched = a => isComment(a) ? { ...a, modified: new Date().toISOString() } : a;
 // Text markup is stored as quads in page space: [ulx, uly, urx, ury, llx, lly, lrx, lry], the corners of a line of
@@ -895,7 +895,7 @@ async function teFinish2(p, a, ed, el) {
   await teLoadFaces(p, na);
   renderOverlays(p);
   if (!p.annots.includes(na) || !teLayout2(na, p).over) return;
-  const v = await dialog({ title: 'The text runs over', body: h('p', { text: 'The new text is longer than its paragraph’s room and covers what is below it. Inkwell keeps its size unless you shrink it.' }),
+  const v = await dialog({ title: 'The text runs over', body: h('p', { text: 'The new text is longer than its paragraph’s room and covers what is below it. Morax keeps its size unless you shrink it.' }),
     buttons: [{ label: 'Keep its size', value: false }, { label: 'Shrink to fit', value: true, primary: true }] });
   if (v === true) teShrink(p.key, na.id);
 }
@@ -1560,9 +1560,9 @@ async function lineSources(p) {
     const tc = await (await getProxy(p)).getTextContent();
     const items = tc.items.filter(it => it.str && it.transform && Math.abs(it.transform[1]) < 1e-3 && Math.abs(it.transform[2]) < 1e-3 && it.transform[0] > 0 && it.transform[3] > 0);
     let lib;
-    try { lib = await libDocOf(p.doc); } catch (e) { throw e instanceof UserError ? e : new UserError('Inkwell could not read this page’s content.'); }
+    try { lib = await libDocOf(p.doc); } catch (e) { throw e instanceof UserError ? e : new UserError('Morax could not read this page’s content.'); }
     const pg = lib.getPage(p.index), bytes = pageContentBytes(lib.context, pg.node);
-    if (!bytes) throw new UserError('This page’s content is stored in a way Inkwell cannot edit.');
+    if (!bytes) throw new UserError('This page’s content is stored in a way Morax cannot edit.');
     return { items, tc, runs: textRuns(lib.context, pg.node, bytes, await stdFonts(), { gfx: true }) };
   })());
   const pr = teCache.get(k); pr.catch(() => teCache.delete(k));
@@ -1685,7 +1685,7 @@ async function beginTextEdit(key, pt) {
   if (!line) { toast('Click on a line of the document’s text to change it.'); return; }
   if (!line.chosen.length || line.mixed) { toast('This text is part of a graphic, so it cannot be edited here. Whiteout and Text can cover and replace it.', 'error'); return; }
   if (line.chosen.some(r => r.Tr === 3 || r.Tr === 7)) { toast('This is the hidden text layer of a scanned page. The words you see are an image, so they cannot be edited.', 'error'); return; }
-  if (line.chosen.some(r => !r.ok)) { toast('This line uses a kind of font Inkwell cannot edit. Whiteout and Text can cover and replace it.', 'error'); return; }
+  if (line.chosen.some(r => !r.ok)) { toast('This line uses a kind of font Morax cannot edit. Whiteout and Text can cover and replace it.', 'error'); return; }
   const before0 = snapshot(), para = teParagraphAt(p, src, line, [px, py]);
   if (para && para.runs.every(r => r.ok && r.Tr !== 3 && r.Tr !== 7 && r.flat)) { await openParagraph(p, para, before0); return; }
   const r0 = line.chosen.reduce((a, b) => (a.x0 <= b.x0 ? a : b)), size = r2(r0.size), st = r0.style;
@@ -2477,14 +2477,14 @@ function recognise(p) {
 }
 async function offerRecognition(p, at) {
   if (!ocrOk()) {
-    toast(LOCAL_MODELS_URL ? 'This page is a picture of text. This copy of Inkwell has no text recognition to make it editable.' : 'This page is a picture of text. Text recognition, which makes it editable, is part of the Inkwell desktop app.', 'error');
+    toast(LOCAL_MODELS_URL ? 'This page is a picture of text. This copy of Morax has no text recognition to make it editable.' : 'This page is a picture of text. Text recognition, which makes it editable, is part of the Morax desktop app.', 'error');
     return;
   }
   const e = ocrEntry(p);
   if (e?.res) { toast('Click on one of the outlined lines to change it.'); return; }
   if (e?.job) { toast('The text on this page is being recognised.'); return; }
   const names = ocrLangs().map(l => OCR_LANGS.find(x => x[0] === l)?.[1] || l).join(', ');
-  const ok = await confirmDialog({ title: 'Recognise the text on this page?', body: `This page is a picture of text, so its words cannot be changed directly. Inkwell can recognise them (${names}; other languages in Preferences) and make each line editable. This runs on this computer and takes a few seconds.`, ok: 'Recognise' });
+  const ok = await confirmDialog({ title: 'Recognise the text on this page?', body: `This page is a picture of text, so its words cannot be changed directly. Morax can recognise them (${names}; other languages in Preferences) and make each line editable. This runs on this computer and takes a few seconds.`, ok: 'Recognise' });
   if (!ok) return;
   const res = await recognise(p);
   if (!res || !pageByKey(p.key)) return;
@@ -3524,8 +3524,8 @@ async function askNameOnce() {
   lsSet('inkwell.askedName', true);
   const inp = h('input', { class: 'field-input', type: 'text', maxlength: '80', placeholder: 'Your name', 'aria-label': 'Your name', autocomplete: 'name' });
   const v = await dialog({
-    title: 'Welcome to Inkwell PDF',
-    body: h('div', { class: 'stack' }, h('p', { text: 'What should Inkwell call you? Your name appears on the comments and replies you add. You can change it any time in Preferences.' }), inp),
+    title: 'Welcome to Morax',
+    body: h('div', { class: 'stack' }, h('p', { text: 'What should Morax call you? Your name appears on the comments and replies you add. You can change it any time in Preferences.' }), inp),
     buttons: [{ label: 'Skip', value: null }, { label: 'Continue', value: 'ok', primary: true }],
     onOpen: (_, done) => { inp.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); done('ok'); } }); setTimeout(() => inp.focus(), 0); },
   });
@@ -3708,12 +3708,12 @@ function showAbout() {
   // (the desktop app shows the third-party notices it was installed with; the web edition links to them)
   const notices = native?.notices ? h('button', { class: 'btn sm outline', type: 'button', text: 'Open-source licences', onclick: showNotices })
     : h('button', { class: 'linkbtn', type: 'button', text: 'Open-source licences', onclick: () => window.open('https://github.com/NexusSin/inkwell-pdf-reader-and-editor/blob/main/THIRD_PARTY_NOTICES.md', '_blank', 'noopener,noreferrer') });
-  dialog({ title: 'Inkwell PDF', body: h('div', { class: 'stack' },
+  dialog({ title: 'Morax', body: h('div', { class: 'stack' },
     h('p', { text: `Version ${native?.version || 'web'}${native ? ' for ' + ({ linux: 'Linux', win32: 'Windows', darwin: 'macOS' }[native.platform] || native.platform) : ''}. Read PDFs, fill in forms, comment, mark up and sign them. Your files stay on this computer.` }),
     h('p', { text: 'Made by Fabio Dollaku. \u00a9 2026 Fabio Dollaku. Free software under the MIT License.' }),
     h('p', { text: 'Built with pdf.js (Apache 2.0) and pdf-lib (MIT); typefaces under the SIL Open Font License and Apache 2.0. The desktop app also includes Tesseract (Apache 2.0) for recognising text on scanned pages.' }),
     h('p', { text: 'Translation uses Mozilla\u2019s Bergamot engine and Firefox Translations models (MPL 2.0), unmodified.' }),
-    h('p', { class: 'note', text: 'Inkwell PDF is an independent project. It is not affiliated with, endorsed by or sponsored by any other PDF software maker, or by Mozilla. Mozilla and Firefox are trademarks of Mozilla.org in the U.S. and other countries.' }),
+    h('p', { class: 'note', text: 'Morax is an independent project. It is not affiliated with, endorsed by or sponsored by any other PDF software maker, or by Mozilla. Mozilla and Firefox are trademarks of Mozilla.org in the U.S. and other countries.' }),
     h('div', { class: 'inline' }, notices, link)), buttons: [{ label: 'Close', value: true, primary: true }] });
 }
 // The third-party notices (THIRD_PARTY_NOTICES.md) as installed with the app, in a scrolling box of their own.
@@ -3723,7 +3723,7 @@ async function showNotices() {
   dialog({ title: 'Open-source licences', size: '', body: h('pre', { class: 'notices', tabindex: '0', text }), buttons: [{ label: 'Close', value: true, primary: true }] });
 }
 EXTRA_MENU.push(() => [
-  { sep: true }, { label: 'Preferences…', keys: 'Ctrl+K', run: showPreferences }, { label: 'Keyboard shortcuts', keys: '?', run: showShortcuts }, { label: 'About Inkwell PDF', run: showAbout },
+  { sep: true }, { label: 'Preferences…', keys: 'Ctrl+K', run: showPreferences }, { label: 'Keyboard shortcuts', keys: '?', run: showShortcuts }, { label: 'About Morax', run: showAbout },
 ]);
 
 /* ---------- measuring: distance, perimeter, area ---------- */
@@ -3948,8 +3948,8 @@ if (ownTitleBar) {
 }
 
 /* ================= updates (desktop app) ================= */
-// A newer release on GitHub is offered in a pop-up a few seconds after Inkwell opens (once a session, and only with
-// Preferences > "Check for updates when Inkwell opens" on) and in File > Check for Updates. The main process asks
+// A newer release on GitHub is offered in a pop-up a few seconds after Morax opens (once a session, and only with
+// Preferences > "Check for updates when Morax opens" on) and in File > Check for Updates. The main process asks
 // GitHub, downloads and checks the file and installs it (electron/updater.js); this part only shows the steps.
 // The web edition has no bridge for it and shows none of it.
 const canUpdate = typeof native?.checkUpdate === 'function';
@@ -3961,20 +3961,20 @@ function updatePrefRows() {
   const box = h('input', { type: 'checkbox' }); box.checked = updatesOnStart();
   return {
     nodes: [h('div', { class: 'label', text: 'Updates' }),
-      h('label', { class: 'check', style: { gridColumn: '1 / -1' } }, box, 'Check for updates when Inkwell opens'),
-      h('span', { class: 'note', style: { gridColumn: '1 / -1' }, text: 'Inkwell asks GitHub whether there is a newer version. Nothing about you or your documents is sent.' })],
+      h('label', { class: 'check', style: { gridColumn: '1 / -1' } }, box, 'Check for updates when Morax opens'),
+      h('span', { class: 'note', style: { gridColumn: '1 / -1' }, text: 'Morax asks GitHub whether there is a newer version. Nothing about you or your documents is sent.' })],
     save: () => lsSet('inkwell.checkUpdates', box.checked),
   };
 }
 const fmtMB = n => `${(n / 1048576).toFixed(n < 10 * 1048576 ? 1 : 0)} MB`;
 const fmtDay = iso => { const d = new Date(iso); return iso && !isNaN(d) ? d.toLocaleDateString(undefined, { year: 'numeric', month: 'long', day: 'numeric' }) : ''; };
 const UPD_HOW = {
-  deb: 'Your system asks for your password to install the package. Inkwell starts again when it is done.',
-  appimage: 'The app file is replaced. Inkwell starts again when it is done.',
-  windows: 'The installer opens and Inkwell closes. When the installer finishes, it starts the new version.',
+  deb: 'Your system asks for your password to install the package. Morax starts again when it is done.',
+  appimage: 'The app file is replaced. Morax starts again when it is done.',
+  windows: 'The installer opens and Morax closes. When the installer finishes, it starts the new version.',
 };
 // The Updates card: one dialog whose contents follow the steps. info is a check's answer; with it the card opens on
-// "available" (the pop-up when Inkwell opens), without it on "checking" (File > Check for Updates).
+// "available" (the pop-up when Morax opens), without it on "checking" (File > Check for Updates).
 function openUpdates(info = null) {
   if (!canUpdate || updSheet) return;
   const tid = nid('ut');
@@ -4008,14 +4008,14 @@ function openUpdates(info = null) {
     let head = '', said = '', kids = [], buttons = [];
     if (state === 'checking') {
       head = 'Checking for updates'; said = head;
-      kids = [h('p', { text: 'Asking GitHub for the newest version of Inkwell PDF…' }), bar(null)];
+      kids = [h('p', { text: 'Asking GitHub for the newest version of Morax…' }), bar(null)];
       buttons = [btn('Cancel', false, shut)];
     } else if (state === 'current') {
-      head = "You're up to date"; said = `${head}. Inkwell PDF ${i.current} is the newest version.`;
-      kids = [h('p', { text: `Inkwell PDF ${i.current} is the newest version.` })];
+      head = "You're up to date"; said = `${head}. Morax ${i.current} is the newest version.`;
+      kids = [h('p', { text: `Morax ${i.current} is the newest version.` })];
       buttons = [btn('Close', true, shut)];
     } else if (state === 'available') {
-      head = `Inkwell PDF ${i.latest} is available`; said = head;
+      head = `Morax ${i.latest} is available`; said = head;
       const day = fmtDay(i.publishedAt);
       kids = [
         h('div', { class: 'upd-versions' },
@@ -4024,12 +4024,12 @@ function openUpdates(info = null) {
         i.notes ? h('div', { class: 'label', text: "What's new" }) : null,
         i.notes ? h('div', { class: 'upd-notes', tabindex: '0', 'aria-label': 'Release notes', text: i.notes }) : null,
         o.note ? h('p', { class: 'upd-note', text: o.note }) : null,
-        i.canInstall ? null : h('p', { text: i.manual || 'This copy of Inkwell can’t update itself. Download the new version from GitHub.' }),
+        i.canInstall ? null : h('p', { text: i.manual || 'This copy of Morax can’t update itself. Download the new version from GitHub.' }),
       ];
       buttons = [btn('Later', false, shut), i.canInstall ? btn('Update now', true, () => updDownload(me))
         : btn('Open the download page', true, () => { window.open(i.url, '_blank', 'noopener,noreferrer'); shut(); })];
     } else if (state === 'downloading') {
-      head = `Downloading Inkwell PDF ${i.latest}`; said = head;
+      head = `Downloading Morax ${i.latest}`; said = head;
       me.pct = h('span', { text: 'Starting…' }); me.mb = h('span', {});
       me.bar = bar(null);
       kids = [me.bar, h('div', { class: 'upd-meta' }, me.pct, me.mb)];
@@ -4039,14 +4039,14 @@ function openUpdates(info = null) {
       kids = [bar(null), h('p', { text: 'Comparing it with the checksum published with the release…' })];
       buttons = [btn('Cancel', false, shut)];
     } else if (state === 'installing') {
-      head = `Installing Inkwell PDF ${i.latest}`; said = head;
+      head = `Installing Morax ${i.latest}`; said = head;
       me.how = h('p', { text: o.waiting ? 'Waiting for your other windows: answer their question about unsaved changes.' : UPD_HOW[i.install] || '' });
       kids = [bar(null), me.how];
     } else if (state === 'done') {
       const win = o.how === 'windows';
       head = win ? 'The installer is running' : 'Update installed — restarting'; said = head;
       kids = [bar(100), h('div', { class: 'upd-meta' }, h('span', { class: 'upd-ok', text: win ? 'Downloaded and checked' : 'Update completed!' }), h('span', { text: '100%' })),
-        h('p', { text: win ? 'Inkwell closes now. Follow the installer; it opens Inkwell PDF ' + i.latest + ' when it finishes.' : `Inkwell PDF ${i.latest} is installed. Inkwell starts again in a moment.` })];
+        h('p', { text: win ? 'Morax closes now. Follow the installer; it opens Morax ' + i.latest + ' when it finishes.' : `Morax ${i.latest} is installed. Morax starts again in a moment.` })];
     } else if (state === 'error') {
       head = { check: "Couldn't check for updates", download: "Couldn't download the update", install: "Couldn't install the update" }[o.step] || "Couldn't update";
       said = `${head}. ${o.message || ''}`;
@@ -4099,10 +4099,10 @@ async function updDownload(me) {
   await updInstall(me);
 }
 async function updInstall(me) {
-  // This window's own unsaved changes first, with the question it asks when it closes: Inkwell restarts.
+  // This window's own unsaved changes first, with the question it asks when it closes: Morax restarts.
   if (S.dirty && !S.isSample) {
     const v = await dialog({
-      title: `Save changes to ${S.fileName}?`, body: "Inkwell closes to install the update. If you don't save, your changes are lost.",
+      title: `Save changes to ${S.fileName}?`, body: "Morax closes to install the update. If you don't save, your changes are lost.",
       buttons: [{ label: "Don't save", value: 'discard', danger: true }, { label: 'Cancel', value: null }, { label: 'Save', value: 'save', primary: true }],
     });
     if (me.closed) return;
@@ -4116,7 +4116,7 @@ async function updInstall(me) {
   else if (r?.canceled) me.render('available', { note: r.reason });
   else me.render('error', { step: 'install', message: r?.reason });
 }
-// When Inkwell opens: quietly, so an error or "up to date" shows nothing. The card waits until nothing else is open.
+// When Morax opens: quietly, so an error or "up to date" shows nothing. The card waits until nothing else is open.
 async function updStartup() {
   let info;
   try { info = await native.checkUpdate({ startup: true }); } catch { return; }
@@ -4824,7 +4824,7 @@ async function renderForPrint(po) {
   finally { pdf.destroy().catch(() => {}); }
 }
 let lastPrintOpts = { which: 'all', range: '', comments: true, actual: false, deviceName: '', copies: 1 };
-// Inkwell's print options, before the system print dialog: which pages, comments or not, fit or actual size.
+// Morax's print options, before the system print dialog: which pages, comments or not, fit or actual size.
 async function printOptions() {
   const o = lastPrintOpts, n = S.pages.length;
   const radio = (name, value, label, on) => { const r = h('input', { type: 'radio', name, value }); r.checked = on; return [r, h('label', {}, r, label)]; };
@@ -4901,7 +4901,7 @@ async function printPdf() {
     catch (err) {
       const c = err?.code;
       if (c === 'EBUSY') toast("The print dialog couldn't open just now. Click Print again.", 'error');
-      else if (c === 'ENOTSUP') toast("Inkwell can't print while its window is hidden or minimized.", 'error');
+      else if (c === 'ENOTSUP') toast("Morax can't print while its window is hidden or minimized.", 'error');
       else if (c === 'EPRINT') toast(`Couldn't print: ${err.message}`, 'error');
       else toast(`The print dialog didn't open (${c || err?.message || 'unknown error'}). Click Print again.`, 'error');
       return;   // the rendered pages stay, so the next click prints at once
@@ -4918,7 +4918,7 @@ updatePrintBtn();
 /* ================= sample document ================= */
 async function makeSample() {
   const doc = await PDFDocument.create();
-  doc.setTitle('Equipment loan agreement (sample)'); doc.setAuthor('Riverside Makerspace'); doc.setCreator('Inkwell PDF');
+  doc.setTitle('Equipment loan agreement (sample)'); doc.setAuthor('Riverside Makerspace'); doc.setCreator('Morax');
   const reg = await doc.embedFont(StandardFonts.Helvetica), bold = await doc.embedFont(StandardFonts.HelveticaBold), ital = await doc.embedFont(StandardFonts.HelveticaOblique);
   const ink = rgb(0.09, 0.11, 0.16), grey = rgb(0.39, 0.42, 0.49), accent = rgb(0.14, 0.25, 0.69), rule = rgb(0.80, 0.83, 0.88), fieldBg = rgb(0.965, 0.972, 0.99);
   const W = 612, H = 792, M = 64;
@@ -5470,13 +5470,13 @@ async function pdfParseRaw(bytes, plainObjStms) {
   return { ctx, objstms, own };
 }
 // A decrypted pdf-lib document of an encrypted PDF, and what it takes to encrypt it again; throws a UserError when
-// the handler or its version is not one Inkwell reads, or no password it has opens it.
+// the handler or its version is not one Morax reads, or no password it has opens it.
 async function pdfCryptInspect(bytes) {
   const first = await pdfParseRaw(bytes, null);
   const c = pdfCryptOf(first.ctx);
   // (pdf-lib said encrypted, so a file whose /Encrypt cannot be found here is not one to read half of)
-  if (!c) throw new UserError('Inkwell could not read how this PDF is encrypted.');
-  if (c.unsupported) throw new UserError(`This PDF is protected in a way Inkwell can show but not change (${c.unsupported}).`);
+  if (!c) throw new UserError('Morax could not read how this PDF is encrypted.');
+  if (c.unsupported) throw new UserError(`This PDF is protected in a way Morax can show but not change (${c.unsupported}).`);
   c.first = first;
   return c;
 }
@@ -5533,7 +5533,7 @@ async function pdfReencrypt(bytes, c) {
   const out = await doc.save({ useObjectStreams: false, updateFieldAppearances: false });
   // read back before it replaces the original: it must open with the same passwords, all its pages there
   const back = await pdfDecrypt(out, c.passwords || []).catch(() => null);
-  if (!back || back.doc.getPageCount() !== doc.getPageCount()) throw new UserError('Inkwell could not save this encrypted PDF with its protection, so nothing was saved.');
+  if (!back || back.doc.getPageCount() !== doc.getPageCount()) throw new UserError('Morax could not save this encrypted PDF with its protection, so nothing was saved.');
   return out;
 }
 // Before the first change to a document whose permissions forbid changes (or, for a translated copy, copying its
@@ -5545,7 +5545,7 @@ async function mayRewrite(doc, P, { copy = false } = {}) {
   if ((P & 8) && (!copy || (P & 16))) return;
   const v = await dialog({
     title: 'Change this PDF?', size: '',
-    body: h('p', { text: `The author of this PDF marked it “no changes”. It opens ${doc.password ? 'with the password you typed' : 'without a password'}, so Inkwell can work on it — continue only if it’s yours or you have permission to change it.` }),
+    body: h('p', { text: `The author of this PDF marked it “no changes”. It opens ${doc.password ? 'with the password you typed' : 'without a password'}, so Morax can work on it — continue only if it’s yours or you have permission to change it.` }),
     buttons: [{ label: 'Cancel', value: null }, { label: 'It’s mine, continue', value: 'ok', primary: true }],
   });
   if (v !== 'ok') throw new Declined();
@@ -5575,7 +5575,7 @@ async function protectPdf() {
   const v = await dialog({
     title: 'Protect with a password', size: '',
     body: h('div', { class: 'stack' },
-      h('p', { class: 'tool-note', text: 'The copy is encrypted with AES-256. Inkwell keeps no passwords: if you forget the password, the copy cannot be opened.' }),
+      h('p', { class: 'tool-note', text: 'The copy is encrypted with AES-256. Morax keeps no passwords: if you forget the password, the copy cannot be opened.' }),
       h('div', { class: 'tool-row' }, field('Password to open it', pw), field('The same password again', pw2)),
       h('label', { class: 'check' }, restrict, 'Limit what others may do with it'), rules),
     buttons: [{ label: 'Cancel', value: null }, { label: 'Save a protected copy', value: 'ok', primary: true }],
@@ -5719,7 +5719,7 @@ async function showReflow() {
 const AUTOFILL_KEYS = [['name', 'Name'], ['email', 'Email'], ['phone', 'Phone'], ['address', 'Address'], ['company', 'Company'], ['other', 'Other']];
 function autofillData() { const v = lsGet('inkwell.autofill'); const o = v && typeof v === 'object' ? v : {}; return Object.fromEntries(AUTOFILL_KEYS.map(([k]) => [k, typeof o[k] === 'string' ? o[k].slice(0, 300) : ''])); }
 async function editAutofill() {
-  const d = autofillData(); if (!d.name) d.name = authorName() === 'Inkwell user' ? '' : authorName();
+  const d = autofillData(); if (!d.name) d.name = authorName() === 'Morax user' ? '' : authorName();
   const ins = Object.fromEntries(AUTOFILL_KEYS.map(([k, label]) => [k, k === 'address' ? h('textarea', { class: 'field-input', rows: 3, 'aria-label': label }) : textIn(d[k], { 'aria-label': label })]));
   ins.address.value = d.address;
   const v = await dialog({ title: 'Your details for forms', body: h('div', { class: 'stack' }, h('p', { class: 'tool-note', text: 'Kept on this device only. With the Text tool on, Autofill places any of them with one click.' }), ...AUTOFILL_KEYS.map(([k, label]) => field(label, ins[k]))), buttons: [{ label: 'Cancel', value: null }, { label: 'Save', value: 'ok', primary: true }] });
@@ -6392,12 +6392,12 @@ function trRender(i, r) {
     nodes.push(msg(ocrOk() ? 'This page has no text to translate. If it is a scan, Make searchable can recognise its text first.' : 'This page has no text to translate.'));
     if (ocrOk()) nodes.push(h('button', { class: 'btn sm outline', type: 'button', text: 'Make searchable', onclick: () => makeSearchable() }));
   } else if (r.state === 'same') nodes.push(msg(`This page is already in ${trName(r.to)}.`));
-  else if (r.state === 'unknown') nodes.push(msg('Inkwell could not tell which language this page is in. Choose it under From.'));
+  else if (r.state === 'unknown') nodes.push(msg('Morax could not tell which language this page is in. Choose it under From.'));
   else if (r.state === 'missing' || r.state === 'declined') {
     const need = trNeeds(trMissing(r.from, r.to));
     nodes.push(msg(`${need.what} translation needs a one-time download of about ${need.mb} MB.`),
       h('button', { class: 'btn sm primary', type: 'button', text: 'Download…', onclick: () => { tr.declined.delete(trChainKey(r.from, r.to)); trShowPage(); } }));
-  } else if (r.state === 'unsupported') nodes.push(msg(`Inkwell has no model to translate ${trName(r.from)} to ${trName(r.to)}.`));
+  } else if (r.state === 'unsupported') nodes.push(msg(`Morax has no model to translate ${trName(r.from)} to ${trName(r.to)}.`));
   else nodes.push(msg(`Couldn't translate this page. ${r.message || ''}`.trim(), ' tr-err'), h('button', { class: 'btn sm outline', type: 'button', text: 'Try again', onclick: () => trShowPage() }));
   $('#trBody').replaceChildren(...nodes);
 }
@@ -6456,7 +6456,7 @@ async function trSelection() {
   let from = tr.from;
   if (from === 'auto') { from = trDetect(src); if (from === 'und' || src.length < 40) from = tr.current?.from && tr.current.from !== 'und' ? tr.current.from : from; }
   const to = tr.to, done = o => { if (tr.sel === me) { Object.assign(me, o); trRenderSel(); } };
-  if (from === 'und') return done({ state: 'msg', message: 'Inkwell could not tell which language this is in. Choose it under From.' });
+  if (from === 'und') return done({ state: 'msg', message: 'Morax could not tell which language this is in. Choose it under From.' });
   if (from === to) return done({ state: 'msg', message: `This is already in ${trName(to)}.` });
   if (await trReady(from, to, true) !== 'ok') return done({ state: 'msg', message: `${trNeeds(trMissing(from, to)).what} translation is not downloaded yet.` });
   try { done({ state: 'done', from, to, text: (await trTranslate(from, to, [src]))[0] }); }
@@ -6518,7 +6518,7 @@ async function trSaveText() {
 }
 
 function setTranslateOpen(on) {
-  if (on && !translateOk()) { toast(LOCAL_MODELS_URL ? 'This copy of Inkwell has no translation engine.' : 'Translation is part of the Inkwell desktop app.', 'error'); return; }
+  if (on && !translateOk()) { toast(LOCAL_MODELS_URL ? 'This copy of Morax has no translation engine.' : 'Translation is part of the Morax desktop app.', 'error'); return; }
   if (on && !S.pages.length) return;
   if (on) { if (toolsOpen) setToolsOpen(false, false); if (commentsOpen) setCommentsOpen(false); }   // one panel on the right at a time
   translateOpen = on; $('#translatePanel').hidden = !on;
@@ -7009,7 +7009,7 @@ function sfntComplete(ver, tables, bold, italic) {
   }));
   if (!have.has('post')) have.set('post', bytes(32, v => { v.setUint32(0, 0x00030000); v.setInt16(8, -100); v.setInt16(10, 50); }));
   if (!have.has('name')) {
-    const recs = [[1, 'Inkwell embedded'], [2, bold && italic ? 'Bold Italic' : bold ? 'Bold' : italic ? 'Italic' : 'Regular'], [4, 'Inkwell embedded'], [6, 'InkwellEmbedded']];
+    const recs = [[1, 'Morax embedded'], [2, bold && italic ? 'Bold Italic' : bold ? 'Bold' : italic ? 'Italic' : 'Regular'], [4, 'Morax embedded'], [6, 'InkwellEmbedded']];
     const strs = recs.map(([, s]) => { const u = new Uint8Array(s.length * 2); for (let i = 0; i < s.length; i++) { u[i * 2] = 0; u[i * 2 + 1] = s.charCodeAt(i); } return u; });
     const base = 6 + recs.length * 12;
     have.set('name', bytes(base + strs.reduce((n, u) => n + u.length, 0), v => {
@@ -10316,7 +10316,7 @@ function trSpellMark(lib, found, maybe = new Map()) {
     const pg = pages[f.page - 1]; if (!pg) continue;
     const [x0, y0, x1, y1] = f.rect;
     const annot = ctx.obj({ Type: 'Annot', Subtype: 'Highlight', Rect: [x0, y0, x1, y1], QuadPoints: [x0, y1, x1, y1, x0, y0, x1, y0], C: [1, 0.85, 0.2], CA: 0.45, F: 4,
-      T: PDFHexString.fromText('Inkwell'), Contents: PDFHexString.fromText(`Check the spelling of "${f.word}": the dictionary does not know it.${maybe.has(f.word) ? ` Maybe: ${maybe.get(f.word)}?` : ''}`) });
+      T: PDFHexString.fromText('Morax'), Contents: PDFHexString.fromText(`Check the spelling of "${f.word}": the dictionary does not know it.${maybe.has(f.word) ? ` Maybe: ${maybe.get(f.word)}?` : ''}`) });
     const ref = ctx.register(annot), annots = pg.node.lookup(PDFName.of('Annots'));
     if (annots instanceof PDFArray) annots.push(ref); else pg.node.set(PDFName.of('Annots'), ctx.obj([ref]));
   }
@@ -10336,7 +10336,7 @@ async function trSaveCopy() {
     setBusy(true, 'Reading the document…');
     let bytes;
     try { bytes = await buildPdf({ forLib: true, copy: true }); }
-    catch (e) { if (!(e instanceof Declined)) toast(e instanceof UserError ? e.message : `Inkwell could not read this document. ${e?.message || ''}`.trim(), 'error'); return; }
+    catch (e) { if (!(e instanceof Declined)) toast(e instanceof UserError ? e.message : `Morax could not read this document. ${e?.message || ''}`.trim(), 'error'); return; }
     finally { setBusy(false); }
     pdf = await pdfjsLib.getDocument({ data: bytes.slice(), isEvalSupported: false, enableXfa: false, ...PDFJS_ASSETS }).promise;
     let from = tr.from;
@@ -10345,14 +10345,14 @@ async function trSaveCopy() {
       for (let n = 1; n <= pdf.numPages && sample.length < 6000; n++) sample += (await pageParagraphs(pdf, n)).map(p => p.text).join('\n') + '\n';
       if (!sample.trim()) { toast('This document has no text to translate. If it is scanned, Make searchable can recognise its text first.', 'error'); return; }
       from = trDetect(sample);
-      if (from === 'und') { toast('Inkwell could not tell which language this document is in. Choose it under From.', 'error'); return; }
+      if (from === 'und') { toast('Morax could not tell which language this document is in. Choose it under From.', 'error'); return; }
     }
     if (from === to) { toast(`This document is already in ${trName(to)}.`); return; }
     const ready = await trReady(from, to, true, true);
-    if (ready !== 'ok') { if (ready === 'unsupported') toast(`Inkwell has no model to translate ${trName(from)} to ${trName(to)}.`, 'error'); return; }
+    if (ready !== 'ok') { if (ready === 'unsupported') toast(`Morax has no model to translate ${trName(from)} to ${trName(to)}.`, 'error'); return; }
     let lib;
     try { lib = await PDFDocument.load(bytes, { updateMetadata: false }); }
-    catch (e) { toast(`Inkwell could not read this document. ${e?.message || ''}`.trim(), 'error'); return; }
+    catch (e) { toast(`Morax could not read this document. ${e?.message || ''}`.trim(), 'error'); return; }
     const blank = await trBlankFont();
     document.fonts.add(blank);
     job = { from, to, autoFrom: tr.from === 'auto', lib, stop: false, faces: new Map(), installed: new Map(), loaded: [blank], cover: new Map(), g: null, host: trMeasureHost(to),
@@ -10543,7 +10543,7 @@ async function trCopySummary(job, r, n) {
   if (N.overflow.size) notes.push(`Some text did not fit its place at full size, so it runs past it: ${trPageList([...N.overflow])}.`);
   if (N.clips.length) notes.push(`Lettering that frames a picture or drawing (a clipping path) stays as it was on ${trPageList(N.clips)}.`);
   if (N.stuck.length) notes.push(`Some text could not be taken out of the page, so it stays in ${trName(job.from)}: ${trPageList(N.stuck)}.`);
-  if (N.unread.length) notes.push(`Inkwell could not read the content of ${trPageList(N.unread)}, so it stays as it was.`);
+  if (N.unread.length) notes.push(`Morax could not read the content of ${trPageList(N.unread)}, so it stays as it was.`);
   if (N.unlinked) notes.push(`${N.unlinked === 1 ? 'One citation or reference' : `${N.unlinked} citations or references`} could not be found again in the translation, so ${N.unlinked === 1 ? 'it has' : 'they have'} no link.`);
   if (N.dense.length) notes.push(`${trPageList(N.dense).replace(/^p/, 'P')} ${N.dense.length > 1 ? 'have' : 'has'} too much text to set again in one go, so ${N.dense.length > 1 ? 'they stay' : 'it stays'} as ${N.dense.length > 1 ? 'they were' : 'it was'}.`);
   // every original font, and what its text is drawn in: the PDF's own copy, the same font installed here, or a font
@@ -10728,7 +10728,7 @@ document.addEventListener('keydown', e => {
   else if (k === 'o') { e.preventDefault(); e.stopPropagation(); openPicker(); }
   else if (k === 'f') { e.preventDefault(); e.stopPropagation(); openSearch(); }
   else if (k === 'p' && printFn) { e.preventDefault(); e.stopPropagation(); printPdf(); }
-  else if (k === 'c' && e.shiftKey && S.pages.length) { e.preventDefault(); e.stopPropagation(); setCommentsOpen(!commentsOpen); }   // without Inkwell's print, the browser's own runs
+  else if (k === 'c' && e.shiftKey && S.pages.length) { e.preventDefault(); e.stopPropagation(); setCommentsOpen(!commentsOpen); }   // without Morax's print, the browser's own runs
 }, true);
 let lastNudge = { id: null, t: 0 };
 document.addEventListener('keydown', e => {
@@ -10828,7 +10828,7 @@ async function setupDesktop() {
     if (state !== 'available' && !canOpen) { btn.hidden = true; return; }
     btn.dataset.mode = canOpen ? 'open' : 'install';
     lbl.textContent = canOpen ? 'Open in app' : 'Install app';
-    btn.title = canOpen ? 'Open the Inkwell desktop app' : 'Install Inkwell as a desktop app';
+    btn.title = canOpen ? 'Open the Morax desktop app' : 'Install Morax as a desktop app';
     btn.setAttribute('aria-label', canOpen ? 'Open in the desktop app' : 'Install as app');
     btn.hidden = false;
   };
@@ -10836,10 +10836,10 @@ async function setupDesktop() {
     try {
       if (btn.dataset.mode === 'open') {
         const r = await inst.open();
-        if (r === 'unavailable' || r === 'failed') toast("Couldn't open the Inkwell app.", 'error');
+        if (r === 'unavailable' || r === 'failed') toast("Couldn't open the Morax app.", 'error');
       } else {
         const r = await inst.request();
-        if (r === 'installed') { toast('Inkwell is installed. You can open it from your apps.'); show('installed'); }
+        if (r === 'installed') { toast('Morax is installed. You can open it from your apps.'); show('installed'); }
         else if (r === 'failed') toast("Couldn't install the app.", 'error');
         else if (r === 'unavailable') show('unavailable');
       }
@@ -10933,7 +10933,7 @@ async function showHome() {
   const logo = h('div', { class: 'home-logo', 'aria-hidden': 'true' }); const mark = $('.brand .logo'); if (mark) logo.append(mark.cloneNode(true));
   pagesEl.replaceChildren(h('div', { class: 'empty home', id: 'emptyState' },
     logo,
-    h('h2', { text: 'Inkwell PDF' }),
+    h('h2', { text: 'Morax' }),
     h('p', { text: 'Read PDFs, fill in forms, comment, mark up and sign. Everything stays on this computer.' }),
     h('div', { class: 'row' },
       h('button', { class: 'btn primary', type: 'button', onclick: openPicker }, icon('open'), 'Open a PDF'),
@@ -10959,6 +10959,8 @@ async function init() {
     native.onCloseRequested(() => { requestClose(); });
     let files = [];
     try { files = await native.ready(); } catch (e) { console.error(e); }
+    // (once, after the move from Inkwell PDF: main.js, migrate.js)
+    native.migrated?.().then(m => { if (m) toast(m); }).catch(() => {});
     if (files.length) await openNativeFiles(files);
     if (!S.pages.length) await showHome();
     return;

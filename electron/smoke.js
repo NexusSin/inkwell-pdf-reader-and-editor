@@ -60,7 +60,7 @@ const INJECT = `(() => {
 })()`;
 
 const BRIDGE_FUNCTIONS = ['ready', 'onOpenFiles', 'openDialog', 'openInNewWindow', 'setHasDocument', 'fileIdForDrop', 'save', 'exportFile',
-  'setDirty', 'onCloseRequested', 'close', 'print', 'onMenu', 'printers', 'notices', 'printTo', 'menuModel', 'menuPick', 'titleBar',
+  'setDirty', 'onCloseRequested', 'close', 'print', 'onMenu', 'printers', 'notices', 'migrated', 'printTo', 'menuModel', 'menuPick', 'titleBar',
   'checkUpdate', 'downloadUpdate', 'cancelUpdate', 'installUpdate', 'onUpdateProgress', 'onCloseForUpdate', 'keepOpenForUpdate'];
 const TRANSLATION_FUNCTIONS = ['list', 'download', 'cancel', 'onProgress', 'model', 'dictionary', 'remove', 'typeset'];
 
@@ -189,12 +189,12 @@ async function run({ win, fixtures, internals, timeoutMs = 360000 }) {
     ok('the page is cross-origin isolated (COOP and COEP on app://)', iso.isolated === true && iso.coop === 'same-origin' && iso.coep === 'require-corp', JSON.stringify(iso));
     ok('text recognition ships with the app; read aloud and its voice files do not', iso.models?.ocr?.langs?.includes('eng') && !('voice' in (iso.models || {})) && iso.gone.every(s => s === 404) && !iso.menu, JSON.stringify(iso));
     const ocr = await page(`const c = document.createElement('canvas'); c.width = 1200; c.height = 240; const g = c.getContext('2d');
-      g.fillStyle = '#fff'; g.fillRect(0, 0, c.width, c.height); g.fillStyle = '#111'; g.font = '56px sans-serif'; g.fillText('Inkwell reads scanned pages', 40, 140);
+      g.fillStyle = '#fff'; g.fillRect(0, 0, c.width, c.height); g.fillStyle = '#111'; g.font = '56px sans-serif'; g.fillText('Morax reads scanned pages', 40, 140);
       const T = (await import('./vendor/tesseract/tesseract.esm.min.js')).default, t0 = performance.now();
       const w = await T.createWorker(['eng'], 1, { workerPath: './vendor/tesseract/worker.min.js', corePath: './vendor/tesseract/core/', langPath: './vendor/tesseract/lang', workerBlobURL: false, cacheMethod: 'none' });
       try { const { data } = await w.recognize(await new Promise(r => c.toBlob(r, 'image/png'))); return { text: data.text.trim(), ms: Math.round(performance.now() - t0) }; }
       finally { await w.terminate(); }`).catch(err => ({ error: err.message }));
-    ok('text recognition reads a line offline (tesseract.js)', ocr.text === 'Inkwell reads scanned pages', JSON.stringify(ocr));
+    ok('text recognition reads a line offline (tesseract.js)', ocr.text === 'Morax reads scanned pages', JSON.stringify(ocr));
 
     // 4c. Translation: the engine ships with the app and starts under the CSP; the models it needs are downloaded by the
     // main process, checked, and handed over through the bridge (translation.js).
@@ -561,7 +561,7 @@ async function translatedCopyChecks({ ok, page, waitFor, fixtures, internals }) 
     // (the French copy is checked against the French dictionary, in its worker in the real app; Arabic has none)
     ok('translated copy: the French copy is spell-checked, the Arabic one says why it is not', copies.fr?.summary && !/Spelling not checked/.test(copies.fr.summary.text)
       && /Spelling not checked: there is no spelling dictionary for Arabic\./.test(copies.ar?.summary?.text || ''), JSON.stringify({ fr: copies.fr?.summary?.text, ar: copies.ar?.summary?.text }));
-    ok('translated copy: the open document is not changed', fs.readFileSync(report).equals(before) && await js(`return document.title`) === 'report.pdf \u2013 Inkwell PDF', await js(`return document.title`));
+    ok('translated copy: the open document is not changed', fs.readFileSync(report).equals(before) && await js(`return document.title`) === 'report.pdf \u2013 Morax', await js(`return document.title`));
     if (!POPPLER) { ok('translated copy: poppler-utils (pdftotext) is installed, to check the copies', false); return; }
     for (const [to, c] of Object.entries(copies)) {
       if (!c.target || !fs.existsSync(c.target)) continue;
@@ -774,7 +774,7 @@ async function latexCopyChecks({ ok, page, waitFor, fixtures, internals }) {
 // Updates. The pure parts are checked directly. Then, in a development copy (a packaged app ignores
 // INKWELL_UPDATE_URL), a release on 127.0.0.1 is checked, downloaded and installed as an AppImage over a file in the
 // smoke folder: first by calling updater.js, then through the bridge as the page does, with a second window whose
-// unsaved changes make it ask first. Nothing reaches the internet, and Inkwell never restarts (setFinishUpdate).
+// unsaved changes make it ask first. Nothing reaches the internet, and Morax never restarts (setFinishUpdate).
 async function updateChecks({ ok, page, waitFor, fixtures, internals }) {
   const startup = await page('return window.inkwellNative.checkUpdate({ startup: true })');
   ok('updates: no check when the smoke test starts', startup?.skipped === true && startup.available === false, JSON.stringify(startup));
@@ -785,28 +785,28 @@ async function updateChecks({ ok, page, waitFor, fixtures, internals }) {
   const wrong = order.filter(([a, b, want]) => updater.compareVersions(a, b) !== want);
   ok('updates: semantic version order', !wrong.length, JSON.stringify(wrong));
 
-  const LIST = '/.\n/opt\n/opt/Inkwell PDF\n/opt/Inkwell PDF/inkwell-pdf\n';
+  const LIST = '/.\n/opt\n/opt/Morax\n/opt/Morax/morax\n';
   const kinds = [
-    ['the Windows installer', { platform: 'win32', execPath: 'C:\\Users\\a\\AppData\\Local\\Programs\\Inkwell PDF\\Inkwell PDF.exe', isFile: p => p.endsWith('\\Uninstall Inkwell PDF.exe') }, 'windows'],
-    ['Windows, unpacked by hand', { platform: 'win32', execPath: 'C:\\Tools\\Inkwell\\Inkwell PDF.exe', isFile: () => false }, null],
-    ['an AppImage', { platform: 'linux', execPath: '/tmp/.mount_InkwAB/inkwell-pdf', env: { APPIMAGE: '/home/a/Apps/Inkwell-PDF-x86_64.AppImage', APPDIR: '/tmp/.mount_InkwAB' }, isFile: () => true }, 'appimage'],
-    ['APPIMAGE inherited from another AppImage', { platform: 'linux', execPath: '/opt/Inkwell PDF/inkwell-pdf', env: { APPIMAGE: '/home/a/Other.AppImage', APPDIR: '/tmp/.mount_other' }, isFile: () => true, readText: () => '' }, null],
-    ['the .deb', { platform: 'linux', execPath: '/opt/Inkwell PDF/inkwell-pdf', env: {}, isFile: () => true, readText: () => LIST }, 'deb'],
-    ['the .deb without pkexec', { platform: 'linux', execPath: '/opt/Inkwell PDF/inkwell-pdf', env: {}, isFile: p => p !== '/usr/bin/pkexec', readText: () => LIST }, null],
-    ['/opt/Inkwell PDF not from dpkg', { platform: 'linux', execPath: '/opt/Inkwell PDF/inkwell-pdf', env: {}, isFile: () => true, readText: () => '' }, null],
-    ["the installer's unpacked AppImage", { platform: 'linux', execPath: '/home/a/.local/opt/inkwell-pdf/app/inkwell-pdf', env: {}, isFile: () => true, readText: () => '' }, null],
+    ['the Windows installer', { platform: 'win32', execPath: 'C:\\Users\\a\\AppData\\Local\\Programs\\Morax\\Morax.exe', isFile: p => p.endsWith('\\Uninstall Morax.exe') }, 'windows'],
+    ['Windows, unpacked by hand', { platform: 'win32', execPath: 'C:\\Tools\\Morax\\Morax.exe', isFile: () => false }, null],
+    ['an AppImage', { platform: 'linux', execPath: '/tmp/.mount_InkwAB/morax', env: { APPIMAGE: '/home/a/Apps/Morax-x86_64.AppImage', APPDIR: '/tmp/.mount_InkwAB' }, isFile: () => true }, 'appimage'],
+    ['APPIMAGE inherited from another AppImage', { platform: 'linux', execPath: '/opt/Morax/morax', env: { APPIMAGE: '/home/a/Other.AppImage', APPDIR: '/tmp/.mount_other' }, isFile: () => true, readText: () => '' }, null],
+    ['the .deb', { platform: 'linux', execPath: '/opt/Morax/morax', env: {}, isFile: () => true, readText: () => LIST }, 'deb'],
+    ['the .deb without pkexec', { platform: 'linux', execPath: '/opt/Morax/morax', env: {}, isFile: p => p !== '/usr/bin/pkexec', readText: () => LIST }, null],
+    ['/opt/Morax not from dpkg', { platform: 'linux', execPath: '/opt/Morax/morax', env: {}, isFile: () => true, readText: () => '' }, null],
+    ["the installer's unpacked AppImage", { platform: 'linux', execPath: '/home/a/.local/opt/morax/app/morax', env: {}, isFile: () => true, readText: () => '' }, null],
     ['a source folder', { platform: 'linux', packaged: false, execPath: '/usr/bin/electron', env: {}, isFile: () => true }, null],
-    ['another processor', { platform: 'linux', arch: 'arm64', execPath: '/opt/Inkwell PDF/inkwell-pdf', env: {}, isFile: () => true, readText: () => LIST }, null],
+    ['another processor', { platform: 'linux', arch: 'arm64', execPath: '/opt/Morax/morax', env: {}, isFile: () => true, readText: () => LIST }, null],
   ].filter(([, o, want]) => updater.detectInstall({ arch: 'x64', packaged: true, ...o }).kind !== want).map(([name]) => name);
   ok('updates: how this copy was installed', !kinds.length, kinds.join(', '));
 
-  const names = [['windows', '1.4.0', 'Inkwell-PDF-Setup.exe'], ['deb', 'v1.4.0', 'inkwell-pdf_1.4.0_amd64.deb'], ['appimage', '1.4.0', 'Inkwell-PDF-x86_64.AppImage'],
+  const names = [['windows', '1.4.0', 'Morax-Setup.exe'], ['deb', 'v1.4.0', 'morax_1.4.0_amd64.deb'], ['appimage', '1.4.0', 'Morax-x86_64.AppImage'],
     ['deb', '../1.4.0', null], ['deb', '1.4.0/x', null], ['mac', '1.4.0', null]].filter(([k, v, want]) => updater.assetName(k, v) !== want);
   ok('updates: the release file for each kind of install', !names.length, JSON.stringify(names));
 
   const R = updater.REPO;
   const urls = [
-    [`https://api.github.com/repos/${R}/releases/latest`, 'api', true], [`https://github.com/${R}/releases/download/v1.4.0/Inkwell-PDF-Setup.exe`, 'asset', true],
+    [`https://api.github.com/repos/${R}/releases/latest`, 'api', true], [`https://github.com/${R}/releases/download/v1.4.0/Morax-Setup.exe`, 'asset', true],
     ['https://release-assets.githubusercontent.com/github-production-release-asset/1/a?sp=r', 'redirect', true], ['https://objects.githubusercontent.com/x', 'redirect', true],
     [`http://github.com/${R}/releases/download/v1/x`, 'asset', false], ['https://github.com/someone/else/releases/download/v1/x', 'asset', false],
     ['https://evil.example/x', 'redirect', false], ['https://api.github.com.evil.example/', 'api', false], [`https://u:p@github.com/${R}/releases/download/v1/x`, 'asset', false],
@@ -818,8 +818,8 @@ async function updateChecks({ ok, page, waitFor, fixtures, internals }) {
     [{ name: 'x', url: 'https://objects.githubusercontent.com/v1.4.0/x' }, false]].filter(([a, want]) => updater.ofRelease(a, rel, null) !== want);
   ok('updates: requests go to GitHub over HTTPS only, files to this release', !urls.length && !pinned.length, JSON.stringify({ urls, pinned }));
 
-  const sums = updater.parseSums(`${'ab'.repeat(32)}  Inkwell-PDF-Setup.exe\r\n${'CD'.repeat(32)} *inkwell-pdf_1.4.0_amd64.deb\nabc  short\n${'ef'.repeat(32)}  ../etc/passwd\n`);
-  ok('updates: SHA256SUMS is read as sha256sum writes it', sums.size === 2 && sums.get('Inkwell-PDF-Setup.exe') === 'ab'.repeat(32) && sums.get('inkwell-pdf_1.4.0_amd64.deb') === 'cd'.repeat(32), JSON.stringify([...sums]));
+  const sums = updater.parseSums(`${'ab'.repeat(32)}  Morax-Setup.exe\r\n${'CD'.repeat(32)} *morax_1.4.0_amd64.deb\nabc  short\n${'ef'.repeat(32)}  ../etc/passwd\n`);
+  ok('updates: SHA256SUMS is read as sha256sum writes it', sums.size === 2 && sums.get('Morax-Setup.exe') === 'ab'.repeat(32) && sums.get('morax_1.4.0_amd64.deb') === 'cd'.repeat(32), JSON.stringify([...sums]));
 
   const notes = updater.plainNotes("## What's Changed\r\n* **Faster** saving by @a in https://github.com/x/pull/2\n<!-- hidden -->\n<script>alert(1)</script>\n\n\n\nSee [the list](https://github.com/x).");
   const long = updater.plainNotes('word '.repeat(5000));
@@ -827,11 +827,11 @@ async function updateChecks({ ok, page, waitFor, fixtures, internals }) {
     && long.length <= 8002 && long.endsWith('\u2026'), JSON.stringify(notes));
 
   const env = { LOCALAPPDATA: 'C:\\Users\\a\\AppData\\Local', ProgramFiles: 'C:\\Program Files' };
-  const winArgs = [['C:\\Users\\a\\AppData\\Local\\Programs\\Inkwell PDF\\Inkwell PDF.exe', '--updated /currentuser'], ['C:\\Program Files\\Inkwell PDF\\Inkwell PDF.exe', '--updated /allusers'],
-    ['D:\\Apps\\Inkwell PDF\\Inkwell PDF.exe', '--updated']].filter(([exe, want]) => updater.windowsInstallerArgs(exe, env).join(' ') !== want);
-  const [cmd, args] = updater.aptCommand('/tmp/inkwell-update-x/inkwell-pdf_1.4.0_amd64.deb');
+  const winArgs = [['C:\\Users\\a\\AppData\\Local\\Programs\\Morax\\Morax.exe', '--updated /currentuser'], ['C:\\Program Files\\Morax\\Morax.exe', '--updated /allusers'],
+    ['D:\\Apps\\Morax\\Morax.exe', '--updated']].filter(([exe, want]) => updater.windowsInstallerArgs(exe, env).join(' ') !== want);
+  const [cmd, args] = updater.aptCommand('/tmp/inkwell-update-x/morax_1.4.0_amd64.deb');
   ok('updates: the commands that install: the Windows installer and pkexec apt-get', !winArgs.length && cmd === '/usr/bin/pkexec' && args[0] === '/usr/bin/apt-get'
-    && args.slice(-4).join(' ') === 'install -y --no-remove /tmp/inkwell-update-x/inkwell-pdf_1.4.0_amd64.deb', JSON.stringify({ winArgs, cmd, args }));
+    && args.slice(-4).join(' ') === 'install -y --no-remove /tmp/inkwell-update-x/morax_1.4.0_amd64.deb', JSON.stringify({ winArgs, cmd, args }));
 
   const bad = [undefined, {}, { startup: true }, 'x', [], { startup: 'yes' }, { startup: true, url: 'https://evil.example' }].map(o => { try { return updater.checkOptions(o).startup; } catch { return 'refused'; } });
   ok('updates: the check takes { startup } and nothing else', JSON.stringify(bad) === '[false,false,true,"refused","refused","refused","refused"]', JSON.stringify(bad));
@@ -840,7 +840,7 @@ async function updateChecks({ ok, page, waitFor, fixtures, internals }) {
   const next = '99.0.0';
   const appImage = crypto.randomBytes(3 * 1024 * 1024 + 123);
   const hex = b => crypto.createHash('sha256').update(b).digest('hex');
-  const list = `${hex(appImage)}  Inkwell-PDF-x86_64.AppImage\n${'0'.repeat(64)}  inkwell-pdf_${next}_amd64.deb\n`;
+  const list = `${hex(appImage)}  Morax-x86_64.AppImage\n${'0'.repeat(64)}  morax_${next}_amd64.deb\n`;
   let base = '';
   const asset = (name, size, at = `/dl/${name}`) => ({ name, size, browser_download_url: base + at });
   const release = assets => JSON.stringify({ tag_name: `v${next}`, html_url: `${base}/releases/tag/v${next}`, published_at: '2026-12-30T12:00:00Z', draft: false, prerelease: false,
@@ -848,14 +848,14 @@ async function updateChecks({ ok, page, waitFor, fixtures, internals }) {
   const server = http.createServer((req, res) => {
     const send = (status, body = '', headers = {}) => { res.writeHead(status, headers); res.end(body); };
     switch (req.url) {
-      case '/latest': return send(200, release([asset('Inkwell-PDF-x86_64.AppImage', appImage.length), asset(`inkwell-pdf_${next}_amd64.deb`, 2048), asset('SHA256SUMS', list.length)]));
+      case '/latest': return send(200, release([asset('Morax-x86_64.AppImage', appImage.length), asset(`morax_${next}_amd64.deb`, 2048), asset('SHA256SUMS', list.length)]));
       case '/latest-old': return send(200, JSON.stringify({ tag_name: 'v0.0.1', assets: [] }));
-      case '/latest-elsewhere': return send(200, release([asset('Inkwell-PDF-x86_64.AppImage', appImage.length, '/away'), asset('SHA256SUMS', list.length)]));
-      case '/latest-short': return send(200, release([asset('Inkwell-PDF-x86_64.AppImage', 1000), asset('SHA256SUMS', list.length)]));   // GitHub says 1000 bytes
-      case '/latest-nosums': return send(200, release([asset('Inkwell-PDF-x86_64.AppImage', appImage.length)]));
-      case '/dl/Inkwell-PDF-x86_64.AppImage': return send(302, '', { location: `${base}/files/app` });   // like github.com: a redirect to the file
+      case '/latest-elsewhere': return send(200, release([asset('Morax-x86_64.AppImage', appImage.length, '/away'), asset('SHA256SUMS', list.length)]));
+      case '/latest-short': return send(200, release([asset('Morax-x86_64.AppImage', 1000), asset('SHA256SUMS', list.length)]));   // GitHub says 1000 bytes
+      case '/latest-nosums': return send(200, release([asset('Morax-x86_64.AppImage', appImage.length)]));
+      case '/dl/Morax-x86_64.AppImage': return send(302, '', { location: `${base}/files/app` });   // like github.com: a redirect to the file
       case '/files/app': return send(200, appImage, { 'content-length': String(appImage.length) });
-      case `/dl/inkwell-pdf_${next}_amd64.deb`: return send(200, crypto.randomBytes(2048));
+      case `/dl/morax_${next}_amd64.deb`: return send(200, crypto.randomBytes(2048));
       case '/dl/SHA256SUMS': return send(200, list);
       case '/away': return send(302, '', { location: `${base.replace('127.0.0.1', 'localhost')}/files/app` });
       default: return send(404, 'not found');
@@ -865,7 +865,7 @@ async function updateChecks({ ok, page, waitFor, fixtures, internals }) {
   base = `http://127.0.0.1:${server.address().port}`;
   const use = p => { process.env.INKWELL_UPDATE_URL = base + p; };
   const leftovers = () => fs.readdirSync(app.getPath('temp')).filter(n => n.startsWith('inkwell-update-')).length;
-  const target = path.join(fixtures.docs, 'Inkwell-PDF-x86_64.AppImage');
+  const target = path.join(fixtures.docs, 'Morax-x86_64.AppImage');
   let other = null;
   try {
     use('/latest-old');
@@ -929,7 +929,7 @@ async function updateChecks({ ok, page, waitFor, fixtures, internals }) {
     const askedAgain = await answer("Don't save");
     const went = await installing;
     await waitFor(() => finished !== null, 4000);
-    ok("updates: after Don't save that window closes, the update installs and Inkwell restarts", askedAgain && went?.ok === true && went.how === 'appimage'
+    ok("updates: after Don't save that window closes, the update installs and Morax restarts", askedAgain && went?.ok === true && went.how === 'appimage'
       && other.isDestroyed() && fs.readFileSync(target).equals(appImage) && finished?.execPath === target, JSON.stringify({ went, finished }));
   } finally {
     delete process.env.INKWELL_UPDATE_URL;

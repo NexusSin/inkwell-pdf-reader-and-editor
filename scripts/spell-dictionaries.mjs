@@ -16,7 +16,7 @@ const models = require('../electron/translation-models.json');
 const REGISTRY = 'https://registry.npmjs.org/';
 const targets = [...new Set(Object.keys(models.pairs).map(k => k.split('_')[1]))].sort();
 const hash = (alg, b, enc = 'hex') => createHash(alg).update(b).digest(enc);
-const get = async url => { const r = await fetch(url, { headers: { 'user-agent': 'Inkwell-PDF' } }); if (!r.ok) throw new Error(`${url}: HTTP ${r.status}`); return r; };
+const get = async url => { const r = await fetch(url, { headers: { 'user-agent': 'Morax' } }); if (!r.ok) throw new Error(`${url}: HTTP ${r.status}`); return r; };
 
 const out = { base: REGISTRY, source: 'https://github.com/wooorm/dictionaries', langs: {} };
 const scratch = mkdtempSync(join(tmpdir(), 'inkwell-dicts-'));

@@ -1,45 +1,45 @@
-# Installing Inkwell PDF
+# Installing Morax
 
 Every release on the [Releases page](https://github.com/NexusSin/inkwell-pdf-reader-and-editor/releases/latest)
 has these files:
 
 | File | For |
 |---|---|
-| `Inkwell-PDF-Setup-x86_64.run` | Linux: the install wizard with the app inside (no download needed) |
-| `inkwell-pdf_<version>_amd64.deb` | Debian, Ubuntu, Linux Mint, Pop!_OS |
-| `Inkwell-PDF-x86_64.AppImage` | other Linux distributions |
-| `Inkwell-PDF-Setup.exe` | Windows 10 and 11 (64-bit) |
+| `Morax-Setup-x86_64.run` | Linux: the install wizard with the app inside (no download needed) |
+| `morax_<version>_amd64.deb` | Debian, Ubuntu, Linux Mint, Pop!_OS |
+| `Morax-x86_64.AppImage` | other Linux distributions |
+| `Morax-Setup.exe` | Windows 10 and 11 (64-bit) |
 | `SHA256SUMS` | checksums of all of the above |
 
-All builds are 64-bit (x86_64). Inkwell keeps your settings, saved signatures and recent files in
-`~/.config/Inkwell PDF` on Linux and `%APPDATA%\Inkwell PDF` on Windows. Uninstalling leaves that folder alone.
+All builds are 64-bit (x86_64). Morax keeps your settings, saved signatures and recent files in
+`~/.config/Morax` on Linux and `%APPDATA%\Morax` on Windows. Uninstalling leaves that folder alone.
 
 ## Linux
 
 ### The install wizard (recommended)
 
 ```sh
-sh Inkwell-PDF-Setup-x86_64.run
+sh Morax-Setup-x86_64.run
 ```
 
 On a desktop with Python's GTK bindings (`python3-gi` and GTK's introspection files, which most desktops have) the
 wizard is a setup window: Welcome, License, Options, Installing (with a progress bar and a short log) and Finished, where
-**Open Inkwell PDF now** starts the app. The Options page asks who the install is for (just you, or everyone on
-the computer), whether Inkwell becomes your default PDF app, and whether to put a shortcut on your desktop. It only
+**Open Morax now** starts the app. The Options page asks who the install is for (just you, or everyone on
+the computer), whether Morax becomes your default PDF app, and whether to put a shortcut on your desktop. It only
 offers what works on your system, and explains what doesn't. Steps that need administrator rights still go
 through your system's own password dialog (`pkexec`); the window never sees your password.
 
 Without the GTK bindings, or with `--no-gui`, the wizard uses dialog windows when your desktop has `zenity`, a text
 interface (`whiptail`) in a terminal, or plain questions otherwise. It asks how to install:
 
-- **As a system package (.deb)**, on Debian, Ubuntu, Mint and Pop!_OS. apt installs it into `/opt/Inkwell PDF`,
+- **As a system package (.deb)**, on Debian, Ubuntu, Mint and Pop!_OS. apt installs it into `/opt/Morax`,
   sets up Chromium's sandbox helper, and on Ubuntu 24.04 and later adds an AppArmor profile so the app can use
   its sandbox. Needs your password.
-- **Just for me**: the AppImage, in `~/.local/opt/inkwell-pdf`, with a menu entry and icons. No password. Not
+- **Just for me**: the AppImage, in `~/.local/opt/morax`, with a menu entry and icons. No password. Not
   available on Ubuntu 24.04 and later (see below).
-- **For everyone**: the AppImage in `/opt/inkwell-pdf`. Needs your password.
+- **For everyone**: the AppImage in `/opt/morax`. Needs your password.
 
-At the end it offers to make Inkwell your default PDF app and to open it.
+At the end it offers to make Morax your default PDF app and to open it.
 
 From a copy of this repository you can run the same wizard: `bash installer/linux/install.sh`. It uses a build in
 `./dist` if there is one, and otherwise downloads the latest release and checks it against `SHA256SUMS` (it
@@ -60,9 +60,9 @@ same way.
 | `--uninstall` | remove everything the installer added, and put back your previous default PDF app |
 
 **Ubuntu 24.04 and later.** These releases only let a program use unprivileged user namespaces when an AppArmor
-profile allows it, and Inkwell's security sandbox (Chromium's) needs them. The .deb brings its own profile. For an
-AppImage installed for everyone, the wizard explains this and offers to add a profile that covers only Inkwell's
-program file (`/etc/apparmor.d/inkwell-pdf-appimage`). It doesn't add one for an install in your home folder,
+profile allows it, and Morax's security sandbox (Chromium's) needs them. The .deb brings its own profile. For an
+AppImage installed for everyone, the wizard explains this and offers to add a profile that covers only Morax's
+program file (`/etc/apparmor.d/morax-appimage`). It doesn't add one for an install in your home folder,
 because anything running as you could replace that program file; there it asks you to choose the .deb or an
 install for everyone instead. It never turns the sandbox off.
 
@@ -80,39 +80,39 @@ the AppImage instead, so you don't need to install anything.
 ### Installing a package yourself
 
 ```sh
-sudo apt install ./inkwell-pdf_<version>_amd64.deb     # Debian, Ubuntu, Mint, Pop!_OS
-sudo apt remove inkwell-pdf                            # to uninstall
+sudo apt install ./morax_<version>_amd64.deb     # Debian, Ubuntu, Mint, Pop!_OS
+sudo apt remove morax                            # to uninstall
 ```
 
 Use `apt install ./file.deb` rather than `dpkg -i`: apt pulls in the dependencies.
 
-You can also run the AppImage directly (`chmod +x Inkwell-PDF-x86_64.AppImage`, then start it). It needs
+You can also run the AppImage directly (`chmod +x Morax-x86_64.AppImage`, then start it). It needs
 `libfuse2` (`libfuse2t64` on Ubuntu 24.04 and later), and on Ubuntu 24.04 and later it needs an AppArmor profile
 for its sandbox, which a directly started AppImage doesn't have. The wizard handles both.
 
-To make Inkwell the default PDF app later: `xdg-mime default inkwell-pdf.desktop application/pdf`.
+To make Morax the default PDF app later: `xdg-mime default morax.desktop application/pdf`.
 
 ## Windows
 
-Run `Inkwell-PDF-Setup.exe`. The setup wizard welcomes you, shows the license, asks whether to install just for you
+Run `Morax-Setup.exe`. The setup wizard welcomes you, shows the license, asks whether to install just for you
 or for everyone on the computer (everyone needs administrator approval), and where. It adds Start-menu and desktop
-shortcuts and registers Inkwell as an app that opens PDF files.
+shortcuts and registers Morax as an app that opens PDF files.
 
-**Previews of PDFs.** File Explorer shows no picture of a PDF's first page unless an app provides one. Inkwell's
+**Previews of PDFs.** File Explorer shows no picture of a PDF's first page unless an app provides one. Morax's
 installer adds a small thumbnail handler (`resources\inkwell-thumbnails.dll`) that draws the first page with
-Windows' own PDF renderer. It is registered for Inkwell's file type only, so you see the previews once Inkwell is
+Windows' own PDF renderer. It is registered for Morax's file type only, so you see the previews once Morax is
 your default PDF app, and other PDF apps' previews are left alone. Explorer keeps thumbnails in a cache, so files
 it has already shown may keep their old icon for a while. Uninstalling removes the handler.
 
-Windows doesn't let an installer make itself the default PDF app. On the last page, tick **Make Inkwell PDF my
-default PDF app** to open Settings > Default apps, then choose Inkwell PDF for `.pdf`.
+Windows doesn't let an installer make itself the default PDF app. On the last page, tick **Make Morax my
+default PDF app** to open Settings > Default apps, then choose Morax for `.pdf`.
 
 The installer isn't code-signed yet, so SmartScreen may say "Windows protected your PC". Choose **More info**,
 then **Run anyway**. Uninstall from Settings > Apps > Installed apps.
 
 ### The PowerShell installer
 
-`installer/windows/install.ps1` downloads the latest `Inkwell-PDF-Setup.exe` and `SHA256SUMS`, refuses to go on
+`installer/windows/install.ps1` downloads the latest `Morax-Setup.exe` and `SHA256SUMS`, refuses to go on
 if the checksum doesn't match, and then starts the installer:
 
 ```powershell
@@ -141,7 +141,7 @@ sha256sum --ignore-missing -c SHA256SUMS        # Linux, in the folder with the 
 ```
 
 ```powershell
-(Get-FileHash .\Inkwell-PDF-Setup.exe -Algorithm SHA256).Hash   # compare with the line in SHA256SUMS
+(Get-FileHash .\Morax-Setup.exe -Algorithm SHA256).Hash   # compare with the line in SHA256SUMS
 ```
 
 ## Building the packages
@@ -149,8 +149,8 @@ sha256sum --ignore-missing -c SHA256SUMS        # Linux, in the folder with the 
 ```sh
 npm ci                  # also fills src/vendor: pdf.js, pdf-lib, fonts, text recognition, the spelling checker and
                         # the translation engine (its language models are downloaded by the app when first needed)
-npm run dist:linux      # dist/: the AppImage, the .deb and Inkwell-PDF-Setup-x86_64.run
-npm run dist:win        # dist/Inkwell-PDF-Setup.exe (on Windows; on Linux electron-builder needs Wine)
+npm run dist:linux      # dist/: the AppImage, the .deb and Morax-Setup-x86_64.run
+npm run dist:win        # dist/Morax-Setup.exe (on Windows; on Linux electron-builder needs Wine)
 npm run dist            # the packages for the system you're on
 npm run smoke           # starts the app hidden and checks the protocol, CSP, text recognition, translation
                         # and bridge

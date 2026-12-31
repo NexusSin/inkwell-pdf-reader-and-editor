@@ -1,6 +1,6 @@
-# Inkwell PDF features
+# Morax features
 
-Everything Inkwell PDF can do, grouped as in the app. Unless a line says otherwise, a feature works the same in the
+Everything Morax can do, grouped as in the app. Unless a line says otherwise, a feature works the same in the
 Linux and Windows apps. Everything runs on your computer; nothing is uploaded.
 
 ## Opening and viewing
@@ -8,7 +8,7 @@ Linux and Windows apps. Everything runs on your computer; nothing is uploaded.
 - **Open** PDFs from the home screen, File > Open, drag and drop, or your file manager's "Open with". Recent files
   are on the home screen and under File > Open Recent. Each document opens in its own window.
 - **Password-protected PDFs** ask for their password.
-- **"No changes" PDFs:** some exports to PDF open without a password but forbid changes. Inkwell lets you edit,
+- **"No changes" PDFs:** some exports to PDF open without a password but forbid changes. Morax lets you edit,
   save and translate them once you confirm the document is yours, and saving keeps the original protection.
 - **Page layouts:** single page, scrolling, two pages side by side (with or without scrolling), and a cover page
   followed by spreads.
@@ -79,13 +79,13 @@ Press E and click a paragraph: every line you can change is outlined.
   - centred on the same axis, set to the same right edge, justified, or from the same left edge and indents;
   - at the same size, colour and line spacing;
   - bold and italic words stay so.
-- **Fonts:** the document's own font when it has the letters you type. Otherwise Inkwell uses the same font
+- **Fonts:** the document's own font when it has the letters you type. Otherwise Morax uses the same font
   installed on your computer, then a font of the same design or size, and a standard font only as a last resort.
-- **Longer text wraps** within the paragraph. If it would run into what is below, Inkwell asks you, and only
+- **Longer text wraps** within the paragraph. If it would run into what is below, Morax asks you, and only
   **Shrink to fit** makes it smaller. Undo takes an edit back exactly.
 - **Text inside pages taken from another PDF** (for example a LaTeX cover page or a header repeated on every page)
   can be changed; only the copy you clicked changes.
-- **Scanned pages:** Inkwell can recognise their text on your computer, then you edit it. Recognition covers
+- **Scanned pages:** Morax can recognise their text on your computer, then you edit it. Recognition covers
   English, French, German, Spanish, Italian, Chinese and Russian; choose which in Preferences.
 - **Whiteout** covers content with the colour of the paper. To remove content for good, use **Redact**.
 

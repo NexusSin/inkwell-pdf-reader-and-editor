@@ -1,37 +1,37 @@
 #!/usr/bin/env bash
-# Inkwell PDF installer for Linux (x86_64).
+# Morax installer for Linux (x86_64).
 #
 #   bash installer/linux/install.sh            install, with a wizard (a GTK window from wizard.py; otherwise
 #                                              zenity, whiptail, or plain prompts)
 #   bash installer/linux/install.sh --help     all options
 #
-# Where the app comes from, in this order: the files packed into Inkwell-PDF-Setup-x86_64.run; a build in
+# Where the app comes from, in this order: the files packed into Morax-Setup-x86_64.run; a build in
 # ./dist next to this repository; with --from-source, a fresh build (npm ci && npm run dist:linux); otherwise
 # the latest GitHub release, checked against its SHA256SUMS. On Debian, Ubuntu, Mint and Pop!_OS it installs
-# the .deb through apt; elsewhere it installs the AppImage into ~/.local/opt/inkwell-pdf (or /opt with --system).
+# the .deb through apt; elsewhere it installs the AppImage into ~/.local/opt/morax (or /opt with --system).
 set -Eeuo pipefail
 
-readonly APP_NAME="Inkwell PDF"
-readonly DESKTOP_ID="inkwell-pdf.desktop"
-readonly PKG="inkwell-pdf"
+readonly APP_NAME="Morax"
+readonly DESKTOP_ID="morax.desktop"
+readonly PKG="morax"
 readonly REPO="NexusSin/inkwell-pdf-reader-and-editor"
 readonly RELEASE_URL="https://github.com/${REPO}/releases/latest/download"
-readonly APPIMAGE_NAME="Inkwell-PDF-x86_64.AppImage"
-readonly DEB_REGEX='^inkwell-pdf_[0-9A-Za-z.+~-]+_amd64\.deb$'
+readonly APPIMAGE_NAME="Morax-x86_64.AppImage"
+readonly DEB_REGEX='^morax_[0-9A-Za-z.+~-]+_amd64\.deb$'
 readonly ICON_SIZES=(16 24 32 48 64 128 256 512)
 
 SCRIPT_DIR=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 REPO_ROOT=$(cd -- "$SCRIPT_DIR/../.." && pwd)
 DATA_HOME=${XDG_DATA_HOME:-$HOME/.local/share}
-STATE_DIR="$DATA_HOME/inkwell-pdf-installer"
+STATE_DIR="$DATA_HOME/morax-installer"
 STATE_FILE="$STATE_DIR/state"
 
 OPT_YES=0 OPT_UNINSTALL=0 OPT_FROM_SOURCE=0 OPT_SYSTEM=0 OPT_APPIMAGE=0 OPT_DRY_RUN=0 OPT_SKIP_APPARMOR=0
-OPT_DEFAULT=ask          # ask | yes | no: make Inkwell the default PDF viewer
+OPT_DEFAULT=ask          # ask | yes | no: make Morax the default PDF viewer
 OPT_SHORTCUT=0 OPT_NO_GUI=0
 OPT_MACHINE=0 OPT_PROBE=0 # for wizard.py: --machine-progress (no questions, progress as lines) and --probe
 ORIG_ARGS=("$@")         # handed to wizard.py, which runs this script again with them
-THUMBNAILER_SRC="$SCRIPT_DIR/inkwell-pdf.thumbnailer"
+THUMBNAILER_SRC="$SCRIPT_DIR/morax.thumbnailer"
 PAYLOAD_DIR=""            # set by the .run stub with --payload-dir, after checks (never from the environment)
 UI=plain                 # zenity | whiptail | plain | none (--yes)
 ROOT_TOOL=""             # none (already root) | pkexec | sudo
@@ -60,7 +60,7 @@ Usage: bash install.sh [options]
       --dry-run         print what would be done, change nothing
   -h, --help            show this help
 
-Without --from-source the app comes from Inkwell-PDF-Setup-x86_64.run when the installer runs from it, then
+Without --from-source the app comes from Morax-Setup-x86_64.run when the installer runs from it, then
 from ./dist next to this repository, then from the latest release on GitHub (checked against SHA256SUMS).
 EOF
 }
@@ -281,20 +281,20 @@ user_tag() { local u; u=$(id -un); printf '%s' "${u//[^A-Za-z0-9_-]/_}"; }
 # Paths for an AppImage install, by scope.
 set_scope_paths() {  # user | system
   if [[ $1 == system ]]; then
-    PREFIX=/opt/inkwell-pdf
+    PREFIX=/opt/morax
     APPS_DIR=/usr/local/share/applications
     ICONS_DIR=/usr/local/share/icons/hicolor
-    BIN_LINK=/usr/local/bin/inkwell-pdf
+    BIN_LINK=/usr/local/bin/morax
     THUMBNAILERS_DIR=/usr/local/share/thumbnailers
-    PROFILE_NAME=inkwell-pdf-appimage
+    PROFILE_NAME=morax-appimage
     WHO=root
   else
-    PREFIX="$HOME/.local/opt/inkwell-pdf"
+    PREFIX="$HOME/.local/opt/morax"
     APPS_DIR="$DATA_HOME/applications"
     ICONS_DIR="$DATA_HOME/icons/hicolor"
-    BIN_LINK="$HOME/.local/bin/inkwell-pdf"
+    BIN_LINK="$HOME/.local/bin/morax"
     THUMBNAILERS_DIR="$DATA_HOME/thumbnailers"
-    PROFILE_NAME="inkwell-pdf-appimage-$(user_tag)"
+    PROFILE_NAME="morax-appimage-$(user_tag)"
     WHO=user
   fi
   PROFILE_FILE="/etc/apparmor.d/$PROFILE_NAME"
@@ -417,15 +417,15 @@ fetch() {  # url output
   else die "Downloading needs curl or wget. Install one of them, or build a package first (npm run dist:linux)."; fi
 }
 
-newest_deb_in() {  # dir -> prints the newest inkwell-pdf_*_amd64.deb name in it
+newest_deb_in() {  # dir -> prints the newest morax_*_amd64.deb name in it
   local d=$1 f
   local -a names=()
-  for f in "$d"/inkwell-pdf_*_amd64.deb; do [[ -f $f ]] && names+=("$(basename -- "$f")"); done
+  for f in "$d"/morax_*_amd64.deb; do [[ -f $f ]] && names+=("$(basename -- "$f")"); done
   (( ${#names[@]} )) || return 1
   printf '%s\n' "${names[@]}" | sort -V | tail -n 1
 }
 
-is_repo() { [[ -f "$REPO_ROOT/package.json" ]] && grep -q '"name": "inkwell-pdf"' "$REPO_ROOT/package.json"; }
+is_repo() { [[ -f "$REPO_ROOT/package.json" ]] && grep -q '"name": "morax"' "$REPO_ROOT/package.json"; }
 
 dist_has_package() {
   is_repo || return 1
@@ -437,7 +437,7 @@ choose_source() {
   if [[ -n $PAYLOAD_DIR ]]; then
     SOURCE_KIND=payload SOURCE_DIR=$PAYLOAD_DIR
   elif (( OPT_FROM_SOURCE )); then
-    is_repo || die "--from-source needs the installer to run from a copy of the Inkwell repository."
+    is_repo || die "--from-source needs the installer to run from a copy of the Morax repository."
     SOURCE_KIND=build SOURCE_DIR="$REPO_ROOT/dist"
   elif dist_has_package; then
     SOURCE_KIND=dist SOURCE_DIR="$REPO_ROOT/dist"
@@ -466,7 +466,7 @@ prepare_files() {
       else (cd -- "$REPO_ROOT" && npm ci && npm run dist:linux) >>"$LOG" 2>&1 || die "The build failed."; fi ;;
     download)
       if (( OPT_DRY_RUN )); then
-        if [[ $MODE == deb ]]; then APP_FILE="$SOURCE_DIR/inkwell-pdf_LATEST_amd64.deb"; else APP_FILE="$SOURCE_DIR/$APPIMAGE_NAME"; fi
+        if [[ $MODE == deb ]]; then APP_FILE="$SOURCE_DIR/morax_LATEST_amd64.deb"; else APP_FILE="$SOURCE_DIR/$APPIMAGE_NAME"; fi
         printf '[dry run] would download %s/SHA256SUMS and %s, and refuse it on a checksum mismatch\n' "$RELEASE_URL" "$(basename -- "$APP_FILE")"
         APP_SHA="<sha256-of-the-download>"
         return 0
@@ -481,9 +481,9 @@ prepare_files() {
       name=$(awk '{ f = $2; sub(/^\*/, "", f); print f }' "$SOURCE_DIR/SHA256SUMS" | grep -E "$DEB_REGEX" | sort -V | tail -n 1 || true)
       [[ -n $name ]] || die "The latest release lists no .deb package in its SHA256SUMS."
     elif (( OPT_DRY_RUN )) && [[ $SOURCE_KIND == build ]]; then
-      name=$(newest_deb_in "$SOURCE_DIR" || echo "inkwell-pdf_VERSION_amd64.deb")
+      name=$(newest_deb_in "$SOURCE_DIR" || echo "morax_VERSION_amd64.deb")
     else
-      name=$(newest_deb_in "$SOURCE_DIR") || die "No inkwell-pdf_*_amd64.deb in $SOURCE_DIR."
+      name=$(newest_deb_in "$SOURCE_DIR") || die "No morax_*_amd64.deb in $SOURCE_DIR."
     fi
     [[ $name =~ $DEB_REGEX ]] || die "Unexpected package name: $name"
   else
@@ -533,12 +533,12 @@ GenericName=PDF Reader and Editor
 Comment=Read, fill in, mark up and sign PDFs
 Exec=${exec} %U
 TryExec=$1
-Icon=inkwell-pdf
+Icon=morax
 Terminal=false
 Categories=Office;
 MimeType=application/pdf;
 Keywords=pdf;reader;viewer;editor;sign;signature;annotate;form;
-StartupWMClass=inkwell-pdf
+StartupWMClass=morax
 StartupNotify=true
 EOF
 }
@@ -552,7 +552,7 @@ launcher_script() {  # extracted(0|1)
 # Starts ${APP_NAME} from the unpacked AppImage. Written by the ${APP_NAME} installer.
 APPDIR='$PREFIX/app'
 export LD_LIBRARY_PATH="\$APPDIR/usr/lib\${LD_LIBRARY_PATH:+:\$LD_LIBRARY_PATH}"
-exec "\$APPDIR/inkwell-pdf" "\$@"
+exec "\$APPDIR/morax" "\$@"
 EOF
   else
     cat <<EOF
@@ -615,14 +615,14 @@ appimage_decide() {  # scope
   log "appimage: scope=$1 extract=$EXTRACT userns=$userns profile=$PROFILE suid=$SUID"
   (( PROFILE )) || return 0
   parser=$(find_tool apparmor_parser) || die "This system restricts user namespaces with AppArmor, but apparmor_parser is missing, so the installer can't allow ${APP_NAME}'s sandbox. Install the .deb package instead, or use --skip-apparmor and allow it yourself."
-  apparmor_profile "$PREFIX/app/inkwell-pdf" >"$WORK/apparmor-profile"
+  apparmor_profile "$PREFIX/app/morax" >"$WORK/apparmor-profile"
   "$parser" --skip-kernel-load --skip-cache --debug "$WORK/apparmor-profile" >/dev/null 2>&1 \
     || die "This version of AppArmor doesn't accept the profile ${APP_NAME} needs (abi 4.0)."
   if (( OPT_YES )); then return 0; fi
   if ! ui_yesno "AppArmor" "This system (Ubuntu 24.04 or later) only lets a program use unprivileged user namespaces when an AppArmor profile allows it. ${APP_NAME}'s security sandbox, which comes from Chromium, needs them, and ${APP_NAME} won't start without its sandbox.
 
 The installer can add a small profile that allows this for ${APP_NAME}'s program file only:
-$PREFIX/app/inkwell-pdf
+$PREFIX/app/morax
 
 This needs your password once. Add the profile?" "Add the profile" "Cancel installation" yes; then
     ui_info "$APP_NAME" "Nothing was installed. You can install the .deb package instead (it brings its own profile), or run the installer again."
@@ -636,7 +636,7 @@ plan_install_appimage() {  # scope; after appimage_decide and prepare_files
   local size src from icons what
   set_scope_paths "$1"
   launcher_script "$EXTRACT" >"$WORK/launcher"
-  desktop_entry "$PREFIX/inkwell-pdf" >"$WORK/$DESKTOP_ID"
+  desktop_entry "$PREFIX/morax" >"$WORK/$DESKTOP_ID"
 
   if [[ $WHO == root ]]; then
     # For everyone: root copies the AppImage into its own folder, checks it again, and unpacks it there, so
@@ -685,35 +685,35 @@ plan_install_appimage() {  # scope; after appimage_decide and prepare_files
     op user rm -rf -- "$PREFIX/app"
   fi
   if [[ $WHO == root ]]; then
-    op_raw root "install -m 755 -- \"\$R/launcher\" $(printf '%q' "$PREFIX/inkwell-pdf")"
+    op_raw root "install -m 755 -- \"\$R/launcher\" $(printf '%q' "$PREFIX/morax")"
     op root mkdir -p -- "$APPS_DIR"
     op_raw root "install -m 644 -- \"\$R/$DESKTOP_ID\" $(printf '%q' "$APPS_DIR/$DESKTOP_ID")"
   else
-    op user install -m 755 -- "$WORK/launcher" "$PREFIX/inkwell-pdf"
+    op user install -m 755 -- "$WORK/launcher" "$PREFIX/morax"
     op user mkdir -p -- "$APPS_DIR"
     op user install -m 644 -- "$WORK/$DESKTOP_ID" "$APPS_DIR/$DESKTOP_ID"
   fi
   for size in "${ICON_SIZES[@]}"; do
     # For root the folder is "$R/..." and expands inside root's script; for you it is a quoted literal path.
-    if [[ $WHO == root ]]; then src="\"\$R\"/squashfs-root/usr/share/icons/hicolor/${size}x${size}/apps/inkwell-pdf.png"
-    else src=$(printf '%q' "$icons/${size}x${size}/apps/inkwell-pdf.png"); fi
-    op_raw "$WHO" "if [ -f $src ]; then mkdir -p -- $(printf '%q' "$ICONS_DIR/${size}x${size}/apps") && install -m 644 -- $src $(printf '%q' "$ICONS_DIR/${size}x${size}/apps/inkwell-pdf.png"); fi"
+    if [[ $WHO == root ]]; then src="\"\$R\"/squashfs-root/usr/share/icons/hicolor/${size}x${size}/apps/morax.png"
+    else src=$(printf '%q' "$icons/${size}x${size}/apps/morax.png"); fi
+    op_raw "$WHO" "if [ -f $src ]; then mkdir -p -- $(printf '%q' "$ICONS_DIR/${size}x${size}/apps") && install -m 644 -- $src $(printf '%q' "$ICONS_DIR/${size}x${size}/apps/morax.png"); fi"
   done
-  # Previews of PDFs in file managers (inkwell-pdf.thumbnailer; the .deb has its own copy in /usr/share/thumbnailers).
+  # Previews of PDFs in file managers (morax.thumbnailer; the .deb has its own copy in /usr/share/thumbnailers).
   if [[ -f $THUMBNAILER_SRC ]]; then
     op "$WHO" mkdir -p -- "$THUMBNAILERS_DIR"
     if [[ $WHO == root ]]; then
-      op_root_text inkwell-pdf.thumbnailer "$(cat -- "$THUMBNAILER_SRC")"
-      op_raw root "install -m 644 -- \"\$R/inkwell-pdf.thumbnailer\" $(printf '%q' "$THUMBNAILERS_DIR/inkwell-pdf.thumbnailer")"
+      op_root_text morax.thumbnailer "$(cat -- "$THUMBNAILER_SRC")"
+      op_raw root "install -m 644 -- \"\$R/morax.thumbnailer\" $(printf '%q' "$THUMBNAILERS_DIR/morax.thumbnailer")"
     else
-      op user install -m 644 -- "$THUMBNAILER_SRC" "$THUMBNAILERS_DIR/inkwell-pdf.thumbnailer"
+      op user install -m 644 -- "$THUMBNAILER_SRC" "$THUMBNAILERS_DIR/morax.thumbnailer"
     fi
   else
-    log "no inkwell-pdf.thumbnailer next to the installer, so no PDF previews in file managers"
+    log "no morax.thumbnailer next to the installer, so no PDF previews in file managers"
   fi
-  if [[ ! -e $BIN_LINK && ! -L $BIN_LINK ]] || [[ $(readlink -- "$BIN_LINK" 2>/dev/null || true) == "$PREFIX/inkwell-pdf" ]]; then
+  if [[ ! -e $BIN_LINK && ! -L $BIN_LINK ]] || [[ $(readlink -- "$BIN_LINK" 2>/dev/null || true) == "$PREFIX/morax" ]]; then
     op "$WHO" mkdir -p -- "$(dirname -- "$BIN_LINK")"
-    op "$WHO" ln -sfn -- "$PREFIX/inkwell-pdf" "$BIN_LINK"
+    op "$WHO" ln -sfn -- "$PREFIX/morax" "$BIN_LINK"
   fi
   op_raw "$WHO" "update-desktop-database -q $(printf '%q' "$APPS_DIR") 2>/dev/null || true"
   op_raw "$WHO" "touch $(printf '%q' "$ICONS_DIR"); gtk-update-icon-cache -q -t -f $(printf '%q' "$ICONS_DIR") 2>/dev/null || true"
@@ -727,7 +727,7 @@ plan_install_appimage() {  # scope; after appimage_decide and prepare_files
     # root unpacked (appimage_decide refuses this for a home-folder install), and never through a symlink.
     op_raw root "p=$(printf '%q' "$PREFIX/app/chrome-sandbox"); if [ -f \"\$p\" ] && [ ! -L \"\$p\" ]; then chown root:root -- \"\$p\" && chmod 4755 -- \"\$p\"; else echo 'chrome-sandbox is missing or a link' >&2; exit 3; fi"
   fi
-  EXEC_PATH="$PREFIX/inkwell-pdf"
+  EXEC_PATH="$PREFIX/morax"
 }
 
 # ---------- uninstall (also used to replace an install of the other kind) ----------
@@ -738,14 +738,14 @@ plan_remove_appimage() {  # scope
   op "$WHO" rm -rf -- "$PREFIX"
   op "$WHO" rm -f -- "$APPS_DIR/$DESKTOP_ID"
   for size in "${ICON_SIZES[@]}"; do
-    op "$WHO" rm -f -- "$ICONS_DIR/${size}x${size}/apps/inkwell-pdf.png"
+    op "$WHO" rm -f -- "$ICONS_DIR/${size}x${size}/apps/morax.png"
     # The size folders go too, if nothing else is in them.
     op_raw "$WHO" "rmdir -- $(printf '%q %q' "$ICONS_DIR/${size}x${size}/apps" "$ICONS_DIR/${size}x${size}") 2>/dev/null || true"
   done
-  op "$WHO" rm -f -- "$THUMBNAILERS_DIR/inkwell-pdf.thumbnailer"
+  op "$WHO" rm -f -- "$THUMBNAILERS_DIR/morax.thumbnailer"
   op_raw "$WHO" "rmdir -- $(printf '%q' "$THUMBNAILERS_DIR") 2>/dev/null || true"
   if [[ $1 == user ]]; then op_raw user "rmdir -- $(printf '%q' "$HOME/.local/opt") 2>/dev/null || true"; fi
-  if [[ -L $BIN_LINK && $(readlink -- "$BIN_LINK") == "$PREFIX/inkwell-pdf" ]]; then op "$WHO" rm -f -- "$BIN_LINK"; fi
+  if [[ -L $BIN_LINK && $(readlink -- "$BIN_LINK") == "$PREFIX/morax" ]]; then op "$WHO" rm -f -- "$BIN_LINK"; fi
   op_raw "$WHO" "update-desktop-database -q $(printf '%q' "$APPS_DIR") 2>/dev/null || true"
   op_raw "$WHO" "gtk-update-icon-cache -q -t -f $(printf '%q' "$ICONS_DIR") 2>/dev/null || true"
   if [[ -e $PROFILE_FILE ]]; then
@@ -754,15 +754,53 @@ plan_remove_appimage() {  # scope
   fi
 }
 
+# Inkwell PDF, this app's name up to 1.4.0: whatever kind of install of it is here goes, as Morax replaces it (its
+# .deb, its AppImage in your home folder or in /opt, with their menu entries, icons, thumbnailers, commands and
+# AppArmor profiles, as its own uninstall removed them). Where it was the default PDF app, Morax becomes it; where it
+# had a desktop shortcut, Morax gets one. Its settings move over when Morax first starts (electron/migrate.js).
+readonly OLD_ID=inkwell-pdf OLD_DESKTOP=inkwell-pdf.desktop
+plan_remove_inkwell() {
+  local scope prefix apps icons bin thumbs profile who size sc
+  for scope in user system; do
+    if [[ $scope == user ]]; then
+      prefix="$HOME/.local/opt/$OLD_ID" apps="$DATA_HOME/applications" icons="$DATA_HOME/icons/hicolor"
+      bin="$HOME/.local/bin/$OLD_ID" thumbs="$DATA_HOME/thumbnailers" profile="/etc/apparmor.d/$OLD_ID-appimage-$(user_tag)" who=user
+    else
+      prefix="/opt/$OLD_ID" apps=/usr/local/share/applications icons=/usr/local/share/icons/hicolor
+      bin="/usr/local/bin/$OLD_ID" thumbs=/usr/local/share/thumbnailers profile="/etc/apparmor.d/$OLD_ID-appimage" who=root
+    fi
+    [[ -e $prefix || -e "$apps/$OLD_DESKTOP" ]] || continue
+    FOUND+=("Inkwell PDF (the AppImage install in $prefix)")
+    op "$who" rm -rf -- "$prefix"
+    op "$who" rm -f -- "$apps/$OLD_DESKTOP" "$thumbs/$OLD_ID.thumbnailer"
+    for size in "${ICON_SIZES[@]}"; do op "$who" rm -f -- "$icons/${size}x${size}/apps/$OLD_ID.png"; done
+    if [[ -L $bin && $(readlink -- "$bin") == "$prefix/$OLD_ID" ]]; then op "$who" rm -f -- "$bin"; fi
+    if [[ -e $profile ]]; then
+      op_raw root "apparmor_parser -R $(printf '%q' "$profile") 2>/dev/null || true"
+      op root rm -f -- "$profile"
+    fi
+  done
+  if have dpkg-query && dpkg-query -W -f='${Status}' "$OLD_ID" 2>/dev/null | grep -q 'install ok installed'; then
+    FOUND+=("Inkwell PDF (the $OLD_ID package)"); op_raw root "export DEBIAN_FRONTEND=noninteractive"; op root apt-get remove -y "$OLD_ID"
+  fi
+  # (its desktop shortcut, from its installer's own record, and that installer's record)
+  sc=$(awk -F= '$1 == "desktop_shortcut" { sub(/^[^=]*=/, ""); print; exit }' "$DATA_HOME/$OLD_ID-installer/state" 2>/dev/null || true)
+  if [[ -n $sc && $(basename -- "$sc") == "$OLD_DESKTOP" && -f $sc && ! -L $sc ]]; then op user rm -f -- "$sc"; OPT_SHORTCUT=1; fi
+  if [[ -d "$DATA_HOME/$OLD_ID-installer" ]]; then op user rm -rf -- "$DATA_HOME/$OLD_ID-installer"; fi
+  if [[ $OPT_DEFAULT == ask ]] && have xdg-mime && [[ $(xdg-mime query default application/pdf 2>/dev/null) == "$OLD_DESKTOP" ]]; then OPT_DEFAULT=yes; fi
+  return 0
+}
+
 # What is installed now, as words for the wizard, and the steps to remove it.
 plan_remove_all() {  # except-kind (deb | user | system | "")
   local except=$1
   FOUND=()
-  if [[ $except != user && -e "$HOME/.local/opt/inkwell-pdf" ]]; then
-    FOUND+=("the AppImage install in $HOME/.local/opt/inkwell-pdf"); plan_remove_appimage user
+  plan_remove_inkwell
+  if [[ $except != user && -e "$HOME/.local/opt/morax" ]]; then
+    FOUND+=("the AppImage install in $HOME/.local/opt/morax"); plan_remove_appimage user
   fi
-  if [[ $except != system && -e /opt/inkwell-pdf ]]; then
-    FOUND+=("the AppImage install in /opt/inkwell-pdf"); plan_remove_appimage system
+  if [[ $except != system && -e /opt/morax ]]; then
+    FOUND+=("the AppImage install in /opt/morax"); plan_remove_appimage system
   fi
   if [[ $except != deb ]] && have dpkg-query && deb_installed; then
     FOUND+=("the $PKG package"); op_raw root "export DEBIAN_FRONTEND=noninteractive"; op root apt-get remove -y "$PKG"
@@ -775,8 +813,8 @@ installed_kind() {
   local -a kinds=()
   local k last
   if have dpkg-query && deb_installed; then kinds+=(deb); fi
-  if [[ -e /opt/inkwell-pdf ]]; then kinds+=(system); fi
-  if [[ -e "$HOME/.local/opt/inkwell-pdf" ]]; then kinds+=(user); fi
+  if [[ -e /opt/morax ]]; then kinds+=(system); fi
+  if [[ -e "$HOME/.local/opt/morax" ]]; then kinds+=(user); fi
   (( ${#kinds[@]} )) || return 0
   case "$(state_get mode)/$(state_get scope)" in
     deb/*) last=deb ;;
@@ -803,7 +841,7 @@ write_state() {  # key=value...
 
 # The app that opens PDF files now, as a desktop file name. GIO's answer comes first: it is the one the desktop goes
 # by. xdg-mime 1.2 is only the fallback: it skips an entry whose Exec line starts with a quoted path that has a space
-# in it, as the .deb's "/opt/Inkwell PDF/inkwell-pdf" does, and names the next app instead.
+# in it, as the .deb's "/opt/Morax/morax" does, and names the next app instead.
 default_pdf_app() {
   local out
   if have gio && out=$(LC_ALL=C gio mime application/pdf 2>/dev/null); then
@@ -814,7 +852,7 @@ default_pdf_app() {
   if have xdg-mime; then xdg-mime query default application/pdf 2>/dev/null || true; fi
 }
 
-# Puts back the PDF app that was the default before, or drops Inkwell from mimeapps.list.
+# Puts back the PDF app that was the default before, or drops Morax from mimeapps.list.
 restore_default_viewer() {
   local prev current conf
   have xdg-mime || return 0
@@ -827,7 +865,7 @@ restore_default_viewer() {
   else
     conf="${XDG_CONFIG_HOME:-$HOME/.config}/mimeapps.list"
     if [[ -f $conf ]]; then
-      sed -i -e '/^application\/pdf=/ s/inkwell-pdf\.desktop;\{0,1\}//g' -e '/^application\/pdf=$/d' -- "$conf"
+      sed -i -e '/^application\/pdf=/ s/morax\.desktop;\{0,1\}//g' -e '/^application\/pdf=$/d' -- "$conf"
     fi
   fi
 }
@@ -880,7 +918,7 @@ uninstall() {
   if (( ${#FOUND[@]} )); then
     ui_yesno "Uninstall ${APP_NAME}" "This removes:
 $(printf -- '- %s\n' "${FOUND[@]}")
-Your saved signatures and recent files (in ~/.config/Inkwell PDF) are kept." "Uninstall" "Cancel" yes || exit 0
+Your saved signatures and recent files (in ~/.config/Morax) are kept." "Uninstall" "Cancel" yes || exit 0
   fi
   if (( ${#ROOT_OPS[@]} )) && (( ! OPT_DRY_RUN )); then pick_root_tool; fi
   restore_default_viewer
@@ -890,7 +928,7 @@ Your saved signatures and recent files (in ~/.config/Inkwell PDF) are kept." "Un
   run_steps
   progress_end
   if (( OPT_DRY_RUN )); then printf '\n[dry run] nothing was changed.\n'; exit 0; fi
-  ui_info "$APP_NAME" "${APP_NAME} has been removed. Your settings, saved signatures and recent files are still in ~/.config/Inkwell PDF; delete that folder too if you want them gone."
+  ui_info "$APP_NAME" "${APP_NAME} has been removed. Your settings, saved signatures and recent files are still in ~/.config/Morax; delete that folder too if you want them gone."
 }
 
 # ---------- install ----------
@@ -958,9 +996,9 @@ The app comes ${origin}."
 
   # 3. Confirm.
   case "$MODE/$scope" in
-    deb/system) summary="${APP_NAME} will be installed as a system package for everyone (apt puts it in /opt/Inkwell PDF)." ;;
-    appimage/user) summary="${APP_NAME} will be installed just for you, in $HOME/.local/opt/inkwell-pdf." ;;
-    appimage/system) summary="${APP_NAME} will be installed for everyone, in /opt/inkwell-pdf." ;;
+    deb/system) summary="${APP_NAME} will be installed as a system package for everyone (apt puts it in /opt/Morax)." ;;
+    appimage/user) summary="${APP_NAME} will be installed just for you, in $HOME/.local/opt/morax." ;;
+    appimage/system) summary="${APP_NAME} will be installed for everyone, in /opt/morax." ;;
   esac
   summary+=$'\n\n'"It comes $(source_text)."
   if (( ${#FOUND[@]} )); then summary+=$'\n\n'"This replaces $(printf '%s; ' "${FOUND[@]}" | sed 's/; $//')."; fi
@@ -979,7 +1017,7 @@ The app comes ${origin}."
   if [[ $MODE == deb ]]; then
     progress 60 "Installing the package with apt…"
     plan_install_deb
-    EXEC_PATH="/opt/Inkwell PDF/inkwell-pdf"
+    EXEC_PATH="/opt/Morax/morax"
   else
     plan_install_appimage "$scope"
     progress 70 "Copying ${APP_NAME} into place…"
@@ -1035,7 +1073,7 @@ one_if() { if "$@"; then echo 1; else echo 0; fi; }
 probe() {
   local version="" deb kind=deb userns user_ok=1
   if [[ -n $PAYLOAD_DIR ]] && deb=$(newest_deb_in "$PAYLOAD_DIR"); then
-    version=${deb#inkwell-pdf_}; version=${version%_amd64.deb}
+    version=${deb#morax_}; version=${version%_amd64.deb}
   elif is_repo; then
     version=$(sed -n 's/^  "version": "\([^"]*\)".*/\1/p' "$REPO_ROOT/package.json" | head -n 1)
   fi

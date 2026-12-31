@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# Inkwell PDF setup wizard for Linux: a setup window in front of install.sh.
+# Morax setup wizard for Linux: a setup window in front of install.sh.
 #
 # install.sh starts it on desktops that have Python's GTK bindings (GTK 4, or GTK 3 where 4 is missing) and passes on
 # its own options. The pages are the classic ones: Welcome, License, Options, Installing, Finished. It asks install.sh
@@ -14,7 +14,7 @@ import sys
 import threading
 
 UNAVAILABLE = 3
-APP = 'Inkwell PDF'
+APP = 'Morax'
 HERE = os.path.dirname(os.path.abspath(__file__))
 INSTALL_SH = os.path.join(HERE, 'install.sh')
 BASH = shutil.which('bash') or '/bin/bash'
@@ -100,7 +100,7 @@ class Wizard:
         win.set_default_size(680, -1)
         win.set_resizable(False)
         if self.v4:
-            win.set_icon_name('inkwell-pdf')
+            win.set_icon_name('morax')
             win.connect('close-request', lambda *_: self.on_close())
         else:
             if ICON:
@@ -309,7 +309,7 @@ class Wizard:
         return bar
 
     # Welcome and Finished have the tall picture down the left; the other pages a header band, as in the classic
-    # setup wizards (and in Inkwell's Windows installer).
+    # setup wizards (and in Morax's Windows installer).
     def outer_page(self, name):
         page = self.hbox()
         panel = self.css_class(self.vbox(), 'wizard-panel')
@@ -444,7 +444,7 @@ class Wizard:
         elif not me_ok:
             me_note = ("Not on this system: without user namespaces the app's sandbox needs a helper that root "
                        'owns.')
-        where = 'As a system package (.deb), with apt' if deb else 'In /opt/inkwell-pdf'
+        where = 'As a system package (.deb), with apt' if deb else 'In /opt/morax'
         if not all_ok:
             all_note = f'{where}. Needs pkexec (PolicyKit), which this system does not have.'
         elif is_root:
@@ -470,7 +470,7 @@ class Wizard:
         self.add(body, self.margins(self.Gtk.Separator(orientation=self.Gtk.Orientation.HORIZONTAL), 4, 0, 2, 0))
         current = f.get('default_pdf_app', '')
         self.make_default = self.check(f'Make {APP} my _default app for PDF files')
-        if current == 'inkwell-pdf.desktop':
+        if current == 'morax.desktop':
             self.make_default.set_active(True)
             self.make_default.set_sensitive(False)
             note = 'It already is.'
@@ -515,7 +515,7 @@ class Wizard:
     def update_options(self):
         if self.no_choice:
             self.previews.set_text('Neither way of installing works on this system from a window. '
-                                   'Run the installer in a terminal instead: sh Inkwell-PDF-Setup-x86_64.run --no-gui')
+                                   'Run the installer in a terminal instead: sh Morax-Setup-x86_64.run --no-gui')
             self.next_btn.set_sensitive(False)
             return
         # The .deb brings poppler-utils with it (a Recommends); other installs use it if it is there.
@@ -706,7 +706,7 @@ def main():
         from gi.repository import Gdk, GdkPixbuf, Gio, GLib
     except (ImportError, ValueError):
         return UNAVAILABLE
-    GLib.set_prgname('inkwell-pdf-setup')
+    GLib.set_prgname('morax-setup')
     GLib.set_application_name(f'{APP} Setup')
     # PyGObject initialises GTK on import; without a display there is nothing to draw on.
     if Gdk.Display.get_default() is None:

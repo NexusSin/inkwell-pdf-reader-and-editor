@@ -26,7 +26,7 @@ const LANG = /^[a-z]{2,3}(-[A-Z][a-z]{3})?$/;
 const DICT_HOST = 'registry.npmjs.org';
 const DICT_PATHS = new Set(Object.values(DICTS.langs).map(d => d.path));   // (exactly these files, nothing else there)
 const DICT_DONE = 'dict.json';
-const USER_AGENT = 'Inkwell-PDF';   // names the program, not the person
+const USER_AGENT = 'Morax';   // names the program, not the person
 const STALL_TIMEOUT = 60000;        // a download goes on as long as data keeps coming
 const DONE = 'pair.json';           // written last: a folder without it is not a model
 const TMP = '.download-';
@@ -35,7 +35,7 @@ const TMP = '.download-';
 class ModelError extends Error {
   constructor(message, extra = {}) { super(message); Object.assign(this, extra); }
 }
-const OFFLINE = "Inkwell couldn't reach Mozilla's server. Check the internet connection and try again.";
+const OFFLINE = "Morax couldn't reach Mozilla's server. Check the internet connection and try again.";
 const MISMATCH = "A downloaded file doesn't match its checksum, so it was deleted. Try again later.";
 const reasonOf = err => (err instanceof ModelError ? err.message : 'Something went wrong with the download. Try again later.');
 
@@ -105,9 +105,9 @@ function modelsSession() {
 
 function netMessage(err, site = "Mozilla's server") {
   const m = String(err?.message ?? err);
-  if (/ERR_(CERT|SSL)/.test(m)) return `The connection to ${site} couldn't be verified, so Inkwell stopped. Try again later.`;
-  if (/ERR_(BLOCKED|TOO_MANY_REDIRECTS)|redirect/i.test(m)) return 'The download was sent somewhere else, so Inkwell stopped it.';
-  return site === "Mozilla's server" ? OFFLINE : `Inkwell couldn't reach ${site}. Check the internet connection and try again.`;
+  if (/ERR_(CERT|SSL)/.test(m)) return `The connection to ${site} couldn't be verified, so Morax stopped. Try again later.`;
+  if (/ERR_(BLOCKED|TOO_MANY_REDIRECTS)|redirect/i.test(m)) return 'The download was sent somewhere else, so Morax stopped it.';
+  return site === "Mozilla's server" ? OFFLINE : `Morax couldn't reach ${site}. Check the internet connection and try again.`;
 }
 const header = (res, name) => { const v = res.headers?.[name]; return Array.isArray(v) ? v[0] : v; };
 
@@ -200,7 +200,7 @@ async function remove(lang) {
   }
 }
 
-// Folders that a download stopped half-way (Inkwell closed, the computer went off) left behind.
+// Folders that a download stopped half-way (Morax closed, the computer went off) left behind.
 async function sweep() {
   for (const name of await fsp.readdir(cacheRoot()).catch(() => [])) {
     if (name.startsWith(TMP)) await fsp.rm(path.join(cacheRoot(), name), { recursive: true, force: true }).catch(() => {});
@@ -217,7 +217,7 @@ function fetchFile(url, file, f, me, onBytes) {
   return new Promise((resolve, reject) => {
     // (a dictionary comes from the npm registry, a model from Mozilla: the messages name the one asked)
     const site = f.package ? 'the npm registry' : "Mozilla's server";
-    if (!allowedUrl(url)) { reject(new ModelError(`That address is not ${f.package ? "the npm registry's" : "Mozilla's"}, so Inkwell did not ask it.`)); return; }
+    if (!allowedUrl(url)) { reject(new ModelError(`That address is not ${f.package ? "the npm registry's" : "Mozilla's"}, so Morax did not ask it.`)); return; }
     const hash = crypto.createHash('sha256');
     let req = null, out = null, done = false, stall = null, received = 0, sentAt = 0;
     const finish = err => {
@@ -244,14 +244,14 @@ function fetchFile(url, file, f, me, onBytes) {
       if (done) return;
       if (res.statusCode !== 200) {
         finish(new ModelError(res.statusCode === 404 || res.statusCode === 410
-          ? `${f.package ? 'The npm registry no longer has this dictionary' : "Mozilla's server no longer has this model"}. A newer version of Inkwell knows where to find it.`
+          ? `${f.package ? 'The npm registry no longer has this dictionary' : "Mozilla's server no longer has this model"}. A newer version of Morax knows where to find it.`
           : `${site[0].toUpperCase() + site.slice(1)} answered with an error (${res.statusCode}). Try again later.`));
         return;
       }
       const declared = Number(header(res, 'content-length'));
       if (Number.isSafeInteger(declared) && declared > 0 && declared !== f.size) { finish(new ModelError(MISMATCH)); return; }
       out = fs.createWriteStream(file, { flags: 'wx', mode: 0o600 });
-      out.on('error', err => finish(new ModelError(err.code === 'ENOSPC' ? "There isn't enough free space for the model." : "Inkwell couldn't save the model.")));
+      out.on('error', err => finish(new ModelError(err.code === 'ENOSPC' ? "There isn't enough free space for the model." : "Morax couldn't save the model.")));
       res.on('data', chunk => {
         if (done) return;
         received += chunk.length;

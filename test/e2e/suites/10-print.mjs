@@ -1,4 +1,4 @@
-// Print: Inkwell's options dialog, then the edited document rendered to page images for the host's print dialog.
+// Print: Morax's options dialog, then the edited document rendered to page images for the host's print dialog.
 import { claudeDesktopApp } from '../mocks.mjs';
 import { sleep } from '../harness.mjs';
 

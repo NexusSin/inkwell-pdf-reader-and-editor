@@ -40,7 +40,7 @@ export async function run(b, t) {
   await waitFor(`!!document.querySelector(${q(CARD)})`, 10000);
   t.ok('translate: the tile opens the panel and closes All tools', await panelOpen() && await ev(`document.querySelector('#toolsPanel').hidden`));
 
-  // ---- the first time French is needed: the question, in Inkwell's own dialog
+  // ---- the first time French is needed: the question, in Morax's own dialog
   const ask = await ev(`(() => { const c = document.querySelector(${q(CARD)}); return { title: c.querySelector('h2').textContent, text: c.querySelector('.upd-body').innerText,
     buttons: [...c.querySelectorAll('.sheet-foot .btn')].map(x => x.textContent), dialog: c.getAttribute('role') === 'dialog' && c.getAttribute('aria-modal') === 'true' }; })()`);
   t.ok('translate: French asks before its one-time download, with its size', ask.title === 'Download French?' && /^French translation needs a one-time download of about 24 MB\. Download\?/.test(ask.text)

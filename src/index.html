@@ -2,10 +2,10 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<title>Inkwell PDF</title>
+<title>Morax</title>
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="claude:viewport-fit-sides" content="cover">
-<!-- As a claude.ai artifact, Inkwell is installable from the Claude desktop app and needs no desktop permissions. -->
+<!-- As a claude.ai artifact, Morax is installable from the Claude desktop app and needs no desktop permissions. -->
 <script type="application/json" id="claude-artifacts-manifest">{"permissions": []}</script>
 <link rel="stylesheet" href="vendor/fonts/fonts.css">
 <link rel="stylesheet" href="styles.css">
@@ -96,7 +96,7 @@
 
 <div class="app" id="app">
   <claude-header class="topbar">
-    <div class="brand"><svg class="logo" viewBox="0 0 1024 1024" aria-hidden="true"><defs><linearGradient id="lg-tile" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#2B4BD2"/><stop offset="1" stop-color="#132270"/></linearGradient><linearGradient id="lg-nib" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#FFD873"/><stop offset="1" stop-color="#E9A72A"/></linearGradient><linearGradient id="lg-ink" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#3D63F0"/><stop offset="1" stop-color="#1D36A8"/></linearGradient></defs><rect x="48" y="48" width="928" height="928" rx="212" fill="url(#lg-tile)"/><path d="M212 760Q212 824 276 824H748Q812 824 812 760L784 572Q772 474 684 452L614 436V394H410V436L340 452Q252 474 240 572Z" fill="#F7F9FF"/><path d="M262 646C340 612 420 676 512 644C604 612 684 676 762 646L776 754Q778 784 748 784H276Q246 784 248 754Z" fill="url(#lg-ink)"/><g transform="translate(548 404) rotate(34)"><path d="M0 0C-34-62-80-146-80-206L-64-318H64L80-206C80-146 34-62 0 0Z" fill="url(#lg-nib)" stroke="#1A2C8F" stroke-width="20" stroke-linejoin="round"/><path d="M0-24V-176" stroke="#8A5A00" stroke-width="13" stroke-linecap="round" fill="none"/><circle cx="0" cy="-196" r="19" fill="#8A5A00"/></g><rect x="378" y="350" width="268" height="58" rx="22" fill="#F7F9FF" stroke="#1A2C8F" stroke-width="14"/></svg><span class="mark">Inkwell</span></div>
+    <div class="brand"><svg class="logo" viewBox="0 0 1024 1024" aria-hidden="true"><defs><linearGradient id="lg-tile" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#2B4BD2"/><stop offset="1" stop-color="#132270"/></linearGradient><linearGradient id="lg-nib" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#FFD873"/><stop offset="1" stop-color="#E9A72A"/></linearGradient><linearGradient id="lg-ink" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#3D63F0"/><stop offset="1" stop-color="#1D36A8"/></linearGradient></defs><rect x="48" y="48" width="928" height="928" rx="212" fill="url(#lg-tile)"/><path d="M212 760Q212 824 276 824H748Q812 824 812 760L784 572Q772 474 684 452L614 436V394H410V436L340 452Q252 474 240 572Z" fill="#F7F9FF"/><path d="M262 646C340 612 420 676 512 644C604 612 684 676 762 646L776 754Q778 784 748 784H276Q246 784 248 754Z" fill="url(#lg-ink)"/><g transform="translate(548 404) rotate(34)"><path d="M0 0C-34-62-80-146-80-206L-64-318H64L80-206C80-146 34-62 0 0Z" fill="url(#lg-nib)" stroke="#1A2C8F" stroke-width="20" stroke-linejoin="round"/><path d="M0-24V-176" stroke="#8A5A00" stroke-width="13" stroke-linecap="round" fill="none"/><circle cx="0" cy="-196" r="19" fill="#8A5A00"/></g><rect x="378" y="350" width="268" height="58" rx="22" fill="#F7F9FF" stroke="#1A2C8F" stroke-width="14"/></svg><span class="mark">Morax</span></div>
     <nav class="menubar" id="menubar" aria-label="Application menu" hidden></nav>
     <div class="file">
       <span class="file-name" id="fileName">No document</span>
@@ -112,7 +112,7 @@
       <button class="btn icon" id="btnMore" type="button" aria-label="More: view, document and app options" aria-haspopup="menu" title="View, document and app options"><svg class="i"><use href="#i-more"/></svg></button>
       <button class="btn icon" id="btnComments" type="button" aria-label="Comments" aria-pressed="false" title="Comments list (Ctrl+Shift+C)"><svg class="i"><use href="#i-comments"/></svg></button>
     </div>
-    <button class="btn outline hasl" id="btnApp" type="button" hidden title="Install Inkwell as a desktop app" aria-label="Install as app"><svg class="i"><use href="#i-desktop"/></svg><span class="lbl">Install app</span></button>
+    <button class="btn outline hasl" id="btnApp" type="button" hidden title="Install Morax as a desktop app" aria-label="Install as app"><svg class="i"><use href="#i-desktop"/></svg><span class="lbl">Install app</span></button>
     <button class="btn outline hasl" id="btnOpen" type="button" title="Open a PDF (Ctrl+O)" aria-label="Open a PDF"><svg class="i"><use href="#i-open"/></svg><span class="lbl">Open</span></button>
     <button class="btn outline hasl" id="btnPrint" type="button" hidden title="Print (Ctrl+P)" aria-label="Print"><svg class="i"><use href="#i-print"/></svg><span class="lbl">Print</span></button>
     <button class="btn primary hasl" id="btnSave" type="button" title="Save a copy with your changes (Ctrl+S)" aria-label="Save PDF"><svg class="i"><use href="#i-save"/></svg><span class="lbl">Save PDF</span></button>
@@ -328,7 +328,7 @@
       <label class="upload-drop" id="uploadDrop"><input type="file" id="sigFile" accept="image/*" hidden><span id="uploadText">Choose a photo or scan of your signature</span></label>
       <label class="check mt10"><input type="checkbox" id="sigKnockout" checked>Remove the white background</label>
     </section>
-    <p class="fine">Inkwell adds your signature to the page as an image, the way fill-and-sign tools do. It is not a certificate-based digital signature.</p>
+    <p class="fine">Morax adds your signature to the page as an image, the way fill-and-sign tools do. It is not a certificate-based digital signature.</p>
     <div class="sheet-foot">
       <label class="check"><input type="checkbox" id="sigRemember" checked>Remember on this device</label>
       <div class="spacer"></div>

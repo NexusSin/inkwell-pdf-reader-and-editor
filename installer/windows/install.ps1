@@ -1,11 +1,11 @@
 <#
 .SYNOPSIS
-  Downloads the latest Inkwell PDF installer for Windows, checks it, and runs it.
+  Downloads the latest Morax installer for Windows, checks it, and runs it.
 
 .DESCRIPTION
-  Fetches Inkwell-PDF-Setup.exe and SHA256SUMS from the latest GitHub release, refuses to go on unless the
+  Fetches Morax-Setup.exe and SHA256SUMS from the latest GitHub release, refuses to go on unless the
   installer's SHA-256 matches, then starts the installer. The installer itself is the wizard: it asks whether
-  to install for you or for everyone, where to install, and offers to make Inkwell your default PDF app.
+  to install for you or for everyone, where to install, and offers to make Morax your default PDF app.
 
 .PARAMETER Silent
   Install without the wizard (/S): just for you, in the default folder.
@@ -29,7 +29,7 @@ $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'   # Invoke-WebRequest is many times faster without its progress bar
 
 $Base = 'https://github.com/NexusSin/inkwell-pdf-reader-and-editor/releases/latest/download'
-$SetupName = 'Inkwell-PDF-Setup.exe'
+$SetupName = 'Morax-Setup.exe'
 
 # Windows PowerShell 5.1 may still default to TLS 1.0; GitHub needs 1.2 or later.
 if ($PSVersionTable.PSVersion.Major -lt 6) {
@@ -37,10 +37,10 @@ if ($PSVersionTable.PSVersion.Major -lt 6) {
 }
 
 if (-not [Environment]::Is64BitOperatingSystem) {
-  throw 'Inkwell PDF needs 64-bit Windows.'
+  throw 'Morax needs 64-bit Windows.'
 }
 
-$Work = Join-Path ([IO.Path]::GetTempPath()) ('inkwell-pdf-' + [Guid]::NewGuid().ToString('N'))
+$Work = Join-Path ([IO.Path]::GetTempPath()) ('morax-' + [Guid]::NewGuid().ToString('N'))
 New-Item -ItemType Directory -Path $Work | Out-Null
 try {
   $Sums = Join-Path $Work 'SHA256SUMS'
@@ -83,7 +83,7 @@ try {
   if ($Process.ExitCode -ne 0) {
     throw "The installer stopped with exit code $($Process.ExitCode)."
   }
-  Write-Host 'Inkwell PDF is installed. Find it in the Start menu.'
+  Write-Host 'Morax is installed. Find it in the Start menu.'
 }
 finally {
   Remove-Item -LiteralPath $Work -Recurse -Force -ErrorAction SilentlyContinue

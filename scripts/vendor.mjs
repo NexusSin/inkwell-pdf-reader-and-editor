@@ -99,7 +99,7 @@ as packaged in @tesseract.js-data 1.0.0 (MIT), https://github.com/naptha/tessdat
 // Translation: Bergamot (Marian in WebAssembly) as Firefox ships it, run by src/translate-worker.js. Only the engine is
 // copied here; the desktop app downloads each language's model when it is first needed (electron/translation.js).
 const berg = join(out, 'bergamot');
-const engine = await fetchBergamot(berg, process.env.INKWELL_MODEL_CACHE || join(nm, '.cache', 'inkwell'));
+const engine = await fetchBergamot(berg, process.env.MORAX_MODEL_CACHE || join(nm, '.cache', 'inkwell'));
 cpSync(need(join(root, 'licenses', 'MPL-2.0.txt')), join(berg, 'LICENSE'));
 cpSync(need(join(root, 'licenses', 'third-party', 'protobuf-LICENSE.txt')), join(berg, 'LICENSE.protobuf'));
 cpSync(need(join(root, 'licenses', 'Apache-2.0.txt')), join(berg, 'LICENSE.apache-2.0'));

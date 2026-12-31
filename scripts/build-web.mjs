@@ -1,4 +1,4 @@
-// Builds the single-file web edition (dist-web/inkwell.html): the same app, with pdf.js, pdf-lib and the fonts
+// Builds the single-file web edition (dist-web/morax.html): the same app, with pdf.js, pdf-lib and the fonts
 // loaded from public CDNs instead of src/vendor. This is the file published as the claude.ai artifact.
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
@@ -54,5 +54,5 @@ const page = [
 ].join('\n');
 
 mkdirSync(join(root, 'dist-web'), { recursive: true });
-writeFileSync(join(root, 'dist-web', 'inkwell.html'), page);
-console.log(`build-web: wrote dist-web/inkwell.html (${(page.length / 1024).toFixed(0)} KB)`);
+writeFileSync(join(root, 'dist-web', 'morax.html'), page);
+console.log(`build-web: wrote dist-web/morax.html (${(page.length / 1024).toFixed(0)} KB)`);

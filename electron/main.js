@@ -1,5 +1,5 @@
 'use strict';
-// Inkwell's main process: windows, the app:// protocol, native file dialogs, recent files and the menu.
+// Morax's main process: windows, the app:// protocol, native file dialogs, recent files and the menu.
 // The page talks to it only through the bridge in preload.js (docs/ARCHITECTURE.md).
 const { app, BrowserWindow, Menu, dialog, ipcMain, nativeTheme, screen, session, shell } = require('electron');
 const crypto = require('node:crypto');
@@ -14,6 +14,7 @@ const updater = require('./updater');
 const translation = require('./translation');
 const typeset = require('./typeset');
 const fonts = require('./fonts');
+const migrate = require('./migrate');
 
 const SMOKE = process.env.INKWELL_SMOKE_TEST === '1' || process.argv.includes('--smoke-test');
 const APP_ID = 'io.github.nexussin.inkwell';
@@ -51,6 +52,15 @@ if (SMOKE) {
   smokeDir = fs.mkdtempSync(path.join(os.tmpdir(), 'inkwell-smoke-'));
   fs.writeFileSync(path.join(smokeDir, MARK), '');
   app.setPath('userData', smokeDir);
+}
+
+// Inkwell PDF, this app's name up to 1.4.0: its settings, saved signatures and stamps, recent files and downloaded
+// translation models move to Morax's folder on the first start, before anything opens that folder (migrate.js). The
+// first window says so, once.
+let migratedFrom = null;
+if (!SMOKE) {
+  try { const from = migrate.oldUserData(app.getPath('appData')); if (migrate.moveUserData({ from, to: app.getPath('userData') })) migratedFrom = from; }
+  catch (err) { console.error('migrate:', err.message); }
 }
 
 // ---------- files and fileIds ----------
@@ -115,7 +125,7 @@ const pathOf = id => (typeof id === 'string' ? idToPath.get(id) ?? null : null);
 
 async function readOpened(id) {
   const p = pathOf(id);
-  if (!p) throw new Error('Inkwell does not know this file.');
+  if (!p) throw new Error('Morax does not know this file.');
   const name = path.basename(p);
   const st = await fsp.stat(p).catch(() => null);
   if (!st || !st.isFile()) throw new Error(`"${name}" is no longer available. It may have been moved or deleted.`);
@@ -203,13 +213,13 @@ function fsMessage(err, target) {
   const where = path.dirname(target);
   switch (err?.code) {
     case 'EACCES':
-    case 'EPERM': return `Inkwell can't write "${name}". Check that you can change files in ${where} and that no other program has the file open.`;
+    case 'EPERM': return `Morax can't write "${name}". Check that you can change files in ${where} and that no other program has the file open.`;
     case 'EBUSY': return `"${name}" is in use by another program. Close it there and try again.`;
     case 'ENOSPC': return `There isn't enough free space to save "${name}".`;
     case 'EROFS': return `${where} is read-only.`;
     case 'ENOENT': return `The folder ${where} no longer exists.`;
     case 'EISDIR': return `"${name}" is a folder, not a file.`;
-    default: return `Inkwell couldn't save "${name}": ${err?.message ?? err}`;
+    default: return `Morax couldn't save "${name}": ${err?.message ?? err}`;
   }
 }
 
@@ -448,7 +458,7 @@ function onRendererGone(win, details) {
     defaultId: 0,
     cancelId: 1,
     noLink: true,
-    message: 'Inkwell stopped working in this window.',
+    message: 'Morax stopped working in this window.',
     detail: 'Changes that were not saved are lost. Reload to open the document again from disk.',
   }).then(({ response }) => {
     if (win.isDestroyed()) return;
@@ -545,7 +555,7 @@ async function saveDocument(win, st, req) {
   }
   const known = req.fileId != null ? pathOf(req.fileId) : null;
   if (req.fileId != null && !known) {
-    return { status: 'error', message: 'Inkwell does not know this file. Use Save As to choose where to save it.' };
+    return { status: 'error', message: 'Morax does not know this file. Use Save As to choose where to save it.' };
   }
   let target = known && !req.saveAs && /\.pdf$/i.test(known) ? known : null;
   // Saving over a file this window wasn't given (by the command line, its open dialog, a drop or its own Save
@@ -687,7 +697,7 @@ async function installUpdate(st) {
       if (!r.canceled) installFailedAt = Date.now();
       return { ok: false, canceled: !!r.canceled, reason: r.reason };
     }
-    // A moment for the page to show that the update is in, then Inkwell quits (the Windows installer takes over) or
+    // A moment for the page to show that the update is in, then Morax quits (the Windows installer takes over) or
     // starts again as the new version. Its card covers the page while it installs, so the document can't change after
     // the page asked about it.
     setTimeout(() => finishUpdate(r.relaunch), r.how === 'windows' ? 800 : 1500);
@@ -724,7 +734,7 @@ function trustedState(event) {
 function handle(channel, fn) {
   ipcMain.handle(channel, (event, ...args) => {
     const st = trustedState(event);
-    if (!st) throw new Error('Blocked: this request did not come from the Inkwell page.');
+    if (!st) throw new Error('Blocked: this request did not come from the Morax page.');
     return fn(st.win, st, ...args);
   });
 }
@@ -749,6 +759,7 @@ function onSync(channel, fn) {
 }
 
 function registerIpc() {
+  handle('inkwell:migrated', () => { const was = migratedFrom; migratedFrom = null; return was ? 'Your settings from Inkwell PDF were moved to Morax' : null; });
   handle('inkwell:ready', async (_win, st) => {
     if (st.readyCalled) return [];
     st.readyCalled = true;
@@ -795,7 +806,7 @@ function registerIpc() {
   handle('inkwell:recent-list', () => recentItems());
   handle('inkwell:recent-open', async (_win, _st, fileId) => {
     const p = pathOf(fileId);
-    if (!p) throw new Error('Inkwell does not know this file.');
+    if (!p) throw new Error('Morax does not know this file.');
     if (!isPdfFile(p)) {
       recentRemove(p);
       throw new Error(`"${path.basename(p)}" is no longer available. It may have been moved or deleted.`);
@@ -817,7 +828,7 @@ function registerIpc() {
   handle('inkwell:print', win => new Promise(resolve => {
     win.webContents.print({ silent: false, printBackground: true }, success => resolve(!!success));
   }));
-  // Inkwell's own printer choice. The system print dialog does not open on some Linux desktops (Wayland), so the
+  // Morax's own printer choice. The system print dialog does not open on some Linux desktops (Wayland), so the
   // page lists the printers itself and sends the job straight to the one picked.
   // The page's own menu bar: the native menu's items as plain data, and running the one picked (by its position) as
   // the native menu would, so both stay one menu (menu.js).
@@ -862,7 +873,7 @@ function registerIpc() {
   // Updates: the page asks and shows the steps; this process talks to GitHub, checks the file and installs it.
   handle('inkwell:update-check', async (_win, _st, opts) => {
     const { startup } = updater.checkOptions(opts);
-    // The quiet check when Inkwell opens runs once a session, for the first window, and never in the smoke test.
+    // The quiet check when Morax opens runs once a session, for the first window, and never in the smoke test.
     if (startup && (startupChecked || SMOKE)) return { available: false, current: app.getVersion(), skipped: true };
     if (startup) startupChecked = true;
     if (lastCheck && Date.now() - lastCheck.at < 60000) return lastCheck.info;
@@ -875,7 +886,7 @@ function registerIpc() {
     if (extra.some(a => a !== undefined)) throw new Error('Bad update request.');
     const how = detectUpdateInstall();
     if (!how.kind) return { ok: false, reason: how.reason };
-    return updater.download({ kind: how.kind, onProgress: p => sendUpdateProgress(win, p) });
+    return updater.download({ kind: how.kind, pkg: how.package ?? null, onProgress: p => sendUpdateProgress(win, p) });
   });
   on('inkwell:update-cancel', () => updater.cancel());
   handle('inkwell:update-install', async (_win, st, ...extra) => {
@@ -1020,6 +1031,8 @@ if (!primary) {
   });
 
   app.whenReady().then(async () => {
+    // (Linux: Morax as the default PDF app where Inkwell was, and an old "just for me" install's leftovers gone)
+    if (!SMOKE && app.isPackaged && process.platform === 'linux') migrate.linuxDesktop().then(d => { if (d.length) console.log('migrate:', d.join(', ')); }).catch(() => {});
     if (process.platform === 'win32') app.setAppUserModelId(APP_ID);
     appProtocol.registerHandler();
     secureSession(session.defaultSession);

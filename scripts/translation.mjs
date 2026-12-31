@@ -3,7 +3,7 @@
 // The engine is Bergamot, Mozilla's port of the Marian translation engine to WebAssembly, exactly as Firefox runs it:
 // the JavaScript glue from Firefox's source tree and the .wasm that Firefox downloads from Mozilla's Remote Settings,
 // both at a fixed version and checked against the SHA-256 below. vendor.mjs copies them into src/vendor/bergamot.
-// Downloads are kept in a cache outside src/ (node_modules/.cache/inkwell, or INKWELL_MODEL_CACHE), named by their
+// Downloads are kept in a cache outside src/ (node_modules/.cache/inkwell, or MORAX_MODEL_CACHE), named by their
 // hash, so a second `npm run vendor` reads them from there.
 //
 // The language models are never bundled. The desktop app downloads one the first time a language is needed
@@ -62,7 +62,7 @@ export async function download(url, to, size, sha) {
   throw new Error(`Could not download ${url}: ${last?.message ?? last}`);
 }
 
-export const MODEL_CACHE = process.env.INKWELL_MODEL_CACHE || join(root, 'node_modules', '.cache', 'inkwell');
+export const MODEL_CACHE = process.env.MORAX_MODEL_CACHE || join(root, 'node_modules', '.cache', 'inkwell');
 export const MODELS_FILE = join(root, 'electron', 'translation-models.json');
 
 // Firefox's mozilla-firefox/firefox commit of 29 January 2026: the glue for bergamot-translator v0.6.0
@@ -180,7 +180,7 @@ async function update() {
     };
   }
   const manifest = {
-    about: 'Firefox Translations models (MPL-2.0) that Inkwell may download, pinned with their SHA-256. Written by scripts/translation.mjs --update; read by electron/translation.js.',
+    about: 'Firefox Translations models (MPL-2.0) that Morax may download, pinned with their SHA-256. Written by scripts/translation.mjs --update; read by electron/translation.js.',
     source: SETTINGS.replace(/\/changeset.*$/, ''),
     updated: new Date().toISOString().slice(0, 10),
     engine: BERGAMOT_VERSION,

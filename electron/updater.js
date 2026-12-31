@@ -3,7 +3,7 @@
 // app (v1.4.0 over 1.3.0) is an update. check() asks GitHub for the latest release; download() fetches the installer
 // for this kind of install and checks it against the release's SHA256SUMS; install() checks it again and puts it in
 // place. The page only shows the steps; it never sees a URL it could change or a file path.
-// This is the only code in Inkwell that uses the network, through a session of its own: the windows' session refuses
+// This is the only code in Morax that uses the network, through a session of its own: the windows' session refuses
 // everything that is not app:// (main.js, secureSession), and this one only reaches GitHub, over HTTPS.
 const { app, net, session } = require('electron');
 const { spawn } = require('node:child_process');
@@ -13,12 +13,16 @@ const fsp = fs.promises;
 const path = require('node:path');
 
 const REPO = 'NexusSin/inkwell-pdf-reader-and-editor';
+// The repository's name after its rename to "morax": GitHub redirects the old path's API, pages and downloads to the
+// new one, so both are this repository's, for the release's files and their redirects alike.
+const REPOS = [REPO, 'NexusSin/morax'];
 const LATEST_URL = `https://api.github.com/repos/${REPO}/releases/latest`;
 const RELEASES_PAGE = `https://github.com/${REPO}/releases/latest`;
-const DOWNLOAD_PATH = `/${REPO}/releases/download/`;
+const DOWNLOAD_PATHS = REPOS.map(r => `/${r}/releases/download/`);
+const isDownload = p => DOWNLOAD_PATHS.some(d => p.startsWith(d));
 // github.com answers a release download with a redirect to one of its file hosts.
 const FILE_HOSTS = new Set(['github.com', 'objects.githubusercontent.com', 'release-assets.githubusercontent.com', 'github-releases.githubusercontent.com']);
-const USER_AGENT = 'Inkwell-PDF-updater';   // GitHub's API needs one; it names the program, not the person
+const USER_AGENT = 'Morax-updater';   // GitHub's API needs one; it names the program, not the person
 const MAX_RELEASE_JSON = 2 * 1024 * 1024;
 const MAX_SUMS = 64 * 1024;
 const MAX_ASSET = 1024 * 1024 * 1024;       // the AppImage is about 250 MB; anything near this is not ours
@@ -27,8 +31,12 @@ const ANSWER_TIMEOUT = 20000;               // the release and SHA256SUMS: the w
 const STALL_TIMEOUT = 60000;                // an installer: as long as data keeps coming
 const DIR_PREFIX = 'inkwell-update-';
 const MARKER = '.inkwell-update';
-const DEB_DIR = '/opt/Inkwell PDF';
-const DEB_LIST = '/var/lib/dpkg/info/inkwell-pdf.list';
+const DEB_DIR = '/opt/Morax';
+const DEB_LIST = '/var/lib/dpkg/info/morax.list';
+// A 1.4.0 .deb updated by its own updater keeps the package name inkwell-pdf (that updater may not remove a package,
+// so it installs Morax as an upgrade of that one, release.yml): it is updated the same way while the release carries
+// that file, and the morax package replaces it once installed by hand or by the setup wizard.
+const OLD_DEB_LIST = '/var/lib/dpkg/info/inkwell-pdf.list';
 const PKEXEC = '/usr/bin/pkexec';
 const APT_GET = '/usr/bin/apt-get';
 
@@ -36,10 +44,10 @@ const APT_GET = '/usr/bin/apt-get';
 class UpdateError extends Error {
   constructor(message, extra = {}) { super(message); Object.assign(this, extra); }
 }
-const OFFLINE = "Inkwell couldn't reach GitHub. Check the internet connection and try again.";
-const UNREADABLE = "GitHub sent an answer Inkwell couldn't read. Try again later.";
+const OFFLINE = "Morax couldn't reach GitHub. Check the internet connection and try again.";
+const UNREADABLE = "GitHub sent an answer Morax couldn't read. Try again later.";
 const MISMATCH = "The download doesn't match the checksum published with the release, so it was deleted. Nothing was installed.";
-const TOO_BIG = 'The download is larger than GitHub said it would be, so Inkwell stopped it. Nothing was installed.';
+const TOO_BIG = 'The download is larger than GitHub said it would be, so Morax stopped it. Nothing was installed.';
 const BUSY = 'An update is already being downloaded or installed.';
 const reasonOf = err => (err instanceof UpdateError ? err.message : 'Something went wrong with the update. Try again later.');
 
@@ -91,8 +99,8 @@ function allowedUrl(url, kind, override = overrideUrl()) {
   if (override && u.origin === override.origin) return true;
   if (u.protocol !== 'https:' || u.port) return false;
   if (kind === 'api') return u.hostname === 'api.github.com';
-  if (kind === 'asset') return u.hostname === 'github.com' && u.pathname.startsWith(DOWNLOAD_PATH);
-  if (kind === 'redirect') return u.hostname === 'github.com' ? u.pathname.startsWith(DOWNLOAD_PATH) : FILE_HOSTS.has(u.hostname);
+  if (kind === 'asset') return u.hostname === 'github.com' && isDownload(u.pathname);
+  if (kind === 'redirect') return u.hostname === 'github.com' ? isDownload(u.pathname) : FILE_HOSTS.has(u.hostname);
   return false;
 }
 
@@ -101,7 +109,7 @@ function releasePage(url, override = overrideUrl()) {
   let u;
   try { u = new URL(url); } catch { return RELEASES_PAGE; }
   if (override && u.origin === override.origin) return u.href;
-  return u.protocol === 'https:' && !u.port && u.hostname === 'github.com' && u.pathname.startsWith(`/${REPO}/releases`) ? u.href : RELEASES_PAGE;
+  return u.protocol === 'https:' && !u.port && u.hostname === 'github.com' && REPOS.some(r => u.pathname.startsWith(`/${r}/releases`)) ? u.href : RELEASES_PAGE;
 }
 
 let updSession = null;
@@ -123,14 +131,14 @@ function updatesSession() {
 
 function netMessage(err) {
   const m = String(err?.message ?? err);
-  if (/ERR_(CERT|SSL)/.test(m)) return "The connection to GitHub couldn't be verified, so Inkwell stopped. Try again later.";
-  if (/ERR_BLOCKED/.test(m)) return 'The download was sent somewhere other than GitHub, so Inkwell stopped it.';
+  if (/ERR_(CERT|SSL)/.test(m)) return "The connection to GitHub couldn't be verified, so Morax stopped. Try again later.";
+  if (/ERR_BLOCKED/.test(m)) return 'The download was sent somewhere other than GitHub, so Morax stopped it.';
   return OFFLINE;
 }
 
 function statusMessage(status, what) {
   if (status === 403 || status === 429) return 'GitHub is limiting how often it can be asked. Try again in an hour.';
-  if (status === 404) return what === 'release' ? 'No published version of Inkwell PDF was found on GitHub.' : 'GitHub no longer has that file. Check for updates again.';
+  if (status === 404) return what === 'release' ? 'No published version of Morax was found on GitHub.' : 'GitHub no longer has that file. Check for updates again.';
   return `GitHub answered with an error (${status}). Try again later.`;
 }
 
@@ -140,7 +148,7 @@ const header = (res, name) => { const v = res.headers?.[name]; return Array.isAr
 // at most five, only to addresses allowedUrl() accepts as `hop`. job.abort stops it while it waits.
 function request(url, { first, hop, headers = {}, job, timeout = ANSWER_TIMEOUT }) {
   return new Promise((resolve, reject) => {
-    if (!allowedUrl(url, first)) { reject(new UpdateError('That address is not on GitHub, so Inkwell did not ask it.')); return; }
+    if (!allowedUrl(url, first)) { reject(new UpdateError('That address is not on GitHub, so Morax did not ask it.')); return; }
     let req;
     try {
       req = net.request({ method: 'GET', url, session: updatesSession(), redirect: 'manual', credentials: 'omit', useSessionCookies: false, cache: 'no-store' });
@@ -156,7 +164,7 @@ function request(url, { first, hop, headers = {}, job, timeout = ANSWER_TIMEOUT 
     const timer = setTimeout(() => fail(new UpdateError('GitHub took too long to answer. Try again later.')), timeout);
     if (job) job.abort = () => fail(new UpdateError('Stopped.', { canceled: true }));
     req.on('redirect', (_status, _method, to) => {
-      if (++redirects > 5 || !allowedUrl(to, hop)) { fail(new UpdateError('The download was sent somewhere other than GitHub, so Inkwell stopped it.')); return; }
+      if (++redirects > 5 || !allowedUrl(to, hop)) { fail(new UpdateError('The download was sent somewhere other than GitHub, so Morax stopped it.')); return; }
       req.followRedirect();
     });
     req.on('response', res => finish(resolve, { res, req }));
@@ -207,11 +215,11 @@ function plainNotes(body) {
   return t;
 }
 
-// The parts of GitHub's answer Inkwell uses, checked: it is data from the network.
+// The parts of GitHub's answer Morax uses, checked: it is data from the network.
 function parseRelease(json, override = overrideUrl()) {
   if (!json || typeof json !== 'object' || Array.isArray(json)) throw new UpdateError(UNREADABLE);
   const v = parseVersion(json.tag_name);
-  if (!v) throw new UpdateError("The newest release on GitHub has no version number Inkwell understands.");
+  if (!v) throw new UpdateError("The newest release on GitHub has no version number Morax understands.");
   const published = typeof json.published_at === 'string' && !Number.isNaN(Date.parse(json.published_at)) ? new Date(json.published_at).toISOString() : '';
   const assets = (Array.isArray(json.assets) ? json.assets : []).slice(0, 100).flatMap(a => {
     if (!a || typeof a.name !== 'string' || !a.name || a.name.length > 200 || typeof a.browser_download_url !== 'string' || a.browser_download_url.length > 2048) return [];
@@ -244,27 +252,29 @@ function readTextSync(p) {
 }
 
 // How this copy was installed, which decides what an update downloads and how it goes in: 'windows' (the NSIS
-// installer), 'deb' (the package, in /opt/Inkwell PDF), 'appimage' (one file the person can replace), or null with the
+// installer), 'deb' (the package, in /opt/Morax), 'appimage' (one file the person can replace), or null with the
 // reason it can't update itself. The arguments are only there for the smoke test.
 function detectInstall({ platform = process.platform, arch = process.arch, packaged = app.isPackaged, execPath = process.execPath, env = process.env,
   isFile = isFileSync, readText = readTextSync } = {}) {
   const manual = 'Download the new version from the Releases page on GitHub and install it the way you installed this one.';
-  if (!packaged) return { kind: null, reason: 'This copy of Inkwell runs from its source folder. Update it with git pull and npm ci.' };
+  if (!packaged) return { kind: null, reason: 'This copy of Morax runs from its source folder. Update it with git pull and npm ci.' };
   if (arch !== 'x64') return { kind: null, reason: manual };
   if (platform === 'win32') {
     // The installer leaves its uninstaller next to the program; a copy unpacked by hand has none.
-    if (isFile(path.win32.join(path.win32.dirname(execPath), 'Uninstall Inkwell PDF.exe'))) return { kind: 'windows' };
+    if (isFile(path.win32.join(path.win32.dirname(execPath), 'Uninstall Morax.exe'))) return { kind: 'windows' };
     return { kind: null, reason: manual };
   }
   if (platform === 'linux') {
     const img = env.APPIMAGE, dir = env.APPDIR;
     // APPIMAGE counts only while this program runs from inside the mounted image (APPDIR): a value inherited from
-    // another AppImage that started Inkwell must not name the file to replace.
+    // another AppImage that started Morax must not name the file to replace.
     if (typeof img === 'string' && path.isAbsolute(img) && /\.AppImage$/i.test(img) && typeof dir === 'string' && path.isAbsolute(dir)
       && dir !== '/' && execPath.startsWith(path.join(dir, '/')) && isFile(img)) return { kind: 'appimage', target: img };
-    if (path.dirname(execPath) === DEB_DIR && readText(DEB_LIST).split('\n').includes(execPath)) {
+    const owner = path.dirname(execPath) !== DEB_DIR ? null : readText(DEB_LIST).split('\n').includes(execPath) ? 'morax'
+      : readText(OLD_DEB_LIST).split('\n').includes(execPath) ? 'inkwell-pdf' : null;
+    if (owner) {
       if (!isFile(PKEXEC) || !isFile(APT_GET)) return { kind: null, reason: `This system has no pkexec to ask for your password. ${manual}` };
-      return { kind: 'deb' };
+      return owner === 'morax' ? { kind: 'deb' } : { kind: 'deb', package: 'inkwell-pdf' };
     }
     return { kind: null, reason: manual };
   }
@@ -272,10 +282,11 @@ function detectInstall({ platform = process.platform, arch = process.arch, packa
 }
 
 // The release file for each kind of install (.github/workflows/release.yml, electron-builder.yml).
-function assetName(kind, version) {
+function assetName(kind, version, pkg = null) {
   const v = parseVersion(version)?.text;
   if (!v) return null;
-  return { windows: 'Inkwell-PDF-Setup.exe', deb: `inkwell-pdf_${v}_amd64.deb`, appimage: 'Inkwell-PDF-x86_64.AppImage' }[kind] ?? null;
+  if (kind === 'deb' && pkg === 'inkwell-pdf') return `inkwell-pdf_${v}_amd64.deb`;   // (the bridge package, above)
+  return { windows: 'Morax-Setup.exe', deb: `morax_${v}_amd64.deb`, appimage: 'Morax-x86_64.AppImage' }[kind] ?? null;
 }
 
 // The page's options for checkUpdate: nothing, or { startup: true } for the quiet check when the app opens.
@@ -345,7 +356,7 @@ async function saveTo(asset, file, me, onProgress) {
       stall = setTimeout(() => finish(new UpdateError('The download stopped. Check the internet connection and try again.')), STALL_TIMEOUT);
     };
     me.abort = () => finish(new UpdateError('Stopped.', { canceled: true }));
-    out.on('error', err => finish(new UpdateError(err.code === 'ENOSPC' ? "There isn't enough free space for the download." : "Inkwell couldn't save the download in the temp folder.")));
+    out.on('error', err => finish(new UpdateError(err.code === 'ENOSPC' ? "There isn't enough free space for the download." : "Morax couldn't save the download in the temp folder.")));
     res.on('data', chunk => {
       if (done) return;
       received += chunk.length;
@@ -369,19 +380,19 @@ async function saveTo(asset, file, me, onProgress) {
 
 // Downloads this install's file from the release the last check found into a new folder in the temp folder, and
 // keeps it only if its SHA-256 is the one in the release's SHA256SUMS.
-async function download({ kind, onProgress = () => {} }) {
+async function download({ kind, pkg = null, onProgress = () => {} }) {
   if (job) return { ok: false, reason: BUSY };
   const rel = latest;
   if (!rel) return { ok: false, reason: 'There is no newer version to download. Check for updates first.' };
-  const name = assetName(kind, rel.version);
-  if (!name) return { ok: false, reason: "This copy of Inkwell can't update itself." };
+  const name = assetName(kind, rel.version, pkg);
+  if (!name) return { ok: false, reason: "This copy of Morax can't update itself." };
   if (ready && ready.version === rel.version && ready.name === name && isFileSync(ready.file)) return { ok: true, version: rel.version };
   dropReady();
   const asset = rel.assets.find(a => a.name === name);
   const sums = rel.assets.find(a => a.name === 'SHA256SUMS');
-  if (!asset) return { ok: false, reason: `Inkwell PDF ${rel.version} has no ${name} on GitHub yet. Try again later.` };
-  if (!sums) return { ok: false, reason: `Inkwell PDF ${rel.version} was published without SHA256SUMS, so its download can't be checked. Nothing was downloaded.` };
-  if (![asset, sums].every(a => ofRelease(a, rel))) return { ok: false, reason: 'The release lists files from somewhere else, so Inkwell did not download them.' };
+  if (!asset) return { ok: false, reason: `Morax ${rel.version} has no ${name} on GitHub yet. Try again later.` };
+  if (!sums) return { ok: false, reason: `Morax ${rel.version} was published without SHA256SUMS, so its download can't be checked. Nothing was downloaded.` };
+  if (![asset, sums].every(a => ofRelease(a, rel))) return { ok: false, reason: 'The release lists files from somewhere else, so Morax did not download them.' };
   if (asset.size > MAX_ASSET) return { ok: false, reason: TOO_BIG };
   const me = job = { abort: () => {} };
   let dir = null;
@@ -415,7 +426,7 @@ function ofRelease(asset, rel, override = overrideUrl()) {
   if (override && u.origin === override.origin) return true;
   let p;
   try { p = decodeURIComponent(u.pathname); } catch { return false; }
-  return allowedUrl(asset.url, 'asset', override) && p === `${DOWNLOAD_PATH}${rel.tag}/${asset.name}`;
+  return allowedUrl(asset.url, 'asset', override) && DOWNLOAD_PATHS.some(d => p === `${d}${rel.tag}/${asset.name}`);
 }
 
 function sha256File(file) {
@@ -425,11 +436,11 @@ function sha256File(file) {
   });
 }
 
-// --updated makes electron-builder's installer skip its licence and folder pages and keep the folder Inkwell is in;
-// /currentuser or /allusers, read from where Inkwell runs now, skips the "for whom" page as well. The wizard stays
+// --updated makes electron-builder's installer skip its licence and folder pages and keep the folder Morax is in;
+// /currentuser or /allusers, read from where Morax runs now, skips the "for whom" page as well. The wizard stays
 // visible (no /S): the installer is not code-signed, an install for everyone needs the person to approve Windows's
 // admin prompt, and a silent install that fails (a file in use, a refused prompt) would end with no message and
-// perhaps no Inkwell. Its finish page starts the new version.
+// perhaps no Morax. Its finish page starts the new version.
 function windowsInstallerArgs(execPath = process.execPath, env = process.env) {
   const exe = String(execPath).toLowerCase();
   const under = dir => typeof dir === 'string' && dir.length > 3 && exe.startsWith(path.win32.join(dir, path.win32.sep).toLowerCase());
@@ -454,7 +465,7 @@ function runInstaller(file, args) {
   });
 }
 
-// pkexec shows the system's own password prompt (polkit), so Inkwell never sees the password; apt then installs the
+// pkexec shows the system's own password prompt (polkit), so Morax never sees the password; apt then installs the
 // package as when it was first installed, dependencies and scripts included. The lock timeout waits out a running
 // software update instead of failing at once; --no-remove stops rather than remove another package.
 function aptCommand(file) {
@@ -493,7 +504,7 @@ async function replaceFile(from, target, sha256) {
   const dir = path.dirname(target);
   // In a folder other people can write to (without the sticky bit), one of them could swap the new file before the rename.
   const ds = await fsp.stat(dir).catch(() => null);
-  if (ds && (ds.mode & 0o002) && !(ds.mode & 0o1000)) throw new UpdateError(`Other people can change ${dir}, so Inkwell won't replace its app file there. Move the AppImage to a folder of your own.`);
+  if (ds && (ds.mode & 0o002) && !(ds.mode & 0o1000)) throw new UpdateError(`Other people can change ${dir}, so Morax won't replace its app file there. Move the AppImage to a folder of your own.`);
   const tmp = path.join(dir, `.${path.basename(target)}.${crypto.randomBytes(6).toString('hex')}.inkwell-update`);
   try {
     await fsp.copyFile(from, tmp, fs.constants.COPYFILE_EXCL);
@@ -507,16 +518,16 @@ async function replaceFile(from, target, sha256) {
     if (err instanceof UpdateError) throw err;
     console.error('update replace:', err);
     if (['EACCES', 'EPERM', 'EROFS'].includes(err.code)) {
-      throw new UpdateError(`Inkwell can't change the folder it is installed in (${dir}). Download the new AppImage from GitHub and replace this one yourself, or install it again with the installer.`);
+      throw new UpdateError(`Morax can't change the folder it is installed in (${dir}). Download the new AppImage from GitHub and replace this one yourself, or install it again with the installer.`);
     }
-    throw new UpdateError(err.code === 'ENOSPC' ? "There isn't enough free space to replace the app." : "Inkwell couldn't replace the app file. Nothing was changed.");
+    throw new UpdateError(err.code === 'ENOSPC' ? "There isn't enough free space to replace the app." : "Morax couldn't replace the app file. Nothing was changed.");
   }
   try { const d = await fsp.open(dir, 'r'); await d.sync(); await d.close(); } catch {}
   return target;
 }
 
 // Checks the downloaded file again, asks prepare() (main.js closes the other windows, each asking about its unsaved
-// changes; false when the person keeps one open), then installs. Resolves with how Inkwell continues: relaunch is
+// changes; false when the person keeps one open), then installs. Resolves with how Morax continues: relaunch is
 // what app.relaunch() needs, or null when the Windows installer takes over.
 async function install({ kind, target, prepare = async () => true, onProgress = () => {} }) {
   if (job) return { ok: false, reason: BUSY };
@@ -543,12 +554,12 @@ async function install({ kind, target, prepare = async () => true, onProgress = 
       return { ok: true, how: 'deb', relaunch: { args: [] } };
     }
     if (kind === 'appimage') {
-      if (typeof target !== 'string' || !path.isAbsolute(target)) throw new UpdateError("Inkwell doesn't know where its AppImage is.");
+      if (typeof target !== 'string' || !path.isAbsolute(target)) throw new UpdateError("Morax doesn't know where its AppImage is.");
       const file = await replaceFile(r.file, target, r.sha256);
       dropReady();
       return { ok: true, how: 'appimage', relaunch: { execPath: file, args: [] } };
     }
-    throw new UpdateError("This copy of Inkwell can't update itself.");
+    throw new UpdateError("This copy of Morax can't update itself.");
   } catch (err) {
     if (!(err instanceof UpdateError)) console.error('update install:', err);
     return { ok: false, reason: reasonOf(err) };

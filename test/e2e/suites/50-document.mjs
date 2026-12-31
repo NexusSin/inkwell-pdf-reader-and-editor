@@ -45,7 +45,7 @@ export async function run(b, t) {
   await ev(`document.dispatchEvent(new KeyboardEvent('keydown', { key: 'd', ctrlKey: true, bubbles: true, cancelable: true }))`);
   await waitFor(`!!document.querySelector('.modal:not([hidden]) .props')`);
   const props = await ev(`Object.fromEntries([...document.querySelectorAll('.modal:not([hidden]) .props dt')].map(dt => [dt.textContent, dt.nextElementSibling.querySelector('input')?.value ?? dt.nextElementSibling.textContent]))`);
-  t.ok('document: properties show the metadata', props.Title === 'Rich document' && props.Author === 'Inkwell tests' && props.Pages === '4' && /216 × 279 mm/.test(props['Page size']), JSON.stringify(props));
+  t.ok('document: properties show the metadata', props.Title === 'Rich document' && props.Author === 'Morax tests' && props.Pages === '4' && /216 × 279 mm/.test(props['Page size']), JSON.stringify(props));
   await ev(`(() => { const i = document.querySelector('.modal:not([hidden]) .props input'); i.value = 'Renamed report'; })()`);
   await pressDialog('Save changes');
   await waitFor(`window.__native.dirty === true`);
@@ -85,7 +85,7 @@ export async function run(b, t) {
   await ev(`document.dispatchEvent(new KeyboardEvent('keydown', { key: '?', bubbles: true, cancelable: true }))`);
   await waitFor(`document.querySelectorAll('.modal:not([hidden]) .keys tr').length > 20`);
   await pressDialog('Close');
-  await menuPick('About Inkwell PDF');
+  await menuPick('About Morax');
   await waitFor(`/Version 1.0.0-test for Linux/.test(document.querySelector('.modal:not([hidden])')?.textContent || '')`);
   await pressDialog('Close');
   t.ok('document: shortcuts and about dialogs', true);

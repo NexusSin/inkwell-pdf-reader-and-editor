@@ -1,6 +1,6 @@
 # Licence texts of components without one in `node_modules`
 
-The license texts of components that are compiled into the WebAssembly and JavaScript bundles Inkwell ships, or into its
+The license texts of components that are compiled into the WebAssembly and JavaScript bundles Morax ships, or into its
 installers, whose npm packages do not carry them. Each is the upstream project's own file, unmodified:
 
 | File | Component | Source |

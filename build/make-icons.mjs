@@ -26,7 +26,7 @@ const LINUX_SIZES = [16, 24, 32, 48, 64, 128, 256, 512];
 const chromeBin = process.env.CHROME || 'google-chrome';
 
 async function withChrome(fn) {
-  const profile = mkdtempSync(join(tmpdir(), 'inkwell-icons-'));
+  const profile = mkdtempSync(join(tmpdir(), 'morax-icons-'));
   const chrome = spawn(chromeBin, ['--headless=new', '--remote-debugging-port=0', `--user-data-dir=${profile}`,
     '--no-first-run', '--no-default-browser-check', '--disable-gpu', 'about:blank'], { stdio: ['ignore', 'ignore', 'pipe'] });
   try {
@@ -55,7 +55,7 @@ async function withChrome(fn) {
   } finally {
     chrome.kill();
     await new Promise(r => chrome.exitCode !== null ? r() : chrome.once('exit', r));
-    rmSync(profile, { recursive: true, force: true });
+    rmSync(profile, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
   }
 }
 
@@ -109,10 +109,8 @@ async function renderInstallerArt(send) {
       const k = 170 / 1024;
       g.drawImage(art, 82 - 512 * k, 96 - 462 * k, 1024 * k, 1024 * k);
       g.textAlign = 'center'; g.fillStyle = '#FFFFFF';
-      g.font = 'italic 400 40px "Instrument Serif"'; g.fillText('Inkwell', 82, 206);
-      // letterSpacing also follows the last letter, so the line is moved back by half of it to stay centred.
-      g.font = '600 10.5px "Instrument Sans"'; g.letterSpacing = '3.5px'; g.fillStyle = '#FFD873';
-      g.fillText('PDF', 82 + 1.75, 225); g.letterSpacing = '0px';
+      // (the name alone: Morax has no "PDF" after it)
+      g.font = 'italic 400 44px "Instrument Serif"'; g.fillText('Morax', 82, 214);
       // Ink along the bottom, the wave from the icon's pot: a light one behind a deeper one.
       const wave = (y, amp, fill) => {
         g.beginPath(); g.moveTo(0, y);

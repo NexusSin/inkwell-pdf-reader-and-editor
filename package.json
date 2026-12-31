@@ -1,6 +1,6 @@
 {
-  "name": "inkwell-pdf",
-  "productName": "Inkwell PDF",
+  "name": "morax",
+  "productName": "Morax",
   "version": "1.4.0",
   "description": "Read, fill in, mark up and sign PDFs. A free desktop PDF reader and editor for Linux and Windows.",
   "license": "MIT",
@@ -19,7 +19,7 @@
     "build:web": "node scripts/build-web.mjs",
     "test": "node test/e2e/run.mjs",
     "smoke": "electron . --smoke-test",
-    "dist:linux": "node scripts/license-page.mjs && electron-builder --linux --x64 --publish never && bash scripts/make-linux-setup.sh",
+    "dist:linux": "node scripts/license-page.mjs && electron-builder --linux --x64 --publish never && bash scripts/make-compat-deb.sh && bash scripts/make-linux-setup.sh",
     "dist:win": "node scripts/license-page.mjs && electron-builder --win nsis --x64 --publish never",
     "dist": "node -e \"require('child_process').execSync(process.platform === 'win32' ? 'npm run dist:win' : 'npm run dist:linux', { stdio: 'inherit' })\""
   },

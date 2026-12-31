@@ -1,4 +1,4 @@
-// Stand-ins for the hosts Inkwell can run in, injected before the page's own scripts.
+// Stand-ins for the hosts Morax can run in, injected before the page's own scripts.
 import { readFileSync } from 'node:fs';
 import { MODELS_FILE } from '../../scripts/translation.mjs';
 
@@ -56,7 +56,7 @@ export function desktopBridge({ ready = [], recent = ['basic', 'second'], pick =
     checkUpdate: async o => {
       N.calls.push(['checkUpdate', o ?? null]);
       await wait(N.upd.delay);
-      if (N.upd.mode === 'error') return { available: false, current: REL.current, error: "Inkwell couldn't reach GitHub. Check the internet connection and try again." };
+      if (N.upd.mode === 'error') return { available: false, current: REL.current, error: "Morax couldn't reach GitHub. Check the internet connection and try again." };
       if (N.upd.mode === 'current') return { ...REL, available: false, latest: REL.current, notes: '' };
       return { ...REL, available: true };
     },
@@ -185,7 +185,7 @@ export function desktopBridge({ ready = [], recent = ['basic', 'second'], pick =
       { label: 'View', items: [{ id: '2.0', label: 'Zoom In', keys: 'Ctrl+=' }, { id: '2.1', label: 'Show Sidebar', check: true, on: true }] },
       { label: 'Document', items: [{ id: '3.0', label: 'Document Properties…', keys: 'Ctrl+D' }] },
       { label: 'Window', items: [{ id: '4.0', label: 'Minimize' }] },
-      { label: 'Help', items: [{ id: '5.0', label: 'Keyboard Shortcuts' }, { id: '5.1', label: 'About Inkwell PDF' }] },
+      { label: 'Help', items: [{ id: '5.0', label: 'Keyboard Shortcuts' }, { id: '5.1', label: 'About Morax' }] },
     ],
     menuPick: async at => { N.calls.push(['menuPick', at]); return true; },
     titleBar: async c => { N.calls.push(['titleBar', c]); return true; },

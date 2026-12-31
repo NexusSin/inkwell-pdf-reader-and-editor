@@ -1,7 +1,7 @@
-# Packaging for Inkwell PDF (electron-builder 26). `npm run dist:linux` / `npm run dist:win`; CI: .github/workflows/release.yml
+# Packaging for Morax (electron-builder 26). `npm run dist:linux` / `npm run dist:win`; CI: .github/workflows/release.yml
 appId: io.github.nexussin.inkwell
-productName: Inkwell PDF
-executableName: inkwell-pdf
+productName: Morax
+executableName: morax
 copyright: Copyright © 2026 Fabio Dollaku
 
 directories:
@@ -31,9 +31,9 @@ extraFiles:
     to: licenses
 
 # Electron reads desktopName to set the Wayland app_id / X11 WM_CLASS, so the dock matches windows to the
-# inkwell-pdf.desktop entry. It goes into the packaged package.json only.
+# morax.desktop entry. It goes into the packaged package.json only.
 extraMetadata:
-  desktopName: inkwell-pdf.desktop
+  desktopName: morax.desktop
 
 electronFuses:
   runAsNode: false
@@ -61,30 +61,39 @@ linux:
   category: Office
   icon: build/icons   # 16x16.png ... 512x512.png, made by build/make-icons.mjs
   synopsis: Read, fill in, mark up and sign PDFs
-  description: Inkwell PDF reads PDFs and lets you fill in forms, comment, highlight, draw and sign them. Everything stays on your computer.
+  description: Morax reads PDFs and lets you fill in forms, comment, highlight, draw and sign them. Everything stays on your computer.
   maintainer: Fabio Dollaku <77777859+NexusSin@users.noreply.github.com>
   vendor: Fabio Dollaku
   mimeTypes:
     - application/pdf
   desktop:
     entry:
-      Name: Inkwell PDF
+      Name: Morax
       GenericName: PDF Reader and Editor
       Keywords: pdf;reader;viewer;editor;sign;signature;annotate;form;
-      StartupWMClass: inkwell-pdf
+      StartupWMClass: morax
 
 appImage:
-  artifactName: Inkwell-PDF-x86_64.AppImage
+  artifactName: Morax-x86_64.AppImage
 
 deb:
-  artifactName: inkwell-pdf_${version}_amd64.deb
-  packageName: inkwell-pdf
+  artifactName: morax_${version}_amd64.deb
+  packageName: morax
   priority: optional
   # Previews of PDFs in file managers: the thumbnailer runs pdftoppm (poppler-utils), and is skipped where that is
   # missing, so it is recommended rather than required. libappindicator3-1 is electron-builder's default.
   recommends: [libappindicator3-1, poppler-utils]
+  # Morax was called Inkwell PDF (package inkwell-pdf) up to 1.4.0: installing morax removes that package, and the
+  # old command keeps working (installer/linux/inkwell-compat.sh) for that version's updater, which restarts it.
   fpm:
-    - installer/linux/inkwell-pdf.thumbnailer=/usr/share/thumbnailers/inkwell-pdf.thumbnailer
+    - installer/linux/morax.thumbnailer=/usr/share/thumbnailers/morax.thumbnailer
+    - installer/linux/inkwell-compat.sh=/opt/Inkwell PDF/inkwell-pdf
+    - --conflicts
+    - inkwell-pdf
+    - --replaces
+    - inkwell-pdf
+    - --provides
+    - inkwell-pdf
 
 win:
   target:
@@ -98,14 +107,14 @@ win:
       to: inkwell-thumbnails.dll
 
 nsis:
-  artifactName: Inkwell-PDF-Setup.exe
+  artifactName: Morax-Setup.exe
   oneClick: false
   perMachine: false            # the installer asks: just for me, or for everyone on this computer
   allowElevation: true
   allowToChangeInstallationDirectory: true
   createDesktopShortcut: always
   createStartMenuShortcut: true
-  shortcutName: Inkwell PDF
+  shortcutName: Morax
   runAfterFinish: true
   license: build/license.txt     # LICENSE, then where the third-party licenses are (scripts/license-page.mjs)
   installerIcon: build/icon.ico
@@ -113,7 +122,7 @@ nsis:
   installerSidebar: build/installerSidebar.bmp     # welcome and finish pages; made by build/make-icons.mjs
   uninstallerSidebar: build/installerSidebar.bmp
   installerHeader: build/installerHeader.bmp       # the other pages
-  uninstallDisplayName: Inkwell PDF
+  uninstallDisplayName: Morax
   deleteAppDataOnUninstall: false   # saved signatures and recent files stay unless the person removes them
   include: build/installer.nsh
 

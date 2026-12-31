@@ -14,13 +14,13 @@ export async function run(b, t) {
   const recent = await ev(`[...document.querySelectorAll('.recent-name')].map(x => x.textContent)`);
   t.ok('desktop: home screen lists recent files', recent.join() === 'basic.pdf,second.pdf', recent.join());
   t.ok('desktop: Save button is labelled Save', await ev(`document.querySelector('#btnSave .lbl').textContent === 'Save'`));
-  t.ok('desktop: title with no document', await ev(`document.title === 'Inkwell PDF'`));
+  t.ok('desktop: title with no document', await ev(`document.title === 'Morax'`));
 
   // a recent file opens here
   await ev(`document.querySelector('.recent-item').click()`);
   await waitFor(`document.querySelectorAll('#pages .page').length === 3`);
   t.ok('desktop: recent file opens in this window', (await calls('recent.open')).length === 1 && await ev(`window.__native.hasDoc === true`));
-  t.ok('desktop: window title is the file name', await ev(`document.title`) === 'basic.pdf – Inkwell PDF', await ev('document.title'));
+  t.ok('desktop: window title is the file name', await ev(`document.title`) === 'basic.pdf – Morax', await ev('document.title'));
 
   // with a document shown, Open sends picked files to new windows
   await ev(`document.querySelector('#btnOpen').click()`); await sleep(400);
@@ -48,7 +48,7 @@ export async function run(b, t) {
   await waitFor(`window.__native.calls.filter(c => c[0] === 'save').length === 3`);
   const s3 = (await calls('save'))[2][1];
   t.ok('desktop: Save As goes through the dialog', s3.saveAs === true && !s3.fileId, JSON.stringify(s3));
-  await waitFor(`document.title === 'saved-copy.pdf – Inkwell PDF'`);
+  await waitFor(`document.title === 'saved-copy.pdf – Morax'`);
   t.ok('desktop: title follows the saved copy', true);
 
   // the saved bytes are a real PDF that pdf.js can open, with the rotation applied

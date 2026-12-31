@@ -28,16 +28,16 @@ export async function run(b, t) {
   const watchTitles = () => ev(`(() => { window.__titles = [document.querySelector('.sheet.upd h2')?.textContent].filter(Boolean); new MutationObserver(() => { const s = document.querySelector('.sheet.upd h2')?.textContent;
     if (s && window.__titles.at(-1) !== s) window.__titles.push(s); }).observe(document.body, { subtree: true, childList: true, characterData: true }); return true; })()`);
 
-  // ---- the pop-up, a few seconds after Inkwell opens
+  // ---- the pop-up, a few seconds after Morax opens
   const t0 = Date.now();
   await desktop();
   await waitFor(`!!document.querySelector('.empty.home')`);
   t.ok('updates: nothing shows straight away', await noCard());
   await waitCard();
   const after = Date.now() - t0;
-  t.ok('updates: a newer version pops up a few seconds after Inkwell opens', after > 2500 && after < 9000, `${after} ms`);
-  t.ok('updates: Inkwell checks quietly when it opens', JSON.stringify(await calls('checkUpdate')) === JSON.stringify([['checkUpdate', { startup: true }]]), JSON.stringify(await calls('checkUpdate')));
-  t.ok('updates: the pop-up names the new version', await title() === 'Inkwell PDF 1.4.0 is available', await title());
+  t.ok('updates: a newer version pops up a few seconds after Morax opens', after > 2500 && after < 9000, `${after} ms`);
+  t.ok('updates: Morax checks quietly when it opens', JSON.stringify(await calls('checkUpdate')) === JSON.stringify([['checkUpdate', { startup: true }]]), JSON.stringify(await calls('checkUpdate')));
+  t.ok('updates: the pop-up names the new version', await title() === 'Morax 1.4.0 is available', await title());
   const pop = await ev(`(() => { const c = document.querySelector(${q(CARD)}), x = c.querySelector('.sheet-head .btn'); return {
     versions: [...c.querySelectorAll('.upd-versions .v')].map(v => v.textContent), when: c.querySelector('.upd-versions .when')?.textContent || '',
     notes: c.querySelector('.upd-notes')?.textContent || '', notesKids: c.querySelector('.upd-notes')?.children.length ?? -1,
@@ -73,15 +73,15 @@ export async function run(b, t) {
   const dl = await ev(`(() => { const c = document.querySelector(${q(CARD)}); return { title: c.querySelector('h2').textContent,
     meta: [...c.querySelectorAll('.upd-meta span')].map(x => x.textContent), width: c.querySelector('.upd-fill').style.width,
     role: c.querySelector('.upd-bar').getAttribute('role'), buttons: [...c.querySelectorAll('.sheet-foot .btn')].map(x => x.textContent) }; })()`);
-  t.ok('updates: Update now downloads, with a progress bar in percent and MB', dl.title === 'Downloading Inkwell PDF 1.4.0' && dl.meta.join('|') === '40%|20 MB of 50 MB'
+  t.ok('updates: Update now downloads, with a progress bar in percent and MB', dl.title === 'Downloading Morax 1.4.0' && dl.meta.join('|') === '40%|20 MB of 50 MB'
     && dl.width === '40%' && dl.role === 'progressbar' && dl.buttons.join() === 'Cancel', JSON.stringify(dl));
   await b.screenshot('updates-downloading');
   await ev(`window.__native.upd.release()`);
   await waitTitle('Update installed — restarting');
   const done = await ev(`(() => { const c = document.querySelector(${q(CARD)}); return { meta: c.querySelector('.upd-meta').textContent, now: c.querySelector('.upd-bar').getAttribute('aria-valuenow'),
     x: c.querySelector('.sheet-head .btn').hidden, foot: c.querySelector('.sheet-foot').hidden, titles: window.__titles }; })()`);
-  t.ok('updates: after the download, the file is checked and installed', JSON.stringify(done.titles) === JSON.stringify(['Inkwell PDF 1.4.0 is available', 'Downloading Inkwell PDF 1.4.0',
-    'Checking the download', 'Installing Inkwell PDF 1.4.0', 'Update installed — restarting']), JSON.stringify(done.titles));
+  t.ok('updates: after the download, the file is checked and installed', JSON.stringify(done.titles) === JSON.stringify(['Morax 1.4.0 is available', 'Downloading Morax 1.4.0',
+    'Checking the download', 'Installing Morax 1.4.0', 'Update installed — restarting']), JSON.stringify(done.titles));
   t.ok('updates: "Update completed!" with the bar full', done.meta === 'Update completed!100%' && done.now === '100' && done.x && done.foot, JSON.stringify(done));
   t.ok('updates: downloaded, then installed', JSON.stringify((await ev('window.__native.calls')).filter(c => /Update$/.test(c[0])).map(c => c[0])) === '["checkUpdate","downloadUpdate","installUpdate"]');
   await b.screenshot('updates-done');
@@ -111,7 +111,7 @@ export async function run(b, t) {
   t.ok('updates: with unsaved changes, it asks about them before installing', !(await calls('installUpdate')).length);
   const answer = label => ev(`[...document.querySelectorAll('.modal:not([hidden]) .sheet-foot .btn')].find(x => x.textContent === ${q(label)} && !x.closest('.upd')).click()`);
   await answer('Cancel');
-  await waitTitle('Inkwell PDF 1.4.0 is available');
+  await waitTitle('Morax 1.4.0 is available');
   t.ok('updates: Cancel there keeps the document as it is and installs nothing', !(await calls('installUpdate')).length && await ev('window.__native.dirty === true')
     && /downloaded/.test(await ev(`document.querySelector(${q(CARD + ' .upd-note')})?.textContent || ''`)));
   await press('Update now');
@@ -127,7 +127,7 @@ export async function run(b, t) {
   await ev(`window.__native.upd.install = { ok: false, canceled: true, reason: ${q(kept)} }`);
   await press('Update now');
   await waitFor(`document.querySelector(${q(CARD + ' .upd-note')})?.textContent === ${q(kept)}`);
-  t.ok('updates: when another window stays open, the card says why and offers the update again', await title() === 'Inkwell PDF 1.4.0 is available' && JSON.stringify(await buttons()) === '["Later","Update now"]');
+  t.ok('updates: when another window stays open, the card says why and offers the update again', await title() === 'Morax 1.4.0 is available' && JSON.stringify(await buttons()) === '["Later","Update now"]');
   await ev(`window.__native.upd.install = { ok: false, reason: "apt couldn't install the update: dpkg was interrupted" }`);
   await press('Update now');
   await waitTitle("Couldn't install the update");
@@ -145,12 +145,12 @@ export async function run(b, t) {
   await waitFor(`!!document.querySelector('.empty.home')`);
   await waitFor(`window.__native.calls.some(c => c[0] === 'checkUpdate')`, 6000);
   await sleep(600);
-  t.ok('updates: when Inkwell is up to date, the check when it opens shows nothing', await noCard());
+  t.ok('updates: when Morax is up to date, the check when it opens shows nothing', await noCard());
   await ev(`window.__native.upd.delay = 900; window.__native.fire('menu', 'check-updates')`);
   await waitTitle('Checking for updates');
   t.ok('updates: File > Check for Updates shows that it is checking', await ev(`!!document.querySelector(${q(CARD + ' .upd-bar.indet')})`) && JSON.stringify(await buttons()) === '["Cancel"]');
   await waitTitle("You're up to date");
-  t.ok("updates: then \"You're up to date\" with the version", await ev(`document.querySelector(${q(CARD + ' p')})?.textContent`) === 'Inkwell PDF 1.0.0-test is the newest version.'
+  t.ok("updates: then \"You're up to date\" with the version", await ev(`document.querySelector(${q(CARD + ' p')})?.textContent`) === 'Morax 1.0.0-test is the newest version.'
     && JSON.stringify(await buttons()) === '["Close"]' && JSON.stringify((await calls('checkUpdate')).at(-1)) === '["checkUpdate",null]');
   await b.screenshot('updates-current');
   await press('Close');
@@ -161,7 +161,7 @@ export async function run(b, t) {
     && JSON.stringify(await buttons()) === '["Close","Try again"]');
   await ev(`window.__native.upd.mode = 'available'`);
   await press('Try again');
-  await waitTitle('Inkwell PDF 1.4.0 is available');
+  await waitTitle('Morax 1.4.0 is available');
   t.ok('updates: Try again checks again and finds the new version', JSON.stringify(await buttons()) === '["Later","Update now"]');
   await press('Later');
   await clean('check for updates');
@@ -186,8 +186,8 @@ export async function run(b, t) {
   await waitFor(`!!document.querySelector('.empty.home')`);
   await ev(`window.__native.fire('menu', 'preferences')`);
   await waitFor(`document.querySelector('.modal:not([hidden]) h2')?.textContent === 'Preferences'`);
-  const box = `[...document.querySelectorAll('.modal:not([hidden]) label.check')].find(l => l.textContent === 'Check for updates when Inkwell opens')`;
-  t.ok('updates: Preferences has "Check for updates when Inkwell opens", on at first', await ev(`${box}?.querySelector('input').checked === true`)
+  const box = `[...document.querySelectorAll('.modal:not([hidden]) label.check')].find(l => l.textContent === 'Check for updates when Morax opens')`;
+  t.ok('updates: Preferences has "Check for updates when Morax opens", on at first', await ev(`${box}?.querySelector('input').checked === true`)
     && /Nothing about you or your documents is sent/.test(await ev(`document.querySelector('.modal:not([hidden]) .formgrid').textContent`)));
   await ev(`${box}.querySelector('input').click()`);
   await ev(`[...document.querySelectorAll('.modal:not([hidden]) .sheet-foot .btn')].find(x => x.textContent === 'Save').click()`);
@@ -197,9 +197,9 @@ export async function run(b, t) {
   await desktop({}, false);
   await waitFor(`!!document.querySelector('.empty.home')`);
   await sleep(4500);
-  t.ok('updates: with the switch off, Inkwell does not check when it opens', await noCard() && !(await calls('checkUpdate')).length);
+  t.ok('updates: with the switch off, Morax does not check when it opens', await noCard() && !(await calls('checkUpdate')).length);
   await ev(`window.__native.fire('menu', 'check-updates')`);
-  await waitTitle('Inkwell PDF 1.4.0 is available');
+  await waitTitle('Morax 1.4.0 is available');
   t.ok('updates: with the switch off, File > Check for Updates still checks', JSON.stringify(await calls('checkUpdate')) === '[["checkUpdate",null]]');
   await press('Later');
   await clean('preferences');

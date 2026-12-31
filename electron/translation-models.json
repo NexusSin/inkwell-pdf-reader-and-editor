@@ -1,5 +1,5 @@
 {
-  "about": "Firefox Translations models (MPL-2.0) that Inkwell may download, pinned with their SHA-256. Written by scripts/translation.mjs --update; read by electron/translation.js.",
+  "about": "Firefox Translations models (MPL-2.0) that Morax may download, pinned with their SHA-256. Written by scripts/translation.mjs --update; read by electron/translation.js.",
   "source": "https://firefox.settings.services.mozilla.com/v1/buckets/main/collections/translations-models-v2",
   "updated": "2026-12-30",
   "engine": "v0.6.0",

@@ -1,6 +1,6 @@
-# Developing Inkwell PDF
+# Developing Morax
 
-How to build Inkwell PDF from source, run its tests and publish a release. If you only want to use the app, see the
+How to build Morax from source, run its tests and publish a release. If you only want to use the app, see the
 [README](../README.md).
 
 ## Build from source
@@ -9,7 +9,7 @@ You need Node.js 22 and npm.
 
 ```sh
 npm ci                  # installs the tools and fills src/vendor: pdf.js, pdf-lib, fonts, text recognition, the
-                        # spelling checker and the translation engine (5 MB from Mozilla); INKWELL_MODEL_CACHE=dir
+                        # spelling checker and the translation engine (5 MB from Mozilla); MORAX_MODEL_CACHE=dir
                         # keeps downloads across runs
 npm start               # runs the app from the source folder
 npm test                # end-to-end tests in headless Chrome (they also need qpdf and poppler-utils:
@@ -17,8 +17,8 @@ npm test                # end-to-end tests in headless Chrome (they also need qp
 npm run smoke           # starts the app hidden and checks the app:// protocol, CSP, bridge and save path, and makes
                         # translated copies with real translation models (downloaded once into the same cache)
 npm run dist:linux      # writes the AppImage, the .deb and the .run file to dist/
-npm run dist:win        # writes dist/Inkwell-PDF-Setup.exe (on Windows; Linux needs Wine for this)
-npm run build:web       # writes dist-web/inkwell.html, a single-file web edition
+npm run dist:win        # writes dist/Morax-Setup.exe (on Windows; Linux needs Wine for this)
+npm run build:web       # writes dist-web/morax.html, a single-file web edition
 ```
 
 `npm run dist` builds for the system you are on. On Ubuntu 24.04 and later, the development copy of Electron may
@@ -44,7 +44,7 @@ Every installed copy offers a new version on its next start, as soon as its rele
 3. The release workflow (`.github/workflows/release.yml`) checks that the tag matches `package.json`, builds the
    installers, writes `SHA256SUMS` and publishes the release, with notes listing the changes since the last one.
 
-Inkwell compares version numbers, so a release only counts as an update when its tag is higher than the installed
+Morax compares version numbers, so a release only counts as an update when its tag is higher than the installed
 version. Releases marked as drafts or pre-releases are not offered.
 
 ## Project layout

@@ -1,6 +1,6 @@
 # Architecture
 
-Inkwell is one web app (`src/`) that runs in three hosts:
+Morax is one web app (`src/`) that runs in three hosts:
 
 | Host | How it is detected | Files | Print |
 |---|---|---|---|
@@ -16,7 +16,7 @@ electron/       main.js (main process), preload.js (the bridge below), updater.j
                 typeset.js (sets a translated copy's pages in a hidden window), fonts.js (installed fonts by
                 PostScript name, for translated copies), cff2ttf.js (CFF outlines rewritten as TrueType for them)
 build/          icons and installer resources used by electron-builder
-installer/      install wizards: linux/install.sh (with wizard.py, its setup window, and inkwell-pdf.thumbnailer),
+installer/      install wizards: linux/install.sh (with wizard.py, its setup window, and morax.thumbnailer),
                 windows/install.ps1
 native/         windows-thumbnails: the File Explorer thumbnail handler (a COM DLL, built with MSVC)
 scripts/        vendor.mjs (copies pdf.js, pdf-lib, fonts, text recognition, nspell and the translation engine into
@@ -105,12 +105,12 @@ interface InkwellNative {
   onMenu(cb: (command: string) => void): () => void;  // native menu picks, as command strings (below)
 
   // Updates ("Updates" below). The page asks and shows the steps; it never names a URL or a file.
-  checkUpdate(opts?: { startup?: boolean }): Promise<UpdateInfo>;   // startup: the quiet check when Inkwell opens,
+  checkUpdate(opts?: { startup?: boolean }): Promise<UpdateInfo>;   // startup: the quiet check when Morax opens,
                                                       // answered once a session; later windows get { skipped: true }
   downloadUpdate(): Promise<UpdateResult>;            // this install's file from the release the last check found
   cancelUpdate(): void;                               // stops a download
   installUpdate(): Promise<UpdateResult>;             // after the other windows close (each asks about unsaved changes);
-                                                      // on ok Inkwell restarts, or quits for the Windows installer
+                                                      // on ok Morax restarts, or quits for the Windows installer
   onUpdateProgress(cb: (p: { phase: 'download' | 'verify' | 'waiting' | 'install'; received: number; total: number }) => void): () => void;
   onCloseForUpdate(cb: () => void): () => void;       // another window installs an update: ask as on closing, then close()
   keepOpenForUpdate(): void;                          // ...or this, when the person chose Cancel
@@ -197,7 +197,7 @@ A GitHub release whose tag is a higher version than the app (`v1.4.0` over 1.3.0
 an update. `electron/updater.js` does the work; the page (the "updates" section of `src/app.js`) shows a card for each
 step and never touches the network itself, so the CSP stays as it is.
 
-- **Asking.** A few seconds after a window opens, if Preferences > "Check for updates when Inkwell opens" is on (it is
+- **Asking.** A few seconds after a window opens, if Preferences > "Check for updates when Morax opens" is on (it is
   by default; the setting is `inkwell.checkUpdates` in the page's storage), the page calls `checkUpdate({ startup:
   true })`. Only the first window of a session gets an answer. A newer version shows the pop-up; errors and "up to
   date" show nothing. File > Check for Updates asks at any time and shows every outcome. With the setting off, nothing
@@ -209,11 +209,11 @@ step and never touches the network itself, so the CSP stays as it is.
   (`github.com/NexusSin/inkwell-pdf-reader-and-editor/releases/download/<tag>/<name>`), and redirects only to GitHub's
   file hosts (`objects.githubusercontent.com`, `release-assets.githubusercontent.com`), all over HTTPS. The release
   answer is capped at 2 MB and 20 seconds; a download stops when no data comes for 60 seconds or when it is larger
-  than the release says. A check's answer is reused for a minute, so a page cannot make Inkwell ask GitHub over and
+  than the release says. A check's answer is reused for a minute, so a page cannot make Morax ask GitHub over and
   over.
 - **Which file.** By how this copy was installed: Windows with the NSIS uninstaller next to the program,
-  `Inkwell-PDF-Setup.exe`; Linux from the `.deb` (`/opt/Inkwell PDF`, listed by dpkg), `inkwell-pdf_<version>_amd64.deb`;
-  a mounted AppImage (`APPIMAGE`, trusted only while the program runs inside `APPDIR`), `Inkwell-PDF-x86_64.AppImage`.
+  `Morax-Setup.exe`; Linux from the `.deb` (`/opt/Morax`, listed by dpkg), `morax_<version>_amd64.deb`;
+  a mounted AppImage (`APPIMAGE`, trusted only while the program runs inside `APPDIR`), `Morax-x86_64.AppImage`.
   Anything else (a source folder, the installer's unpacked AppImage, a copy unpacked by hand) gets "download it from
   the Releases page" instead.
 - **Checking.** The file is streamed into a new folder in the temp folder (mode 0700) and hashed on the way; it is kept
@@ -225,13 +225,13 @@ step and never touches the network itself, so the CSP stays as it is.
   Cancel). Main then closes the other windows one by one: a clean one closes, one with unsaved changes gets
   `onCloseForUpdate` and asks the same question. Cancel anywhere means nothing is installed.
 - **Installing.** Windows: the installer runs with `--updated` (electron-builder skips its licence and folder pages and
-  keeps the install folder) plus `/currentuser` or `/allusers`, read from where Inkwell runs; it is not silent, because
+  keeps the install folder) plus `/currentuser` or `/allusers`, read from where Morax runs; it is not silent, because
   it is not code-signed, an install for everyone needs the person to approve the admin prompt, and a silent failure
-  would leave no message. Inkwell quits and the installer's finish page starts the new version. The `.deb`:
+  would leave no message. Morax quits and the installer's finish page starts the new version. The `.deb`:
   `pkexec apt-get install -y --no-remove <file>`; polkit asks for the person's own password in the system's dialog,
-  and Inkwell never sees it. Then Inkwell restarts. After an install that failed at that point, the next try waits a
+  and Morax never sees it. Then Morax restarts. After an install that failed at that point, the next try waits a
   few seconds. The AppImage: the new file is copied next to the old one, checked again, made executable and renamed
-  over it (not in a folder other people can write to), then Inkwell restarts from it.
+  over it (not in a folder other people can write to), then Morax restarts from it.
 - **Tests.** `INKWELL_UPDATE_URL` replaces the releases URL in a development copy only (a packaged app ignores it);
   its origin is then allowed for every request. The smoke test serves a release on 127.0.0.1 with it and installs an
   AppImage over a file in its own folder; the e2e tests use the mock bridge in `test/e2e/mocks.mjs`.
@@ -264,7 +264,7 @@ comments list and All tools, one at a time. The PDF is never changed.
   `src/translate-worker.js`, with Firefox's settings; a pair without English (French to Japanese) goes through English
   with two models. `vendor/models.json` says the build has it; the web edition does not, and shows no Translate.
 - **The models** are the Firefox Translations models (MPL-2.0): 57 languages to and from English, 13 to 46 MB to
-  download each way. They are never bundled. `electron/translation-models.json` pins every file Inkwell may download, with its size
+  download each way. They are never bundled. `electron/translation-models.json` pins every file Morax may download, with its size
   and SHA-256 as downloaded and as unpacked. It is the list Firefox reads (Remote Settings, `translations-models-v2`,
   the records a desktop release of Firefox accepts) and is rebuilt with `node scripts/translation.mjs --update`.
 - **Downloading.** The first time a language is needed, the page asks ("French translation needs a one-time download
@@ -286,7 +286,7 @@ comments list and All tools, one at a time. The PDF is never changed.
   French to English model on 127.0.0.1 from the model cache, downloads it through the bridge and translates a sentence
   with it, then checks a damaged file, a redirect and Cancel. The e2e tests (`87-translate`) use the mock bridge, with
   the real model from the same cache, so their translations come from the real engine. `scripts/translation.mjs`
-  fetches that model into the cache (`node_modules/.cache/inkwell`, or `INKWELL_MODEL_CACHE`) the first time.
+  fetches that model into the cache (`node_modules/.cache/inkwell`, or `MORAX_MODEL_CACHE`) the first time.
 
 ## Translated copies
 
@@ -543,7 +543,7 @@ empty open password or the one typed to open it (`loadPdf` keeps it with the ope
   false, and signatures' `/Contents`. AES data whose padding is wrong is read whole rather than refused.
 - **Asking** (`mayRewrite`). Before the first change to such a file whose `/P` forbids changes (or copying text,
   for a translated copy), the person is asked once for that open document: "The author of this PDF marked it “no
-  changes”. It opens without a password, so Inkwell can work on it — continue only if it’s yours or you have
+  changes”. It opens without a password, so Morax can work on it — continue only if it’s yours or you have
   permission to change it." Cancel changes nothing (`Declined`, which no toast reports). Every path that rewrites the
   file goes through it: Edit text (`libDocOf`), saving drawings, signatures and page changes, the tools that build a
   new file from it (`buildPdf({ forLib })`), and translated copies.
@@ -551,7 +551,7 @@ empty open password or the one typed to open it (`loadPdf` keeps it with the ope
   key, a copy of the same `/Encrypt` dictionary and the same `/ID`, so its passwords and permissions stand exactly
   as they were; the result is decrypted again as a check before it is written. Unchanged, the file is saved as it
   came. Translated copies and the tools' new files are new documents, not encrypted.
-- **Refused**: other security handlers (certificates), unknown versions, and files no password Inkwell has opens,
+- **Refused**: other security handlers (certificates), unknown versions, and files no password Morax has opens,
   each with its own message.
 - **Tests.** `89-encrypted` opens files encrypted by qpdf (`fixtures.mjs`: revision 2 RC4 40-bit, 3 RC4 128-bit,
   4 AES-128 with object streams, 6 AES-256, one with an open password, one with metadata in the clear, one that
@@ -588,7 +588,7 @@ multithreaded apartment) draws page 1 with `Windows.Data.Pdf` and decodes the PN
 `Windows.Graphics.Imaging`. Explorer's thread waits 15 seconds at most; a worker that runs late finishes alone and
 holds a reference to the DLL until it exits. The release workflow builds it with CMake and MSVC (static C runtime)
 and stops when it does not build. `installer.nsh` registers it (`CLSID\{47477C1F-…}\InprocServer32`) under the
-"PDF Document" ProgID's `ShellEx\{e357fccd-…}` key, so it is used only while Inkwell is the PDF app, and removes it
+"PDF Document" ProgID's `ShellEx\{e357fccd-…}` key, so it is used only while Morax is the PDF app, and removes it
 on uninstall.
 
 ### Linux
@@ -608,7 +608,7 @@ over to `wizard.py` (PyGObject, GTK 4 or GTK 3), which talks to install.sh in tw
 If `wizard.py` cannot open a window (no GTK bindings, no display) it exits with 3 and install.sh asks its questions
 with zenity, whiptail or plain prompts, as before.
 
-`installer/linux/inkwell-pdf.thumbnailer` is a freedesktop thumbnailer for `application/pdf`: `pdftoppm` renders page
+`installer/linux/morax.thumbnailer` is a freedesktop thumbnailer for `application/pdf`: `pdftoppm` renders page
 1 at the requested size. GNOME runs thumbnailers under bubblewrap with only `/usr` visible, so the few lines of shell
 are inline in the `Exec` line (a script under `/opt` or the home folder would not be found); `TryExec=pdftoppm`
 skips it where poppler-utils is missing. The `.deb` ships it in `/usr/share/thumbnailers` (an `fpm` mapping in

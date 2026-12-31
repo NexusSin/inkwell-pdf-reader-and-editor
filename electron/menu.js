@@ -170,7 +170,7 @@ function buildTemplate({ isPackaged, platform, recent, windows, send, focusWindo
       submenu: [
         { role: 'minimize' },
         ...(windows.length ? [{ type: 'separator' }] : []),
-        ...windows.map(w => ({ label: escapeLabel(w.title || 'Inkwell PDF'), click: () => focusWindow(w.id) })),
+        ...windows.map(w => ({ label: escapeLabel(w.title || 'Morax'), click: () => focusWindow(w.id) })),
       ],
     },
     {
@@ -178,7 +178,7 @@ function buildTemplate({ isPackaged, platform, recent, windows, send, focusWindo
       submenu: [
         cmd('&Keyboard Shortcuts', 'shortcuts', '?'),
         { type: 'separator' },
-        cmd('&About Inkwell PDF', 'about'),
+        cmd('&About Morax', 'about'),
       ],
     },
   ];

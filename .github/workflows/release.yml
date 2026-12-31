@@ -36,9 +36,10 @@ jobs:
           name: linux
           if-no-files-found: error
           path: |
-            dist/Inkwell-PDF-x86_64.AppImage
+            dist/Morax-x86_64.AppImage
+            dist/morax_*_amd64.deb
             dist/inkwell-pdf_*_amd64.deb
-            dist/Inkwell-PDF-Setup-x86_64.run
+            dist/Morax-Setup-x86_64.run
 
   windows:
     name: Windows (NSIS)
@@ -69,7 +70,7 @@ jobs:
         with:
           name: windows
           if-no-files-found: error
-          path: dist/Inkwell-PDF-Setup.exe
+          path: dist/Morax-Setup.exe
 
   release:
     name: GitHub Release
@@ -82,10 +83,20 @@ jobs:
         with:
           path: artifacts
           merge-multiple: true
+      # Inkwell PDF 1.4.0's updater looks for its own file names (electron/updater.js as tagged v1.4.0): the Morax
+      # installers under those names too, until a later release drops them. The .deb under the old name is the morax
+      # package rebuilt as inkwell-pdf (scripts/make-compat-deb.sh), as that updater may not remove a package.
+      - name: Copies under Inkwell PDF 1.4.0's names
+        working-directory: artifacts
+        run: |
+          cp Morax-Setup.exe Inkwell-PDF-Setup.exe
+          cp Morax-x86_64.AppImage Inkwell-PDF-x86_64.AppImage
+          ls inkwell-pdf_*_amd64.deb
       - name: Write SHA256SUMS
         working-directory: artifacts
         run: |
-          sha256sum Inkwell-PDF-x86_64.AppImage inkwell-pdf_*_amd64.deb Inkwell-PDF-Setup-x86_64.run Inkwell-PDF-Setup.exe > SHA256SUMS
+          sha256sum Morax-x86_64.AppImage morax_*_amd64.deb Morax-Setup-x86_64.run Morax-Setup.exe \
+            Inkwell-PDF-x86_64.AppImage inkwell-pdf_*_amd64.deb Inkwell-PDF-Setup.exe > SHA256SUMS
           cat SHA256SUMS
       - name: Create the release
         env:
@@ -93,7 +104,8 @@ jobs:
         run: |
           gh release create "$GITHUB_REF_NAME" \
             --repo "$GITHUB_REPOSITORY" \
-            --title "Inkwell PDF ${GITHUB_REF_NAME#v}" \
+            --title "Morax ${GITHUB_REF_NAME#v}" \
+            --notes "Inkwell PDF is now called Morax. Updating from Inkwell PDF 1.4.0 moves your settings, signatures and recent files over. If the app does not open again after the update, open Morax from your menu. The files named Inkwell-PDF-* and inkwell-pdf_* are the same installers, for Inkwell 1.4.0's updater." \
             --generate-notes \
             --verify-tag \
             artifacts/*

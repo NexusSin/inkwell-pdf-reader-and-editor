@@ -1,8 +1,8 @@
 # Third-party notices
 
-Inkwell PDF is released under the MIT License (see `LICENSE`). It includes the software and fonts below, each
+Morax is released under the MIT License (see `LICENSE`). It includes the software and fonts below, each
 under its own license. In the desktop app this file, `LICENSE` and the `licenses/` folder are installed next to the
-program, and the app shows this file under About Inkwell PDF, Open-source licences. The license texts of the
+program, and the app shows this file under About Morax, Open-source licences. The license texts of the
 components also travel inside `resources/app.asar` (under `src/vendor/`, next to the files they cover), and
 Electron's and Chromium's licenses sit next to the program file. License texts that no npm package carries are in
 `licenses/third-party/` (see its `README.md`).
@@ -64,7 +64,7 @@ These are copied into `src/vendor/tesseract` by `scripts/vendor.mjs`, next to th
 ## Translation (the desktop app; not in the web edition)
 
 The engine is copied into `src/vendor/bergamot` by `scripts/vendor.mjs`, next to its license and a `NOTICE` file. The
-language models are not part of Inkwell: the desktop app downloads each one from Mozilla the first time it is needed,
+language models are not part of Morax: the desktop app downloads each one from Mozilla the first time it is needed,
 if the person agrees, and keeps it in its own folder (`translation-models` in the app's user data).
 
 | Component | Version | License | Copyright | License text |
@@ -77,8 +77,8 @@ if the person agrees, and keeps it in its own folder (`translation-models` in th
 | intgemm, yaml-cpp, spdlog, CLI11, zlib, the Emscripten runtime (compiled into the `.wasm`) | as built into bergamot-translator v0.6.0 | MIT; MIT; MIT; BSD-3-Clause; zlib; MIT | their authors | `src/vendor/bergamot/NOTICE` |
 | [Firefox Translations models](https://github.com/mozilla/firefox-translations-models) (downloaded when first needed, never bundled; listed in `electron/translation-models.json`) | Remote Settings `translations-models-v2`, versions 3.0 and 3.1 | MPL-2.0 | Mozilla Foundation and contributors | `licenses/MPL-2.0.txt` |
 
-The engine and the models are covered by the Mozilla Public License 2.0, a file-level copyleft license. Inkwell uses
-them unmodified, and Inkwell's own code stays under the MIT License. Their source code: the engine's `.wasm` at
+The engine and the models are covered by the Mozilla Public License 2.0, a file-level copyleft license. Morax uses
+them unmodified, and Morax's own code stays under the MIT License. Their source code: the engine's `.wasm` at
 <https://github.com/mozilla/translations/tree/1de4a085d3a7afb625c51a60aabb5ad298e4059f>, its JavaScript at
 <https://github.com/mozilla-firefox/firefox/tree/48d55cf7ec80093903e2ef7f58b61a84a22ef716>
 (`toolkit/components/translations/bergamot-translator`), the models at <https://github.com/mozilla/firefox-translations-models>.
@@ -93,12 +93,12 @@ next to its license.
 |---|---|---|---|---|
 | [nspell](https://github.com/wooorm/nspell) | 2.1.5 | MIT | Titus Wormer | `src/vendor/nspell/LICENSE` |
 
-The dictionaries are not part of Inkwell: the desktop app downloads a language's dictionary from the npm registry with
+The dictionaries are not part of Morax: the desktop app downloads a language's dictionary from the npm registry with
 that language's translation model (or on its own, when the model is already there), if the person agrees, and keeps it
 with the models (`translation-models/dict-<language>` in the app's user data), together with its own license file
 (`license.txt`, where the package has one). They are the Hunspell dictionaries collected by Titus Wormer in
 <https://github.com/wooorm/dictionaries>, each pinned by version and SHA-256 in `electron/spell-dictionaries.json`, used
-unmodified as data. Each keeps its own license; those under the GPL or AGPL are never bundled with Inkwell, whose own
+unmodified as data. Each keeps its own license; those under the GPL or AGPL are never bundled with Morax, whose own
 code stays under the MIT License.
 
 | Dictionary (npm package) | Version | License | Download | On disk |
