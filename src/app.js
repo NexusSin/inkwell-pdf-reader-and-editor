@@ -9128,13 +9128,18 @@ function trPlace(job, P, el, next) {
     const set = el.set;
     let base = fl.fresh ? trFirstBase(job, el, top) : top - 0.8 * el.size;
     const n = set.lines.length;
+    // Where the paragraph breaks if it does not fit: never leaving its first line alone at the page's foot (an orphan)
+    // nor its last alone at the next page's top (a widow); when both cannot be had, the whole paragraph goes over.
+    let breakAt = -1;
+    if (!fl.fresh && n >= 2) {
+      let fits = 0; while (fits < n && base - fits * el.pitch - 0.3 * el.size >= fl.bottom) fits++;
+      if (fits < n) breakAt = fits < 2 ? 0 : n - fits === 1 ? (fits - 1 >= 2 ? fits - 1 : 0) : fits;
+    }
+    if (breakAt === 0) { trNextRegion(job, P); base = trFirstBase(job, el, fl.y); }
     set.lines.forEach((line, k) => {
       if (k) base -= el.pitch;
-      // (no last line alone at a page's top: the line before it goes over with it)
-      if (k && k === n - 2 && n >= 3 && base - 0.3 * el.size >= fl.bottom && base - el.pitch - 0.3 * el.size < fl.bottom) { trNextRegion(job, P); base = trFirstBase(job, el, fl.y); }
-      else if (k && base - 0.3 * el.size < fl.bottom) { trNextRegion(job, P); base = trFirstBase(job, el, fl.y); }
+      if (k && (k === breakAt || base - 0.3 * el.size < fl.bottom)) { trNextRegion(job, P); base = trFirstBase(job, el, fl.y); }
       if (!k && base - 0.3 * el.size < fl.bottom && !fl.fresh) { trNextRegion(job, P); base = trFirstBase(job, el, fl.y); }
-      if (!k && set.lines.length > 1 && base - el.pitch - 0.3 * el.size < fl.bottom && !fl.fresh) { trNextRegion(job, P); base = trFirstBase(job, el, fl.y); }   // no single first line at a page's foot
       fl.fresh = false;
       const left = R().x0 + (el.x0 - srcLeft);
       trPlaceLine(job, P, el, line, left, base, set.base);
