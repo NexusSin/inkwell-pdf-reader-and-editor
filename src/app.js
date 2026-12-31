@@ -8063,6 +8063,8 @@ function trElements(p) {
   els.forEach((e, k) => {
     const nx = els[k + 1];
     if (e.type === 'para' && (e.heading || (e.caption && nx?.type === 'band'))) e.keepNext = true;
+    // (as does a one-line lead-in that ends in a colon, a list item's "3. To implement simulation models:")
+    if (e.type === 'para' && e.lines.length === 1 && /:\s*$/.test(e.lines[0].text) && nx?.type === 'para') e.keepNext = true;
     if (e.type === 'band' && nx?.type === 'para' && nx.caption) e.keepNext = true;
   });
   return els.filter(e => !e.footnote).concat(els.filter(e => e.footnote));
@@ -8364,12 +8366,17 @@ function trCanonApply(job, text) {
     const c = trCanon(m, a); if (!c) continue;
     const to = m.to + (/\p{Lu}s$/u.test(a) && !/s$/.test(m.to) ? 's' : ''), ab = to.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
     out = out.replace(new RegExp(`(?<![\\p{L}\\p{N}])(${ab})(\\s*)\\(([\\p{L}][\\p{L}\\s'’,-]{2,80})\\)`, 'gu'), (all, x, sp, inner) => (inner.trim().split(/\s+/).length >= 2 ? `${x}${sp}(${c})` : all));
-    // (words right before "(ABBR)" whose initials spell it, but not as the one long form has it: "High Band Memory
-    // (HBM)" is "High Bandwidth Memory (HBM)")
-    const letters = trAbbrLetters(a), n = c.split(/\s+/).length;
-    if (letters) out = out.replace(new RegExp(`((?:[\\p{L}][\\p{L}'’-]*\\s+){${letters.length}})(\\(${ab}\\))`, 'gu'), (all, words, tail) => {
-      const ws = words.trim().split(/\s+/), ini = ws.map(w => trFold(w)[0]).join('');
-      return ini === letters.join('') && trFold(words.trim()) !== trFold(c) && n === ws.length ? `${c} ${tail}` : all;
+    // (words right before "(ABBR)" whose initials spell it, hyphenated words counting a letter a part, are the one long
+    // form: "high-performance computing (HPC)" and "High Band Memory (HBM)" are "High Performance Computing (HPC)" and
+    // "High Bandwidth Memory (HBM)")
+    const letters = trAbbrLetters(a);
+    if (letters) out = out.replace(new RegExp(`((?:[\\p{L}][\\p{L}'’-]*\\s+){1,${letters.length}})(\\(${ab}\\))`, 'gu'), (all, words, tail) => {
+      const ws = words.trim().split(/\s+/);
+      for (let k = ws.length; k >= 1; k--) {
+        const take = ws.slice(-k), ini = take.flatMap(w => w.split(/[-‐‑]/)).filter(Boolean).map(w => trFold(w)[0]).join('');
+        if (ini === letters.join('')) return [...ws.slice(0, -k), c].join(' ') + ' ' + tail;
+      }
+      return all;
     });
     const said = String(m.long || '').trim(); if (!said || /\p{N}/u.test(said)) continue;
     const words = said.split(/\s+/).map(w => w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('[\\s-]+');
@@ -8415,6 +8422,7 @@ function trAcronym(w) {
   return /^\p{Lu}\p{L}{1,4}$/u.test(w.replace(/(?<=\p{Lu})s$/u, '')) && (w.match(/\p{Lu}/gu) || []).length >= 2;
 }
 function trIdentifier(w) {
+  if (/^\.\p{Lu}{2,}$/u.test(w)) return true;   // (".NET": a name that starts with a stop)
   if (!/\p{L}/u.test(w) || trAcronym(w)) return false;
   if (/^\d+(\.\d+)?(st|nd|rd|th)$/.test(w) || /^\d+[-–]\p{Ll}+$/u.test(w)) return false;   // "2.5th", "128-core": words
   // (capitalised words joined by a hyphen are a compound in a title, "Work-Stealing"; "N-Queens", "P3D-DFS" are names)
@@ -8798,7 +8806,12 @@ async function trTranslateFlow(job, paras) {
     }
     const again = [];
     for (const [i, v] of views.entries()) {
-      const q = todo[i], lost = go < 3 ? trLostNames(v, got[i].pieces, job) : [];
+      const q = todo[i];
+      let lost = go < 3 ? trLostNames(v, got[i].pieces, job) : [];
+      // (a text that came back as it went, "Fig. 12: NUMA në HPC", was left alone because of its names: again, with
+      // its names as placeholders, so that the words around them are translated)
+      const fold = t => trFold(t).replace(/\s+/g, ' ').trim(), sent = v.parts.filter(x => x.k === 'text').map(x => x.text).join('');
+      if (go < 3 && !lost.length && v.names.length && /\p{Ll}{2,}/u.test(sent) && fold(got[i].pieces.filter(x => !x.atom).map(x => x.text).join('')) === fold(sent)) { for (const a of v.names) hard.get(q).add(a); again.push(q); continue; }
       if (window.__trDebug && new RegExp(window.__trDebug).test(q.text)) console.warn('TRDBG', go, JSON.stringify({ src: v.parts.map(p => p.k === 'atom' ? `[${p.atom.text}]` : p.text).join(''), names: v.names.map(a => a.text), how: got[i].how, out: got[i].pieces.map(p => p.atom ? `[${p.atom.text}]` : p.text).join(''), lost: lost.map(a => a.text) }));
       if (lost.length && !(await trNamesBack(job, v, got[i].pieces, lost))) { for (const a of trLostNames(v, got[i].pieces, job)) hard.get(q).add(a); again.push(q); continue; }
       q.view = v; q.got = got[i];
@@ -8830,7 +8843,7 @@ async function trTranslateFlow(job, paras) {
       if (next && !next.atom) next.text = c + (/^\s/.test(next.text) || !next.text ? next.text : ' ' + next.text); else q.out.splice(k + 1, 0, { look: null, text: c });
     });
     // (no space before a stop, a comma or a closing bracket, which the HTML mode sometimes leaves next to a tag)
-    for (const p of q.out) if (!p.atom) p.text = p.text.replace(/\s+/g, ' ').replace(/ +([.,)\]])/g, '$1');
+    for (const p of q.out) if (!p.atom) p.text = p.text.replace(/\s+/g, ' ').replace(/ +([.,)\]])(?![\p{L}\p{N}])/gu, '$1');   // (".NET" keeps its space)
     q.out.forEach((p, k) => { if (!p.atom && k && /^ [.,)\]]/.test(p.text)) p.text = p.text.slice(1); });
     if (!q.out.some(p => p.atom || p.text.trim())) q.out = q.parts.map(p => (p.k === 'atom' ? { atom: p.atom } : { look: p.look, text: p.text }));
     q.out = q.out.map(p => (p.atom ? p : { look: p.look === q.look ? null : p.look, text: p.text }));
@@ -9913,6 +9926,9 @@ async function trSaveCopy() {
       if (job.stop) break;
       card.page(i, n);
       const p = P[i];
+      // (a page that holds nothing but references, kept as drawn, is the original page itself: its entries cannot be
+      // pushed onto the next one)
+      if (p.kind === 'flow' && p.els?.length && p.els.every(e => e.refEntry || e.footnote)) { await closeRun(); order.push({ pg: p.pg }); continue; }
       if (p.kind === 'flow') {
         job.sources.push(p); run.push(p);
         trPrepFlowPage(job, p);
