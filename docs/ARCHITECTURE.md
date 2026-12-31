@@ -466,8 +466,16 @@ between paragraphs) in the new language; the copy may have more or fewer pages f
   them, inside a long form split around it, or past the words after it where the original ends it there; a bare
   abbreviation does not end up after its sentence's stop, nor in the sentence before the one it opens in the original
   with "It" in its place, nor before a preposition left with nothing after it. A table long form takes the case of
-  the words it replaces. Two abbreviations joined by a preposition ("NUMA në HPC") are two names, not one, so the
-  preposition is translated.
+  the words it replaces, and its number ("Graphics Processing Units (GPU)"); long-form words the model swapped
+  ("RAM resistant (ReRAM)") are the long form too. A noun the original sets after an abbreviation that names its kind
+  ("arkitekturat NUMA") goes before it ("NUMA architectures"). Two abbreviations joined by a preposition ("NUMA në
+  HPC") are two names, not one, so the preposition is translated. A word the model writes twice running is written
+  once where the original repeats no word of substance (`trNoRepeats`).
+- **Contents entries worded as their headings** (`trTitles`, `trTitleOut`). An entry is matched to its heading by its
+  words (and, where the original spells a word two ways, by its section number and most of its words); each such title
+  is translated once, as the heading with its number and alone (a third time, as a sentence, only to vote on its
+  words), and the one with fewer words that neither the other translations nor the document use, then more word
+  pairs they use, is set in both places.
 - **Documents set by a word processor.** Figures float as LaTeX places them only in documents TeX made (the producer
   says so); in others a figure keeps its place in the reading order, and moves to the next page with the heading
   above it when it does not fit. A paragraph's alignment is decided for the whole paragraph, across a page or column

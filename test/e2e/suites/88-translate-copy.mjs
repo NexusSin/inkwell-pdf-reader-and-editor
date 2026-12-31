@@ -230,10 +230,34 @@ export async function run(b, t) {
     ['They promise to fill the gap between traditional volatile storage (DRAM) and non-volatile storage (SSD) NVM. It offers the speed of the DRAM with the stability of SSDs.',
       'Ato premtojnë të mbushin hendekun midis ruajtjes tradicionale të paqëndrueshme (DRAM) dhe ruajtjes jo të paqëndrueshme (SSD). NVM ofron shpejtësinë e DRAM me stabilitetin e SSD-ve.',
       'They promise to fill the gap between traditional volatile storage (DRAM) and non-volatile storage (SSD). NVM offers the speed of the DRAM with the stability of SSDs.'],
+    // (the noun Albanian sets after an abbreviation that names its kind, set before it; a long form the model wrote
+    // in another order, and one in the plural, the one long form in the same number)
+    ['This minimizes latency by utilizing the locality of memory references in architectures NUMA (63).',
+      'Kjo minimizon latencën duke shfrytëzuar lokalitetin e referencave të memories në arkitekturat NUMA (63).',
+      'This minimizes latency by utilizing the locality of memory references in NUMA architectures (63).'],
+    ['Technologies such as 3D XPoint, Phase-Change Memory (PCM) and RAM resistant (ReRAM) promise to fill the gap.',
+      'Teknologjitë si 3D XPoint, phase-change memory (PCM) dhe resistive RAM (ReRAM) premtojnë të mbushin hendekun.',
+      'Technologies such as 3D XPoint, Phase-Change Memory (PCM) and Resistive RAM (ReRAM) promise to fill the gap.'],
+    ['Graphics Processing Units (GPU) have become a key component in HPC systems.',
+      'Grafical Processing Units (GPU) janë bërë një komponent kyç në sistemet HPC.',
+      'Graphics Processing Units (GPU) have become a key component in HPC systems.'],
   ];
   const fixed = await ev(`(async () => { const m = await import('/app/app.js'), job = { from: 'sq', to: 'en', abbr: m.trTableAbbr() };
     return ${q(ACRONYM_FIXES)}.map(([out, src]) => m.trAcronymText(job, out, src)); })()`);
   ACRONYM_FIXES.forEach(([out, , want], k) => t.ok(`translated copy (abbreviations): "${out.slice(0, 60)}…" is set right`, fixed[k] === want, JSON.stringify({ got: fixed[k], want })));
+  // A word the model wrote twice running is written once, where the original repeats no word of substance (Albanian's
+  // "të të dhënave" repeats a small word only); where the original repeats one, the copy may too
+  const REPEATS = [
+    ['With the shift from one-core to multi-core processing processing, there has been a display of more sophisticated techniques.',
+      'Me kalimin nga përpunimi me një bërthamë në përpunimin me shumë bërthama, ka pasur një shfaqje të teknikave më të sofistikuara.',
+      'With the shift from one-core to multi-core processing, there has been a display of more sophisticated techniques.'],
+    ['It reduces fragmentation and makes the operations of allocating and more more predictable memory.',
+      'Ai redukton fragmentimin dhe i bën operacionet e alokimit dhe çalokimit të memories më të parashikueshme, si për të të dhënat.',
+      'It reduces fragmentation and makes the operations of allocating and more predictable memory.'],
+    ['It was very, very fast: fast fast enough.', 'Ishte shumë, shumë i shpejtë: i shpejtë shpejtë mjaftueshëm.', 'It was very, very fast: fast fast enough.'],
+  ];
+  const once = await ev(`import('/app/app.js').then(m => ${q(REPEATS)}.map(([out, src]) => m.trNoRepeats(out, src)))`);
+  REPEATS.forEach(([out, , want], k) => t.ok(`translated copy: a word written twice by the model ${want === out ? 'stays twice where the original repeats one too' : 'is written once'} ("${out.slice(0, 50)}…")`, once[k] === want, JSON.stringify({ got: once[k], want })));
   // ...and a sentence the model already wrote right is left as it was
   const kept = 'Memory management in High Performance Computing (HPC) systems, such as those with Non-Volatile Memory (NVM), is essential.';
   t.ok('translated copy (abbreviations): a sentence whose abbreviations are already right is left as it was', await ev(`import('/app/app.js').then(m => m.trAcronymText({ to: 'en', abbr: m.trTableAbbr() }, ${q(kept)}, ''))`) === kept);
@@ -254,7 +278,9 @@ export async function run(b, t) {
     ['Metodat përfshijnë koha mesatare deri në dështim (MTTF), koha mesatare për riparim (MTTR) dhe', 'Metodat përfshijnë Mean Time To Failure (MTTF), Mean Time To Repair (MTTR) dhe'],
     ['si shkallëzimi dinamik i tensionit dhe frekuencës (DVFS), dhe', 'si Dynamic Voltage and Frequency Scaling (DVFS), dhe'],
     ['zhvillimin e sistemeve të përpunimit masivisht paralel (MPP).', 'zhvillimin e sistemeve të Massively Parallel Processing (MPP).'],
-    ['krahasuar me structure-of-arrays (SoA).', 'krahasuar me Structure of Arrays (SoA).'],
+    // (the long form's own words already, in another spelling: left for the model as written, and set to the one long
+    // form after translation, trCanonApply)
+    ['krahasuar me structure-of-arrays (SoA).', 'krahasuar me structure-of-arrays (SoA).'],
     // (an example in brackets, not a long form: its translation, "non-volatile storage", is no Solid-State Drive)
     ['midis ruajtjes tradicionale të paqëndrueshme (DRAM) dhe ruajtjes jo të paqëndrueshme (SSD).', 'midis ruajtjes tradicionale të paqëndrueshme (DRAM) dhe ruajtjes jo të paqëndrueshme (SSD).'],
   ];
@@ -284,6 +310,13 @@ export async function run(b, t) {
   const bullet = m => m.items.filter(i => i.s.trim() === '•').map(i => i.f);
   t.ok('translated copy (word processor): the bullets are drawn in the original\'s own glyphs and font', bullet(RM).length === 3 && JSON.stringify(bullet(CM)) === JSON.stringify(bullet(RM)), JSON.stringify({ orig: bullet(RM), copy: bullet(CM) }));
   t.ok('translated copy (word processor): the English bibliography is kept as it was drawn, not set again', /A\. Smith and B\. Jones\. Memory management in high performance computing systems/.test(repPages.join(' ')) && !rep.some(b => /Smith|Wilson|Brown/.test(b.text)), JSON.stringify(rep.filter(b => /Smith/.test(b.text))));
+  // (each contents entry says what its heading says: the two are translated once, trTitles)
+  // (an entry's number is in the contents' first column, where "1.1" is; its title on the same row after it)
+  const numX = rep.find(b => b.text === '1.1')?.x;
+  const entryOf = n => { const nb = rep.find(b => b.text === n && Math.abs(b.x - numX) < 2); return nb ? rep.filter(b => Math.abs(b.y - nb.y) < 2 && b.x > nb.x + 20 && /\p{L}{2}/u.test(b.text)).map(b => b.text)[0] : null; };
+  const headOf = n => rep.find(b => b.text.startsWith(n + ' ') && /\p{L}{2}/u.test(b.text))?.text.slice(n.length + 1) ?? null;
+  t.ok('translated copy (word processor): each contents entry is worded as the heading it points to', ['1', '1.1', '2'].every(n => entryOf(n) && entryOf(n) === headOf(n)),
+    JSON.stringify(['1', '1.1', '2'].map(n => [entryOf(n), headOf(n)])));
   t.ok('translated copy (word processor): a contents entry that wraps has its page number on its last line', (() => { const n = rep.find(b => b.text === '1.2'); if (!n) return false; const lines = rep.filter(b => /\p{L}/u.test(b.text) && b.y >= n.y - 1 && b.y < n.y + 25 && b.x > n.x + 20); const last = lines.sort((a, c) => c.y - a.y)[0]; return lines.length === 2 && rep.some(b => b.text === '2' && Math.abs(b.y - last.y) < 2); })(), JSON.stringify(rep.filter(b => b.y < 300).map(b => [b.text.slice(0, 30), b.x, b.y])));
   // a list item's wrapped line starts at the item's text, not at its bullet (the third item wraps: "...themselves (9).")
   const cont = rep.find(b => /themselves|eux-mêmes/.test(b.text) && b.text.length < 40), firstL = cont && rep.filter(b => b.y < cont.y && cont.y - b.y < 20).sort((a, c) => c.y - a.y)[0];

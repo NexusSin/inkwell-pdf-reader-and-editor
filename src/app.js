@@ -8246,11 +8246,11 @@ const TR_ABBR = [
 // English when the document itself does not spell one out in English: one long form per abbreviation, everywhere.
 const TR_EXPAND = {
   NUMA: 'Non-Uniform Memory Access', HPC: 'High Performance Computing', NVM: 'Non-Volatile Memory', HBM: 'High-Bandwidth Memory', DMA: 'Direct Memory Access',
-  FPGA: 'Field-Programmable Gate Array', ReRAM: 'Resistive Random-Access Memory', DRAM: 'Dynamic Random-Access Memory', SRAM: 'Static Random-Access Memory',
+  FPGA: 'Field-Programmable Gate Array', ReRAM: 'Resistive RAM', DRAM: 'Dynamic Random-Access Memory', SRAM: 'Static Random-Access Memory',
   DVFS: 'Dynamic Voltage and Frequency Scaling', PUE: 'Power Usage Effectiveness', MTTF: 'Mean Time To Failure', MTTR: 'Mean Time To Repair', MTBF: 'Mean Time Between Failures',
   SoA: 'Structure of Arrays', AoS: 'Array of Structures', MPP: 'Massively Parallel Processing', CFD: 'Computational Fluid Dynamics', GPU: 'Graphics Processing Unit',
   CPU: 'Central Processing Unit', TPU: 'Tensor Processing Unit', RAM: 'Random-Access Memory', SSD: 'Solid-State Drive', HDD: 'Hard Disk Drive', HMC: 'Hybrid Memory Cube',
-  SCM: 'Storage Class Memory', ML: 'Machine Learning', AI: 'Artificial Intelligence', HPL: 'High Performance Linpack', HPCG: 'High Performance Conjugate Gradient',
+  SCM: 'Storage Class Memory', ML: 'Machine Learning', AI: 'Artificial Intelligence', HPL: 'High Performance Linpack', HPCG: 'High Performance Conjugate Gradients',
   NPB: 'NAS Parallel Benchmarks', MPI: 'Message Passing Interface', DSM: 'Distributed Shared Memory', PCM: 'Phase-Change Memory', PDE: 'Partial Differential Equation',
   EDP: 'Energy-Delay Product', API: 'Application Programming Interface', OS: 'Operating System', SIMD: 'Single Instruction, Multiple Data', TLB: 'Translation Lookaside Buffer',
   ECC: 'Error-Correcting Code', IoT: 'Internet of Things', PGAS: 'Partitioned Global Address Space', CXL: 'Compute Express Link', TM: 'Transactional Memory',
@@ -8280,6 +8280,8 @@ function trLongForm(letters, words) {
     const w = words[wi], parts = w.split(/[-‐‑]/).filter(Boolean), f = trFold(w);
     if (parts.length > 1 && parts.length <= li + 1 && parts.every((p, k) => ini(p) === letters[li - parts.length + 1 + k])) { const r = go(li - parts.length, wi - 1, false); if (r >= 0) return r; }
     if (f[0] === letters[li]) { const r = go(li - 1, wi - 1, false); if (r >= 0) return r; }
+    // (a word in capitals gives all its letters: "resistive RAM" is ReRAM)
+    if (/^\p{Lu}{2,}$/u.test(w) && f.length <= li + 1 && letters.slice(li - f.length + 1, li + 1).join('') === f) { const r = go(li - f.length, wi - 1, false); if (r >= 0) return r; }
     if (li >= 1 && f.length > 2 && f[0] === letters[li - 1] && f[1] === letters[li]) { const r = go(li - 2, wi - 1, false); if (r >= 0) return r; }
     if (!first && TR_FUNCTION_WORDS.has(w.toLowerCase())) return go(li, wi - 1, false);
     return -1;
@@ -8373,6 +8375,11 @@ const TR_ACRO_ENDINGS = {
   hu: { plural: ['k', 'ek', 'ok'], other: /^(\p{Ll}{1,4})$/u },
   et: { plural: ['d', 'de'], other: /^(\p{Ll}{1,4})$/u },
 };
+// A long form in the number of the words it replaces: "Graphics Processing Units (GPU)" keeps its plural.
+function trPlural(c, last) {
+  const a = trFold(String(last || '')), b = trFold(c.split(/\s+/).at(-1));
+  return !/s$/.test(c) && (a === b + 's' || a === b + 'es') ? c + 's' : c;
+}
 // A long form in the case of the words it replaces: the table's, which the sentence spells in lower case, in lower case
 // ("computational fluid dynamics (CFD)"); the document's own as the document writes it.
 function trCased(m, c, said) {
@@ -8396,14 +8403,19 @@ function trCanonApply(job, text) {
     const letters = trAbbrLetters(to);
     if (letters) out = out.replace(new RegExp(`((?:[“"‘]?[\\p{L}][\\p{L}'’‐‑-]*[”"]?\\s+){1,${2 * letters.length + 1}})\\((${ab})\\)`, 'gu'), (all, words, x) => {
       const ws = words.trim().split(/\s+/), core = ws.map(w => w.replace(/^[“"‘]|[”"]$/gu, ''));
-      const at = trLongForm(letters, core);
+      let at = trLongForm(letters, core);
+      // (or its last two or three words in another order, which the model swapped: "RAM resistant (ReRAM)")
+      for (let k = 2; at < 0 && k <= Math.min(3, core.length); k++) {
+        const tail = core.slice(-k), orders = k === 2 ? [[1, 0]] : [[0, 2, 1], [1, 0, 2], [1, 2, 0], [2, 0, 1], [2, 1, 0]];
+        if (orders.some(o => trLongForm(letters, o.map(j => tail[j])) === 0)) at = core.length - k;
+      }
       if (at < 0) return all;
       const take = ws.slice(at), open = /^[“"‘]/u.exec(take[0])?.[0] || '', close = /[”"]$/u.exec(take.at(-1))?.[0] || '';
-      return [...ws.slice(0, at), open + trCased(m, trCanon(m, x), core[at]) + close].join(' ') + ` (${x})`;
+      return [...ws.slice(0, at), open + trCased(m, trPlural(trCanon(m, x), core.at(-1)), core[at]) + close].join(' ') + ` (${x})`;
     });
     const said = String(m.long || '').trim(); if (!said || /\p{N}/u.test(said)) continue;
     const words = said.split(/\s+/).map(w => w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('[\\s-]+');
-    out = out.replace(new RegExp(`(?<![\\p{L}])${words}(\\s*\\((${ab})\\))`, 'giu'), (all, tail, x) => trCased(m, trCanon(m, x), all) + tail);
+    out = out.replace(new RegExp(`(?<![\\p{L}])${words}(\\s*\\((${ab})\\))`, 'giu'), (all, tail, x) => trCased(m, trPlural(trCanon(m, x), all.slice(0, -tail.length).trim().split(/\s+/).at(-1)), all.slice(0, -tail.length)) + tail);
   }
   return out;
 }
@@ -8419,7 +8431,9 @@ function trLongFormsIn(abbr, text, put = null) {
   for (const site of trLongFormSites(abbr, text)) {
     // (one in another word order only where its translation was found to say the same thing: trLearnLongForms)
     if (site.how === 'order' && !site.entry.orders?.has(trOrderKey(site.said))) continue;
-    if (site.said !== site.canon) { hits.push(site); put?.push({ a: site.a, said: site.said, canon: site.canon }); }
+    // (not where the words are the long form's already, in another case or spelling: "phase-change memory (PCM)" goes
+    // as written, set to the one long form after, trCanonApply; written over, the model may stumble on the sentence)
+    if (site.said !== site.canon && !trSameLong(site.said, site.canon)) { hits.push(site); put?.push({ a: site.a, said: site.said, canon: site.canon }); }
   }
   let out = text;
   for (const h of hits.reverse()) out = out.slice(0, h.s) + h.canon + out.slice(h.e);
@@ -8452,7 +8466,9 @@ function trLongFormSites(abbr, text) {
     let at = trLongForm(letters, words), how = 'initials';
     if (at < 0) { at = trContentSpan(words, c); how = 'order'; }
     if (at < 0) continue;
-    out.push({ a, entry, canon: c, how, s: toks[at].s, e: toks.at(-1).e, said: text.slice(toks[at].s, toks.at(-1).e) });
+    // (a long form the document writes in the plural, "Processing Units (GPU)", is the plural one)
+    const canon = trPlural(c, words.at(-1));
+    out.push({ a, entry, canon, how, s: toks[at].s, e: toks.at(-1).e, said: text.slice(toks[at].s, toks.at(-1).e) });
   }
   return out;
 }
@@ -8514,6 +8530,11 @@ const TR_COUNTABLE = /(Unit|Array|Drive|Disk|Device|Cube|Processor|Accelerator|N
 function trAcronymText(job, text, src = '') {
   if (!text || !job?.abbr) return text;
   let s = text;
+  // a noun the original sets after an abbreviation that names its kind, at the end of a phrase ("arkitekturat NUMA"),
+  // which English sets before it: "in architectures NUMA (63)" is "in NUMA architectures (63)" (a plural noun after a
+  // preposition only)
+  s = s.replace(new RegExp(`(?<![\\p{L}\\p{N}])(${TR_PREPS})\\s+(\\p{Ll}{3,}s)\\s+(${TR_ACRO})(?=\\s*(?:[.,;:!?]|\\(\\d|[\\uE000-\\uF8FF]|$))`, 'gu'), (all, prep, noun, x) =>
+    (new RegExp(`\\p{Ll}{3,}\\s+${x}(?=\\s*(?:[.,;:!?(]|$))`, 'u').test(src) ? `${prep} ${x} ${noun}` : all));
   const bare = new RegExp(`^${TR_ACRO}s?$`, 'u');
   // an abbreviation after its paragraph's last stop, where the original ends with it: back before the stop
   s = s.replace(new RegExp(`([\\p{L}\\p{N}])([.!?])\\s+(${TR_ACRO})(s?)\\s*$`, 'u'), (all, prev, stop, x, pl) => {
@@ -8562,6 +8583,13 @@ function trAcronymText(job, text, src = '') {
     }
   }
   return trCanonApply(job, s);
+}
+// A word the model wrote twice running ("processing processing", "more more predictable") once, where the original
+// repeats no word of substance (Albanian's "të të dhënave" repeats a small word only).
+const TR_REPEAT = /(?<![\p{L}\p{N}])(\p{L}[\p{L}'’-]*)\s+\1(?![\p{L}\p{N}])/giu;
+function trNoRepeats(text, src = '') {
+  if (!text || [...String(src).matchAll(TR_REPEAT)].some(m => !TR_FUNCTION_WORDS.has(m[1].toLowerCase()))) return text;
+  return text.replace(TR_REPEAT, (all, w) => (TR_FUNCTION_WORDS.has(w.toLowerCase()) ? all : w));
 }
 // One "(X)" at `i` set right after its long form (trAcronymText).
 function trAcronymPlace(s, i, br, letters, ends = false) {
@@ -9110,9 +9138,10 @@ function trLongFormKept(job, q, pieces, src) {
   }
   return !broken.length;
 }
-// The abbreviations of a translated paragraph set right and given their one long form (trAcronymText), across its
-// pieces: a name kept as a placeholder that is an abbreviation in the paragraph's look is a word again (it is drawn as
-// one anyway), and every other atom a mark that the rules move no word across.
+// The abbreviations of a translated paragraph set right and given their one long form (trAcronymText), and a word the
+// model wrote twice written once (trNoRepeats), across the paragraph's pieces: a name kept as a placeholder that is an
+// abbreviation in the paragraph's look is a word again (it is drawn as one anyway), and every other atom a mark that
+// the rules move no word across.
 function trAcronymPieces(job, q) {
   if (!job.abbr || !q.out?.length) return;
   const src = q.parts.map(p => (p.k === 'atom' ? (p.atom.word ? p.atom.word.map(w => w.text).join('') : ' ') : p.text)).join('');
@@ -9125,11 +9154,11 @@ function trAcronymPieces(job, q) {
   const marks = merged.filter(p => p.atom);
   // (one look only, and no character of the marks' range in the words: otherwise piece by piece)
   if (merged.some(p => !p.atom && (p.look != null || /[\uE000-\uF8FF]/u.test(p.text))) || marks.length > 6000) {
-    q.out = merged.map(p => (p.atom ? p : { ...p, text: trAcronymText(job, p.text, src) }));
+    q.out = merged.map(p => (p.atom ? p : { ...p, text: trAcronymText(job, trNoRepeats(p.text, src), src) }));
     return;
   }
   const flat = merged.map(p => (p.atom ? String.fromCharCode(0xE000 + marks.indexOf(p)) : p.text)).join('');
-  const fixed = trAcronymText(job, flat, src), pieces = [];
+  const fixed = trAcronymText(job, trNoRepeats(flat, src), src), pieces = [];
   let buf = '';
   for (const ch of fixed) {
     const k = ch.charCodeAt(0) - 0xE000;
@@ -9764,6 +9793,109 @@ function trLearnGaps(job, pages) {
   }
   job.gaps = new Map([...seen].filter(([, v]) => v.length >= 2).map(([k, v]) => [k, trUsual(v)]));
 }
+// A title as a key: its words, folded, without the section number before them or the dots and page number after.
+function trTitleKey(text) {
+  return trFold(String(text || '')).replace(/^\s*\d+(?:\.\d+)*\.?\s+/u, '').replace(/[\s.…·]+\d*\s*$/u, '').replace(/\s+/gu, ' ').trim();
+}
+// Contents entries and the headings they point to, translated once. A word processor makes its table of contents from
+// the headings, so an entry says what its heading says; the model, given the two apart (an entry without its number,
+// a heading with it), words them differently ("Load Balancement", "Load Balancing"). Each title that is both an entry
+// and a heading is translated as the heading (with its number) and alone, and one is kept for both: the one with fewer
+// words the model made up (words neither the other titles' translations nor the document itself use), else the one
+// with more pairs of words that they use ("Machine Learning", not "Learning Machine"), else the one that drops no word
+// of the other ("Energy Efficiency", not "Efficiency"), else the one whose own words the other titles use more, else
+// the one the model gave most often, else the heading's. A title whose names (acronyms, the
+// document's names) a translation loses is left to the paragraph's own translation.
+async function trTitles(job, pages) {
+  job.titles = new Map();
+  const at = new Map();   // key -> { toc, head, text, num, names }
+  const note = (q, kind, text, key = trTitleKey(text)) => {
+    if (!key || !/\p{L}{2}/u.test(key) || key.length > 300) return;
+    q.titleKey = key;
+    const x = at.get(key) || { toc: 0, head: 0, text: text.replace(/^\s*\d+(?:\.\d+)*\.?\s+/u, '').replace(/[\s.…·]+\d*\s*$/u, '').replace(/\s+/gu, ' ').trim(), num: null, names: q.lines[0]?.P?.names };
+    x[kind]++;
+    if (kind === 'head') x.num ??= /^\s*(\d+(?:\.\d+)*\.?)\s+/u.exec(text)?.[1] || null;
+    at.set(key, x);
+  };
+  const heads = new Map(), tocs = [], numOf = t => /^\s*(\d+(?:\.\d+)*)\.?(?:\s|$)/u.exec(t)?.[1] || null;
+  for (const P of pages) for (const e of P.els || []) {
+    if (e.type === 'para' && e.heading && !e.footnote) { const text = e.lines.map(l => l.text).join(' '); note(e, 'head', text); if (numOf(text) && e.titleKey) heads.set(numOf(text), e.titleKey); }
+    if (e.rows && e.toc) for (const r of e.rows) for (const c of r.cells) if (!c.mergedCell && !c.leader && /\p{L}{2}/u.test(c.lines[0].text)) {
+      // (its section number: at its start, or in the cell before it on its row)
+      const text = c.lines.map(l => l.text).join(' '), before = r.cells.filter(o => o !== c && o.x0 < c.x0 && /^\s*\d+(?:\.\d+)*\.?\s*$/u.test(o.lines[0].text)).sort((a, b) => b.x0 - a.x0)[0];
+      tocs.push({ c, text, num: numOf(text) || (before ? numOf(before.lines[0].text) : null) });
+    }
+  }
+  // An entry is its heading's: the same words; or, where the original's entry and heading differ a little (a word spelt
+  // two ways, "Harduerit" and "Hardware-it"), the heading with its number whose words are mostly the entry's
+  const stems = t => (t.match(/\p{L}{3,}/gu) || []).filter(w => !TR_FUNCTION_WORDS.has(w)).map(w => w.slice(0, 5));
+  for (const { c, text, num } of tocs) {
+    let key = trTitleKey(text);
+    if (!at.get(key)?.head && num && heads.has(num)) {
+      const h = heads.get(num), a = stems(key), b = stems(h), shared = a.filter(w => b.includes(w)).length;
+      // (the entry's own words are translated too, a candidate for both: the heading may be the one spelt wrong)
+      if (shared >= 0.6 * Math.max(a.length, b.length)) { key = h; (at.get(h).alts ??= new Set()).add(text.replace(/^\s*\d+(?:\.\d+)*\.?\s+/u, '').replace(/[\s.…·]+\d*\s*$/u, '').replace(/\s+/gu, ' ').trim()); }
+    }
+    note(c, 'toc', text, key);
+  }
+  const both = [...at].filter(([, x]) => x.toc && x.head).slice(0, 600);
+  if (!both.length) return;
+  // (a third time as a sentence, with a stop, only to vote on the words: the model words a title a little differently
+  // each way, and a word it made up is seldom made up twice; as a sentence it may gain an article, so it is not kept)
+  const asked = [...new Set(both.flatMap(([, x]) => [x.text, x.num ? `${x.num} ${x.text}` : null, `${x.text}.`, ...(x.alts || [])]).filter(Boolean))];
+  let got;
+  try { got = await trTranslate(job.from, job.to, asked); } catch { return; }
+  const out = new Map(asked.map((t, k) => [t, trAcronymText(job, trAbbrApply(job, String(got[k] || '').trim()), t)]));
+  const plans = both.map(([key, x]) => {
+    const alone = out.get(x.text), numbered = x.num ? out.get(`${x.num} ${x.text}`) : null, stopped = out.get(`${x.text}.`)?.replace(/\.$/u, '');
+    const strip = t => (t && t.startsWith(x.num) ? t.slice(x.num.length).trim() : null);
+    // (the names in the title, which a translation must keep as written)
+    const names = x.text.split(/\s+/).map(w => w.replace(/^[(\[“"'‘]+|[)\]”"'’,.;:!?]+$/gu, '')).filter(w => /^\p{Lu}[\p{Lu}\p{N}]+s?$/u.test(w) || x.names?.has(w));
+    const keep = t => t && /\p{L}/u.test(t) && names.every(n => trCount(t, trAbbrEntry(job.abbr, n)?.to || n) > 0);
+    const all = [strip(numbered), alone, ...[...(x.alts || [])].map(t => out.get(t))].filter(keep), heard = [...all, stopped].filter(keep);
+    return { key, cands: [...new Set(all)], heard, votes: t => heard.filter(u => u === t).length };
+  });
+  // a word (and a pair of words) is one where the document itself uses it (English words in its text, "Load
+  // Balancing"), or where another title's translations do (not this title's own: the model may copy a word spelt
+  // wrong into each of them, "Softaware")
+  const toks = t => trFold(t).match(/\p{L}{2,}/gu) || [], mine = t => [...new Set(toks(t).filter(w => w.length >= 3))];
+  const pairs = t => { const w = toks(t); return [...new Set(w.slice(1).map((x, k) => w[k] + ' ' + x))]; };
+  const seen = new Map(), docPairs = new Set();
+  for (const p of plans) { p.has = new Set(p.heard.flatMap(t => [...mine(t), ...pairs(t)])); for (const w of p.has) seen.set(w, (seen.get(w) || 0) + 1); }
+  const elsewhere = (w, p) => (seen.get(w) || 0) - (p.has.has(w) ? 1 : 0) >= 1;
+  for (const P of pages) for (const l of P.lines || []) for (const x of pairs(l.text)) docPairs.add(x);
+  const docWords = pages[0]?.words || new Set();
+  const madeUp = (t, p) => mine(t).filter(w => !elsewhere(w, p) && !docWords.has(w) && !TR_FUNCTION_WORDS.has(w)).length;
+  // (how often the other titles use the words one candidate has and the other has not: "scalability" more than
+  // "escalability", which the model also makes up elsewhere)
+  const commoner = (a, b, p) => mine(a).filter(w => !mine(b).includes(w)).reduce((n, w) => n + (seen.get(w) || 0) - (p.has.has(w) ? 1 : 0), 0);
+  const known = (t, p) => pairs(t).filter(x => elsewhere(x, p) || docPairs.has(x)).length;
+  for (const p of plans) {
+    if (!p.cands.length) continue;
+    // (the candidates in order, the heading's first: each better one replaces the one kept so far)
+    let pick = p.cands[0];
+    for (const b of p.cands.slice(1)) {
+      const a = pick, ma = madeUp(a, p), mb = madeUp(b, p), ka = known(a, p), kb = known(b, p), wa = mine(a), wb = mine(b);
+      if (ma !== mb) { if (mb < ma) pick = b; }
+      else if (ka !== kb) { if (kb > ka) pick = b; }
+      else if (wb.length > wa.length && wa.every(w => wb.includes(w))) pick = b;
+      else if (commoner(a, b, p) !== commoner(b, a, p)) { if (commoner(b, a, p) > commoner(a, b, p)) pick = b; }
+      else if (p.votes(b) > p.votes(a)) pick = b;
+    }
+    job.titles.set(p.key, pick);
+  }
+}
+// A contents entry or heading whose title has its one translation (trTitles): its words set to it, its section number
+// kept before it. Only where its words are of one look, with no formula, citation or link of its own in them.
+function trTitleOut(job, q) {
+  const t = q.titleKey && job.titles?.get(q.titleKey);
+  if (!t || !q.parts?.length || q.parts.some(p => p.ref || (p.k === 'atom' && (!p.atom.soft || p.atom.word?.length !== 1)))) return false;
+  const looks = new Set(q.parts.map(p => (p.k === 'atom' ? p.atom.word[0].look : p.look)));
+  if (looks.size !== 1) return false;
+  const look = [...looks][0], num = /^\s*(\d+(?:\.\d+)*\.?)\s+/u.exec(q.parts.map(p => (p.k === 'atom' ? p.atom.word[0].text : p.text)).join(''))?.[1];
+  q.out = [{ look: look === q.look ? null : look, text: (num ? num + ' ' : '') + t }];
+  return true;
+}
 // The last paragraph of one flowing page and the first of the next, joined when one runs on into the other.
 function trJoinPages(job, Pa, Pb) {
   const last = Pa.els.filter(e => e.type === 'para' && !e.footnote).at(-1), first = trFirstText(Pb.els);
@@ -9787,7 +9919,9 @@ async function trFlowPage(job, P) {
   // would move its pieces about)
   const MATH_NAMES = /^(min|max|log|ln|lg|exp|sin|cos|tan|cot|sec|csc|arcsin|arccos|arctan|sinh|cosh|tanh|lim|sup|inf|arg|argmin|argmax|det|dim|gcd|lcm|mod|deg|ker|hom|Pr|var|cov|tr|diag|sgn|sign)$/i;
   // (nor is a number alone, arabic or roman: a page number "iv" is no word to translate)
-  const words = all.filter(q => !q.kept && !/^[\s(\[]*(\d+|[ivxlcdm]+|[IVXLCDM]+)[.)\]]?\s*$/.test(q.text) && (q.text.match(/\p{L}{2,}/gu) || []).some(w => !MATH_NAMES.test(w)));
+  // (a contents entry and its heading take the one translation of their title: trTitles)
+  const titled = all.filter(q => trTitleOut(job, q));
+  const words = all.filter(q => !q.kept && !titled.includes(q) && !/^[\s(\[]*(\d+|[ivxlcdm]+|[IVXLCDM]+)[.)\]]?\s*$/.test(q.text) && (q.text.match(/\p{L}{2,}/gu) || []).some(w => !MATH_NAMES.test(w)));
   if (job.stop) return;
   await trTranslateFlow(job, words);
   // what is not translated keeps its words, with the spaces its formulas had around them
@@ -9803,7 +9937,7 @@ async function trFlowPage(job, P) {
   for (const q of all) {
     await trFlowFonts(job, ctx, q);
     if (q.leader) trTocLeader(job, q, els);
-    const translated = words.includes(q);
+    const translated = words.includes(q) || titled.includes(q);
     q.dir = translated ? (rtl ? 'rtl' : 'ltr') : 'ltr';
     const flip = q.dir === 'rtl';
     q.cssAlign = q.align === 'justify' ? 'fill' : q.align === 'left' ? (flip && !q.cell && !q.furniture ? 'right' : 'left') : q.align;
@@ -10211,6 +10345,8 @@ async function trSaveCopy() {
     // pages already in the new language (a bibliography in English inside an Albanian thesis) are kept as they are
     // the space between paragraphs, after headings and after captions, as the document has it (trTopFor)
     trLearnGaps(job, P.filter(p => p.kind === 'flow'));
+    // each contents entry worded as its heading (trTitles)
+    await trTitles(job, P.filter(p => p.kind === 'flow'));
     // page by page: flowing stretches become new pages; other pages are translated where they stand or kept
     const order = [], fixed = [];
     let run = [];
@@ -10779,4 +10915,4 @@ setupDesktop();
 
 // For the tests (test/e2e/suites/88-translate-copy.mjs), which import this module again and so reach the copy's
 // abbreviation rules, plain text functions, to check them sentence by sentence (the page itself exports nothing).
-export { trAcronymText, trLongFormsIn, trTableAbbr };
+export { trAcronymText, trLongFormsIn, trTableAbbr, trNoRepeats };

@@ -131,7 +131,8 @@ Acrobat Reader cannot change a PDF's own text; that is an Acrobat Pro tool. Inkw
   a table of contents keeps each level's numbers, titles and page numbers at their tab stops, an entry that wraps
   staying one entry; abbreviations the document defines take the new language's form everywhere (IA becomes AI in
   English), listed in the summary, each with one long form set right before its bracket ("High Performance Computing
-  (HPC)", "Direct Memory Access (DMA)"); text already in the new language is kept as it is drawn; figures keep their
+  (HPC)", "Direct Memory Access (DMA)"); each contents entry is worded as the heading it points to; text already in
+  the new language is kept as it is drawn; figures keep their
   place in documents from a word processor; algorithms are translated line by line, their keywords the same way throughout,
   with their formulas as drawn; tables keep their columns, with cells growing to fit; figures and tables that do not
   fit at the foot of a page go to the top of the next while the text fills the page; running heads and footers repeat, with page numbers counted again; footnotes, links, internal
