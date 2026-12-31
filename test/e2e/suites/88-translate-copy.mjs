@@ -162,12 +162,18 @@ export async function run(b, t) {
   await summary();
   const tocBlocks = await ev(`window.__native.typeset.flatMap(r => r.pages.flatMap(p => p.blocks.map(b => ({ x: +b.x.toFixed(1), y: Math.round(b.y), text: b.spans.map(s => s.text).join('').trim() }))))`);
   const rowsOut = [...tocBlocks.reduce((m, b) => m.set(b.y, [...(m.get(b.y) || []), b]), new Map())].sort((a, b2) => a[0] - b2[0]).map(([, bs]) => bs.sort((a, b2) => a.x - b2.x)).filter(bs => /^([0-9]|v)$/.test(bs.at(-1).text));
-  const tocOff = TOC_ROWS.map(([num, x, , page], k) => {
-    const bs = rowsOut[k] || [], want = num ? [x, TOC_TITLE_X[x], 520] : [x, 520];
-    return bs.length === want.length && bs.every((b, j) => Math.abs(b.x - want[j]) < 1) && bs.at(-1).text === page && (num ? bs[0].text === num : /^\p{L}+$/u.test(bs[0].text)) ? null : { k, want, got: bs };
+  const rowsNum = rowsOut.filter(bs => bs.at(-1).text !== '8');   // (the wrapped entry's row: checked below)
+  // (rows with a page number: an entry that wraps has its number on its last line, under its title's first line)
+  const numbered = TOC_ROWS.filter(r => r[3] && (r[0] || r[1] === 72));   // (the wrapped entry's last line: below)
+  const tocOff = numbered.map(([num, x, , page], k) => {
+    const bs = rowsNum[k] || [], want = num ? [x, TOC_TITLE_X[x], 520] : [x, 520];
+    return bs.length === want.length && bs.every((b, j) => Math.abs(b.x - want[j]) < 1) && bs.at(-1).text === page && (num ? bs[0].text === num : /\p{L}/u.test(bs[0].text) && (x !== 72 || /^\p{L}+$/u.test(bs[0].text))) ? null : { k, want, got: bs };
   }).filter(Boolean);
+  const wrapped = tocBlocks.filter(b => Math.abs(b.x - 151) < 1 && /\p{L}/u.test(b.text)).slice(-2);
   t.ok('translated copy: a table of contents keeps each level\'s number, title and page number where they were, a one-word entry whole',
-    rowsOut.length === TOC_ROWS.length && !tocOff.length && !/gestion|mémoire/.test(tocBlocks.map(b => b.text).join(' ')), JSON.stringify({ rows: rowsOut.length, off: tocOff.slice(0, 3) }));
+    rowsNum.length === numbered.length && !tocOff.length && !/gestion|mémoire|système/.test(tocBlocks.map(b => b.text).join(' ')), JSON.stringify({ rows: rowsOut.length, off: tocOff.slice(0, 3) }));
+  t.ok('translated copy: a contents entry that wraps is one entry: its title goes on under itself, its page number on its last line',
+    tocBlocks.some(b => b.text === '2.2' && Math.abs(b.x - 117) < 1) && wrapped.length === 2 && wrapped[1].y - wrapped[0].y > 10 && wrapped[1].y - wrapped[0].y < 20 && tocBlocks.some(b => b.text === '8' && Math.abs(b.y - wrapped[1].y) < 3), JSON.stringify({ wrapped, rows: rowsOut.map(bs => bs.map(b => b.text).join(' | ')) }));
   // the paragraph in Calibri, not embedded: Carlito stands in for it (same metrics), or the summary names the package
   const tocSum = (await dialogOf('.tr-summary'))?.text || '', carlito = !!(await createRequire(import.meta.url)('../../../electron/fonts.js').find('Carlito-Regular'));
   t.ok(`translated copy: a font that is not installed is set in its stand-in, and the summary says which and how it matches (${carlito ? 'Carlito installed' : 'Carlito not installed'})`,
@@ -190,6 +196,25 @@ export async function run(b, t) {
     await ev(`[...document.querySelectorAll('.modal .sheet-foot .btn')].find(x => x.textContent === 'Done').click()`);
     await clean(`abbreviations ${doc}`);
   }
+
+  // ---- a report set by a word processor, into English: a contents entry that wraps stays one entry, the figure keeps
+  // its place under its heading, a paragraph split by a page break stays justified, no citation or stop starts a line,
+  // the bullets are the original's glyphs, the English bibliography is kept as it was drawn, the page numbers too
+  await desktop('report-fr', ['fr_en']);
+  await ev(`document.querySelector('#trCopyPdf').click()`);
+  await summary();
+  const rep = await ev(`window.__native.typeset.flatMap(r => r.pages.flatMap((p, pi) => p.blocks.map(b => ({ x: +b.x.toFixed(1), y: Math.round(b.y), size: b.size, align: b.align, text: b.spans.map(s => s.text).join('').trim() }))))`);
+  const repPages = await pagesText(await exported()), RM = await model(fixture('report-fr.pdf')), CM = await model(await exported());
+  const fig = repPages.findIndex(t => /Figure 1/.test(t));
+  t.ok('translated copy (word processor): the figure stays under its heading, on the same page, in reading order', fig >= 0 && /1\.1\s+\S[^]*Figure 1/.test(repPages[fig]), JSON.stringify(repPages.map(t => t.slice(0, 120))));
+  t.ok('translated copy (word processor): no line starts with a citation mark or a lone stop', !rep.some(b => /^\(\d+\)|^[.;:]$/.test(b.text)), JSON.stringify(rep.filter(b => /^\(\d+\)|^[.;:]$/.test(b.text))));
+  t.ok('translated copy (word processor): running text is justified, never centred', rep.filter(b => b.size === 12 && b.align === 'fill').length > 10 && !rep.some(b => b.size === 12 && b.align === 'center' && b.text.length > 40), JSON.stringify(rep.filter(b => b.align === 'center').slice(0, 5)));
+  const bullet = m => m.items.filter(i => i.s.trim() === '•').map(i => i.f);
+  t.ok('translated copy (word processor): the bullets are drawn in the original\'s own glyphs and font', bullet(RM).length === 3 && JSON.stringify(bullet(CM)) === JSON.stringify(bullet(RM)), JSON.stringify({ orig: bullet(RM), copy: bullet(CM) }));
+  t.ok('translated copy (word processor): the English bibliography is kept as it was drawn, not set again', /A\. Smith and B\. Jones\. Memory management in high performance computing systems/.test(repPages.join(' ')) && !rep.some(b => /Smith|Wilson|Brown/.test(b.text)), JSON.stringify(rep.filter(b => /Smith/.test(b.text))));
+  t.ok('translated copy (word processor): a contents entry that wraps has its page number on its last line', (() => { const n = rep.find(b => b.text === '1.2'); if (!n) return false; const lines = rep.filter(b => /\p{L}/u.test(b.text) && b.y >= n.y - 1 && b.y < n.y + 25 && b.x > n.x + 20); const last = lines.sort((a, c) => c.y - a.y)[0]; return lines.length === 2 && rep.some(b => b.text === '2' && Math.abs(b.y - last.y) < 2); })(), JSON.stringify(rep.filter(b => b.y < 300).map(b => [b.text.slice(0, 30), b.x, b.y])));
+  await ev(`[...document.querySelectorAll('.modal .sheet-foot .btn')].find(x => x.textContent === 'Done').click()`);
+  await clean('word processor report');
 
   // ---- a LaTeX paper into French: its own fonts, sizes, justified lines, mathematics and links
   await desktop('latex-paper', ['en_fr'], 'fr');

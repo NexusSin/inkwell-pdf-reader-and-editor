@@ -158,6 +158,52 @@ export async function run(b, t) {
   t.ok('edit text: the bold amount is drawn in the bold font of the line, the rest in its regular font', amount && /Bold/i.test(amount[1]) && total && !/Bold/i.test(total[1]), JSON.stringify(fonts));
   const due0 = cBefore.find(x => /due by/.test(x.str)), due1 = cAfter.find(x => /due by/.test(x.str));
   t.ok('edit text: the words after the change did not move', due0 && due1 && Math.abs(due0.x - due1.x) < 0.3 && Math.abs(due0.y - due1.y) < 0.3, JSON.stringify([due0, due1]));
+  // --- a page a word processor set (LibreOffice, test/e2e/word/cover-en.fodt): each line keeps how it sits in its row,
+  // its font and its size, as in a word processor; and Undo puts the page back as it was
+  await open('app/index.html', { before: desktopBridge({ ready: ['cover-en'] }) + PAGE_HELPERS });
+  await waitFor(`document.querySelectorAll('#pages .page .textLayer span').length > 3`);
+  await ev(`T.settle(0)`);
+  await ev(`(async () => { window.__orig = new Uint8Array(await (await fetch('/fixtures/cover-en.pdf')).arrayBuffer()); T.page(0).dataset.w = 595.304; T.page(0).dataset.h = 841.89; return true; })()`);
+  const fontsOf = bytes => ev(`(async () => { const { getDocument } = await import('./vendor/pdfjs/pdf.min.mjs'); const d = await getDocument({ data: ${bytes}.slice() }).promise, pg = await d.getPage(1); await pg.getOperatorList();
+    const out = (await pg.getTextContent()).items.filter(it => it.str.trim()).map(it => ({ s: it.str, x: +it.transform[4].toFixed(2), y: +it.transform[5].toFixed(2), w: +it.width.toFixed(2), z: +Math.hypot(it.transform[2], it.transform[3]).toFixed(2), f: (pg.commonObjs.get(it.fontName)?.name || '').replace(/^[A-Z]{6}\\+/, '') })); d.destroy(); return out; })()`);
+  const W0 = await fontsOf('window.__orig');
+  const edit2 = async (needle, change) => {
+    await ev(`T.tool('edittext')`);
+    await ev(`(async () => { const it = (await (${TEXT_OF})(window.__orig)).find(x => x.page === 1 && x.str.includes(${JSON.stringify(needle)})); T.click(0, [(it.x + 6) / 595.304, 1 - (it.y + 3) / 841.89]); return true; })()`);
+    await waitFor(`!!document.querySelector('.t-annot.te-annot.editing')`);
+    const info = await ev(`({ align: document.querySelector('.t-annot.editing').dataset.align, badge: document.querySelector('.te-align')?.textContent || '' })`);
+    await ev(`(() => { const el = document.querySelector('.t-annot.editing'), w = document.createTreeWalker(el, NodeFilter.SHOW_TEXT); for (let n; (n = w.nextNode());) n.data = n.data.replace(${JSON.stringify(change[0])}, ${JSON.stringify(change[1])}); el.dispatchEvent(new InputEvent('input', { bubbles: true })); el.dispatchEvent(new FocusEvent('blur')); return true; })()`);
+    await sleep(700);
+    if (await ev(`!!document.querySelector('.modal:not([hidden]) [role=dialog]')`)) await ev(`[...document.querySelectorAll('.modal:not([hidden]) .sheet-foot .btn')].find(x => x.textContent === 'Keep its size').click()`);
+    return info;
+  };
+  const title = await edit2('Theme of the Diploma', ['Theme of the Diploma', 'Thesis']);
+  t.ok('edit text (word processor): a centred title opens centred, and says so', title.align === 'center' && /Centred/.test(title.badge), JSON.stringify(title));
+  const right = await edit2('Academic year', ['2023 – 2024', '2024 – 2025']);
+  t.ok('edit text (word processor): a line set to the right opens set to the right', right.align === 'right', JSON.stringify(right));
+  const just = await edit2('This report describes', ['simple rule', 'simple and cheap rule']);
+  t.ok('edit text (word processor): a justified paragraph opens justified', just.align === 'justify', JSON.stringify(just));
+  const ind = await edit2('A paragraph with a first-line indent', ['several lines', 'a few lines']);
+  await ev(`T.tool('select')`);
+  await saveOnce(1);
+  const W1 = await fontsOf('window.__native.saves[0]');
+  const o = W0.find(x => x.s.includes('Theme of the Diploma')), n = W1.find(x => x.s === 'Thesis');
+  t.ok('edit text (word processor): the new title is centred on the same axis, in the same font and size', o && n && Math.abs((o.x + o.w / 2) - (n.x + n.w / 2)) < 0.5 && n.f === o.f && n.z === o.z && Math.abs(n.y - o.y) < 0.1, JSON.stringify({ o, n }));
+  const ro = W0.find(x => x.s.includes('Academic year')), rn = W1.find(x => x.s.includes('2024 – 2025'));
+  t.ok('edit text (word processor): the line set to the right keeps its right edge', ro && rn && Math.abs((ro.x + ro.w) - (rn.x + rn.w)) < 0.5 && rn.f === ro.f, JSON.stringify({ ro, rn }));
+  // the justified paragraph: every line but the last ends at the same right edge, and starts at the same left edge
+  const lines = (list, from, to) => [...list.filter(x => x.y <= from + 0.1 && x.y > to).reduce((m, x) => m.set(x.y, [...(m.get(x.y) || []), x]), new Map()).values()].map(ws => ({ x0: Math.min(...ws.map(w => w.x)), x1: Math.max(...ws.map(w => w.x + w.w)), y: ws[0].y })).sort((a, c) => c.y - a.y);
+  const jo = W0.find(x => x.s.includes('This report describes')), io = W0.find(x => x.s.includes('A paragraph with a first-line'));
+  const jl = lines(W1, jo.y, io.y + 5), right0 = Math.max(...lines(W0, jo.y, io.y + 5).map(l => l.x1));
+  t.ok('edit text (word processor): the justified paragraph is justified again: its lines end at the margin, but the last', jl.length >= 2 && jl.slice(0, -1).every(l => Math.abs(l.x1 - right0) < 0.6 && Math.abs(l.x0 - jl[0].x0) < 0.6) && jl.at(-1).x1 < right0 - 5, JSON.stringify({ jl, right0 }));
+  const il0 = lines(W0, io.y, io.y - 200), il1 = lines(W1, io.y, io.y - 200);
+  t.ok('edit text (word processor): the indented paragraph keeps its first-line indent and its left edge', ind.align === 'justify' && il1.length >= 2 && Math.abs(il1[0].x0 - il0[0].x0) < 0.6 && Math.abs(il1[1].x0 - il0[1].x0) < 0.6, JSON.stringify({ il0, il1 }));
+  t.ok('edit text (word processor): the edited words keep the original fonts', W1.filter(x => /Thesis|2024|cheap|a few/.test(x.s)).every(x => !/Helvetica|Times-Roman|Times-Bold/.test(x.f)), JSON.stringify(W1.map(x => x.f)));
+  // Undo takes the last change back, exactly
+  const svgs = await ev(`T.page(0).querySelectorAll('.te-svg').length`);
+  await ev(`document.querySelector('#btnUndo').click()`); await sleep(300);
+  t.ok('edit text (word processor): Undo takes the last change back', (await ev(`T.page(0).querySelectorAll('.te-svg').length`)) === svgs - 1, String(svgs));
+
   t.ok('edit text: no console errors', b.errors.length === 0, b.errors.join(' | '));
   const csp = await ev('window.__csp'); t.ok('edit text: no CSP violations', csp.length === 0, csp.join(' | '));
 }

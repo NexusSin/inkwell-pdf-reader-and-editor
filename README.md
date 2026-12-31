@@ -9,8 +9,10 @@ modelled on the free tools of traditional PDF readers. Everything runs on your c
 
 - **Comments as standard PDF annotations.** Notes, highlights, shapes, text boxes, drawings and stamps are saved
   with their author, dates and replies, so Reader and other PDF apps can show and answer them.
-- **Edit text.** Change a line of the document's own text: the old words are removed from the page and the new
-  ones are drawn in the same place, size and colour, in the closest standard font. Text does not reflow. This works
+- **Edit text.** Change a paragraph of the document's own text as in a word processor: the old words are removed from
+  the page and the new ones are set again the way the paragraph was, centred, set to the right, justified or from its
+  indents, at the same size and colour, in the document's own fonts (or the same font installed on the computer).
+  Longer text wraps within the paragraph and is never made smaller unless you choose Shrink to fit. This works
   on pages pulled in from another PDF too, such as a LaTeX cover page. Scanned pages can be edited too, after their
   text is recognised on your computer.
 

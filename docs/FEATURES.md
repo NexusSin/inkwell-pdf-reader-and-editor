@@ -77,7 +77,7 @@ Acrobat Reader cannot change a PDF's own text; that is an Acrobat Pro tool. Inkw
 
 | Acrobat Pro | Inkwell | Notes |
 |---|---|---|
-| Change existing text | ◐ | E, then click a line; every line that can be changed is outlined. The old words are removed from the page, not covered, and the new ones are drawn in the same place, size and colour, in the closest standard font (Helvetica, Times or Courier, with bold and italic) |
+| Change existing text | ◐ | E, then click a line; every line that can be changed is outlined. The paragraph opens with its words' looks (bold and italic words stay so) and a note of its alignment. The old words are removed from the page, not covered, and the new ones are set as a word processor would: centred on the same axis, to the same right edge, justified with a ragged last line, or from the same left edge and indents, at the same size, pitch and colour, in the document's own font when it has the characters, else the same font installed on this computer, else one of the same design or metrics, and a standard font only last. Longer text wraps within the paragraph; text that runs over what is below asks, and only Shrink to fit makes it smaller. Undo takes an edit back exactly |
 | Change text in scanned pages | ◐ | Desktop app. Clicking a scanned page with Edit text on offers to recognise its text (on this computer; English, French, German, Spanish, Italian, Chinese and Russian, chosen in Preferences). A recognised line is painted over in the colour of the paper and the new words are drawn in Helvetica, at the size and in the colour of the old ones |
 | Reflow a paragraph | ✗ | Each line stays on its own line; longer text is not wrapped onto the next |
 | Keep the document's own embedded font | ✗ | Embedded fonts usually hold only the letters the document already used |
@@ -128,7 +128,10 @@ Acrobat Reader cannot change a PDF's own text; that is an Acrobat Pro tool. Inkw
   pages of the same size and margins; the summary says how many pages there were and are. Formulas, equations and
   code stay exactly as drawn; names (people, projects, products, identifiers, addresses, the authors of each
   reference) are kept as written, while the sentence around them is translated in the new language's word order;
-  a table of contents keeps each level's numbers, titles and page numbers at their tab stops; algorithms are translated line by line, their keywords the same way throughout,
+  a table of contents keeps each level's numbers, titles and page numbers at their tab stops, an entry that wraps
+  staying one entry; abbreviations the document defines take the new language's form everywhere (IA becomes AI in
+  English), listed in the summary; text already in the new language is kept as it is drawn; figures keep their
+  place in documents from a word processor; algorithms are translated line by line, their keywords the same way throughout,
   with their formulas as drawn; tables keep their columns, with cells growing to fit; figures and tables that do not
   fit at the foot of a page go to the top of the next while the text fills the page; running heads and footers repeat, with page numbers counted again; footnotes, links, internal
   references and bookmarks follow their text. Forms, slides and posters keep their pages. Scanned pages are kept and

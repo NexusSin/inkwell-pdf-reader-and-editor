@@ -1951,15 +1951,18 @@ function teCodeMap(ctx, fd, f) {
   const map = new Map();
   try {
     const tu = fd.lookup(PDFName.of('ToUnicode'));
-    if (tu instanceof PDFLib.PDFRawStream) {
+    // (a hostile map is bounded: a stream too big to be a font's map is not read, and at most 200,000 codes are)
+    if (tu instanceof PDFLib.PDFRawStream && tu.contents.length <= 1_000_000) {
       const s = new TextDecoder('latin1').decode(PDFLib.decodePDFRawStream(tu).decode()).slice(0, 2_000_000);
       const hex = h => parseInt(h, 16), uni = h => { let out = ''; for (let i = 0; i + 4 <= h.length; i += 4) out += String.fromCharCode(hex(h.slice(i, i + 4))); return out; };
-      for (const blk of s.matchAll(/beginbfchar([\s\S]*?)endbfchar/g)) for (const m of blk[1].matchAll(/<([0-9a-fA-F]+)>\s*<([0-9a-fA-F]+)>/g)) { const u = uni(m[2]); if ([...u].length === 1 && !map.has(u)) map.set(u, hex(m[1])); }
-      for (const blk of s.matchAll(/beginbfrange([\s\S]*?)endbfrange/g)) {
-        for (const m of blk[1].matchAll(/<([0-9a-fA-F]+)>\s*<([0-9a-fA-F]+)>\s*(?:<([0-9a-fA-F]+)>|\[([^\]]*)\])/g)) {
+      let budget = 200_000;
+      const blocks = (open, close) => { const out = []; for (let at = s.indexOf(open); at >= 0;) { const end = s.indexOf(close, at); if (end < 0) break; out.push(s.slice(at + open.length, end)); at = s.indexOf(open, end); } return out; };
+      for (const blk of blocks('beginbfchar', 'endbfchar')) for (const m of blk.matchAll(/<([0-9a-fA-F]+)>\s*<([0-9a-fA-F]+)>/g)) { if (--budget < 0) return map; const u = uni(m[2]); if ([...u].length === 1 && !map.has(u)) map.set(u, hex(m[1])); }
+      for (const blk of blocks('beginbfrange', 'endbfrange')) {
+        for (const m of blk.matchAll(/<([0-9a-fA-F]+)>\s*<([0-9a-fA-F]+)>\s*(?:<([0-9a-fA-F]+)>|\[([^\]]*)\])/g)) {
           const lo = hex(m[1]), hi = Math.min(hex(m[2]), lo + 0xffff);
-          if (m[3]) { const base = uni(m[3]); if ([...base].length !== 1) continue; const b0 = base.codePointAt(0); for (let c = lo; c <= hi; c++) { const u = String.fromCodePoint(b0 + c - lo); if (!map.has(u)) map.set(u, c); } }
-          else [...m[4].matchAll(/<([0-9a-fA-F]+)>/g)].forEach((x, k) => { const u = uni(x[1]); if ([...u].length === 1 && !map.has(u)) map.set(u, lo + k); });
+          if (m[3]) { const base = uni(m[3]); if ([...base].length !== 1) continue; const b0 = base.codePointAt(0); for (let c = lo; c <= hi && b0 + c - lo < 0x110000; c++) { if (--budget < 0) return map; const u = String.fromCodePoint(b0 + c - lo); if (!map.has(u)) map.set(u, c); } }
+          else for (const [k, x] of [...m[4].matchAll(/<([0-9a-fA-F]+)>/g)].entries()) { if (--budget < 0) return map; const u = uni(x[1]); if ([...u].length === 1 && !map.has(u)) map.set(u, lo + k); }
         }
       }
       return map;
@@ -2010,7 +2013,7 @@ function teSfnt(bytes) {
   const t = sf.tables, head = t.get('head'), hhea = t.get('hhea'), hmtx = t.get('hmtx'), maxp = t.get('maxp'), os2 = t.get('OS/2');
   if (!head || !hhea || !hmtx || !maxp || !t.get('glyf') || !t.get('loca')) return null;   // TrueType outlines only (see teInstalledFace)
   const upm = dvOf(head).getUint16(18) || 1000, nh = dvOf(hhea).getUint16(34), ng = dvOf(maxp).getUint16(4), hv = dvOf(hmtx);
-  const adv = g => (2 * Math.min(g, nh - 1) + 2 <= hmtx.length ? hv.getUint16(4 * Math.min(g, nh - 1)) : upm / 2);
+  const adv = g => { const x = Math.min(g, nh - 1); return nh > 0 && 4 * x + 2 <= hmtx.length ? hv.getUint16(4 * x) : upm / 2; };
   const cmap = sfntCmap(t); if (!cmap) return null;
   const fsType = os2 && os2.length >= 10 ? dvOf(os2).getUint16(8) : 0;
   const hd = dvOf(head), hh = dvOf(hhea);
@@ -2032,7 +2035,7 @@ async function teInstalledFace(ps) {
       if (s && !s.restricted) {
         const name = `inkwell-te-${teFaces.size}`, ff = new FontFace(name, r.bytes);
         await ff.load(); document.fonts.add(ff);
-        const gid = ch => s.cmap.get(ch.codePointAt(0)) ?? null;
+        const gid = ch => { const g = s.cmap.get(ch.codePointAt(0)); return g != null && g < s.ng ? g : null; };
         face = { kind: 'installed', ps: r.name, has: ch => /\s/.test(ch) || gid(ch) !== null, adv: ch => Math.round(s.adv(gid(ch) ?? 0) * 1000 / s.upm), gid, sfnt: s, bytes: r.bytes, css: `"${name}"` };
       }
     }
@@ -2301,6 +2304,7 @@ function teSubsetGlyphs(sf, keep) {
     if (want.has(g)) { const a = off(g), b = Math.min(off(g + 1), glyf.length); if (b > a) { const d = glyf.subarray(a, b); parts.push(d); size += d.length; if (size % 4) { const pad = 4 - (size % 4); parts.push(new Uint8Array(pad)); size += pad; } } }
   }
   offs[n] = size;
+  if (size > 32 * 1048576) return null;   // (overlapping offsets could make the subset bigger than any font)
   const newGlyf = new Uint8Array(size); let at = 0; for (const d of parts) { newGlyf.set(d, at); at += d.length; }
   const newLoca = new Uint8Array((n + 1) * 4), nl = new DataView(newLoca.buffer); for (let g = 0; g <= n; g++) nl.setUint32(g * 4, offs[g]);
   const newHead = head.slice(); new DataView(newHead.buffer).setInt16(50, 1); new DataView(newHead.buffer).setUint32(8, 0);
@@ -7463,7 +7467,7 @@ async function trFlowFonts(job, ctx, q) {
   const by = new Map();
   for (const p of q.out) if (!p.atom) by.set(p.look ?? q.look, (by.get(p.look ?? q.look) || '') + p.text); else if (p.atom.word) for (const w of p.atom.word) by.set(w.look, (by.get(w.look) || '') + w.text);
   if (!by.has(q.look)) by.set(q.look, '');
-  if (q.label) by.set(q.label.look, (by.get(q.label.look) || '') + q.label.text);
+  if (q.label && !q.label.atom) by.set(q.label.look, (by.get(q.label.look) || '') + q.label.text);
   for (const [k, text] of by) q.fonts.set(k, await trFontFor(job, ctx, q.lookItem.get(k) || q.lines[0].items[0], text));
 }
 
@@ -7556,7 +7560,15 @@ async function trCopyPage(job, P) {
   }
   const todo = blocks.filter(B => B.redraw), words = todo.filter(B => /\p{L}/u.test(B.text));
   if (job.stop) return null;
-  await trTranslateBlocks(job.from, job.to, words, job);
+  // (a block already in the new language is not sent; one that comes back as it was keeps its drawing, glyphs and font
+  // program: a university's name on a cover, a title in English)
+  const kept = new Set(words.filter(B => trSameLanguage(job, B.text)));
+  await trTranslateBlocks(job.from, job.to, words.filter(B => !kept.has(B)), job);
+  const fold = t => String(t || '').replace(/\s+/g, ' ').trim();
+  for (const B of words) if (kept.has(B) || fold(B.outText) === fold(B.text)) kept.add(B);
+  const others = new Set(todo.filter(B => !kept.has(B)).flatMap(B => B.items.flatMap(it => it.runs)));
+  for (const B of kept) if (!B.items.some(it => it.runs.some(r => others.has(r)))) { B.redraw = false; for (const it of B.items) for (const r of it.runs) take.delete(r); }
+  for (let k = todo.length - 1; k >= 0; k--) if (!todo[k].redraw) todo.splice(k, 1);
   for (const B of todo) if (!B.out) { B.out = B.parts.map(([k, t]) => [k, t]); B.outText = B.text; }
   // fonts, then the layout
   const page = { x0: crop.x0, x1: crop.x1, textLeft: Math.min(...blocks.map(B => B.u0)), textRight: Math.max(...blocks.map(B => B.u1)),
@@ -7744,7 +7756,8 @@ function trFurniture(pages) {
     const edge = pages.length === 1 && (c.top ? c.line.y > c.p.crop.y1 - 0.1 * (c.p.crop.y1 - c.p.crop.y0) : c.line.y < c.p.crop.y0 + 0.09 * (c.p.crop.y1 - c.p.crop.y0));
     if (!number && !again && !edge) continue;
     c.line.furniture = c.top ? 'head' : 'foot';
-    c.line.number = /\d/.test(c.line.text) ? +(/(\d+)(?!.*\d)/.exec(c.line.text)?.[1]) : null;
+    c.line.number = /\d/.test(c.line.text) ? +(/(\d+)(?!.*\d)/.exec(c.line.text)?.[1]) : trRoman(c.line.text.trim());
+    c.line.roman = !/\d/.test(c.line.text) && c.line.number != null ? (/^[ivxlcdm]+$/.test(c.line.text.trim()) ? 'lower' : 'upper') : null;
     (c.top ? (c.p.heads ??= []) : (c.p.foots ??= [])).push(c.line);
     c.p.lines.splice(c.p.lines.indexOf(c.line), 1);
   }
@@ -7822,11 +7835,13 @@ function trBands(p, body) {
   const tocs = body.filter(l => !used.has(l) && !l.footnote && pageNo(l)).sort((a, b) => b.y - a.y);
   for (let k = 0; k < tocs.length;) {
     let j = k;
-    while (j + 1 < tocs.length && tocs[j].y - tocs[j + 1].y < 3 * tocs[j].size && sameStop(tocs[j], tocs[j + 1])) j++;
+    // (two entries are three lines apart at most: one that wraps has a line of its own between them)
+    while (j + 1 < tocs.length && tocs[j].y - tocs[j + 1].y < 3.6 * tocs[j].size && sameStop(tocs[j], tocs[j + 1])) j++;
     if (j - k + 1 >= 4) {
       const top = tocs[k].y, bottom = tocs[j].y, x0 = Math.min(...tocs.slice(k, j + 1).map(l => l.x0)) - 2, right = Math.max(...tocs.slice(k, j + 1).map(l => pageNo(l).right)) + 2;
       // (and the lines among them without a number: the first lines of entries that wrap)
-      const lines = body.filter(l => !used.has(l) && !l.footnote && l.y <= top + 0.5 && l.y >= bottom - 0.5 && l.x0 >= x0 && l.x1 <= right), its = lines.flatMap(l => l.items.filter(it => it.str.trim()));
+      // (Word lets such a first line run on past the page numbers' column, almost to the margin)
+      const lines = body.filter(l => !used.has(l) && !l.footnote && l.y <= top + 0.5 && l.y >= bottom - 0.5 && l.x0 >= x0 && l.x1 <= right + 4 * l.size), its = lines.flatMap(l => l.items.filter(it => it.str.trim()));
       lines.forEach(l => used.add(l));
       bands.push({ kind: 'table', toc: true, leaders: lines.some(l => pageNo(l)?.leader), lines,
         box: [Math.min(...its.map(it => it.x)) - 1, Math.min(...its.map(it => it.y - 0.35 * it.size)), Math.max(...its.map(it => it.x + it.w)) + 1, Math.max(...its.map(it => it.y + 0.95 * it.size))] });
@@ -7962,12 +7977,16 @@ function trParaShape(p, q, col) {
   // (one line may stop short, as a line ending in an address that could not be broken does)
   const justified = n > 1 && atEnd >= Math.max(1, ends.length - (ends.length >= 3 ? 1 : 0)) && (n > 2 || Math.abs(L.at(-1).x1 - q.x1) > 2 || first.x0 - q.x0 > 0);
   const lefts = starts.every(x => Math.abs(x - q.x0 - (q.hang ? q.hangW : 0)) < tol);
-  const mids = L.map(l => (l.x0 + l.x1) / 2), centred = mids.every(m => Math.abs(m - mids[0]) < 2) && first.x0 > col.x0 + 2 * q.size;
+  // (centred needs a line visibly shorter than the others on the same middle: lines that all fill the measure are
+  // justified, whatever their middles)
+  const widths = L.map(l => l.x1 - l.x0), mids = L.map(l => (l.x0 + l.x1) / 2);
+  const centred = mids.every(m => Math.abs(m - mids[0]) < 2) && first.x0 > col.x0 + 2 * q.size && Math.min(...widths) < 0.9 * Math.max(...widths);
+  const fills = n > 1 && L.every(l => Math.abs(l.x1 - q.x1) < Math.max(1.5, 0.25 * q.size)) && Math.abs(q.x1 - col.x1) < Math.max(2, 0.25 * q.size);
   if (n === 1) {
     const cm = (col.x0 + col.x1) / 2;
-    q.align = Math.abs(mids[0] - cm) < Math.max(2, 0.02 * (col.x1 - col.x0)) && first.x0 > col.x0 + 2 * q.size ? 'center'
+    q.align = Math.abs(mids[0] - cm) < 1.5 && first.x0 > col.x0 + 2 * q.size && first.x1 < col.x1 - 2 * q.size ? 'center'
       : Math.abs(first.x1 - col.x1) < 1.5 && first.x0 > col.x0 + 0.3 * (col.x1 - col.x0) ? 'right' : 'left';
-  } else q.align = justified && lefts ? 'justify' : centred ? 'center' : lefts ? 'left' : ends.every(x => Math.abs(x - q.x1) < tol) ? 'right' : 'left';
+  } else q.align = (justified || fills) && (lefts || fills) ? 'justify' : centred ? 'center' : lefts ? 'left' : ends.every(x => Math.abs(x - q.x1) < tol) ? 'right' : 'left';
   // A justified paragraph's right edge is where most of its lines end: a line ending in a hyphen or a stop may hang a
   // little past it (margin kerning), which the copy does not repeat.
   if (q.align === 'justify') {
@@ -7979,11 +7998,13 @@ function trParaShape(p, q, col) {
   // run the label into the text after it, as one piece: it is split off there, at its glyphs.
   const lead = first.items.find(it => it.str.trim());
   const m0 = lead && /^(\s*)(\S+)(\s+)\S/u.exec(lead.str);
+  let split = null;
   if (m0 && (SECTION_NO.test(m0[2]) || TR_LABEL.test(m0[2]))) {
     const chars = [...lead.str], boxes = trCharBoxes(lead, chars), cut = [...(m0[1] + m0[2])].length, rest = cut + [...m0[3]].length;
     const a = { ...lead, str: chars.slice(0, cut).join(''), w: boxes[cut - 1][1] - lead.x };
     const b = { ...lead, str: chars.slice(rest).join(''), x: boxes[rest][0], w: lead.x + lead.w - boxes[rest][0] };
     first.items.splice(first.items.indexOf(lead), 1, a, b);
+    split = [a, b];
   }
   const words = first.items.filter(it => it.str.trim());
   q.label = null;
@@ -7991,9 +8012,17 @@ function trParaShape(p, q, col) {
     const w0 = words[0], t0 = w0.str.trim(), next = words[1], textAt = q.hang ? first.x0 + q.hangW : next.x;
     if ((SECTION_NO.test(t0) || TR_LABEL.test(t0)) && (q.hang ? Math.abs(next.x - textAt) < 1.5 : next.x - (w0.x + w0.w) > 0.6 * q.size)) {
       q.label = { items: first.items.filter(it => it.x < textAt - 0.5), w: textAt - first.x0, text: t0, it: w0 };
+      // (a bullet or other sign is drawn as it was, in its own font's glyph: an atom)
+      const signs = q.label.items.filter(it => it.str.trim());
+      if (signs.length && /^[^\p{L}\p{N}]+$/u.test(t0.trim())) {
+        const x0 = Math.min(...signs.map(it => it.x)), x1 = Math.max(...signs.map(it => it.x + it.w));
+        q.label.atom = { items: signs, box: [x0 - 0.2, first.y - 0.32 * first.size, x1 + 0.2, first.y + 0.95 * first.size], base: first.y, w: x1 - x0, P: first.P, text: t0, link: null };
+      }
       if (!q.hang) q.labelGap = true;
     }
   }
+  // (a number followed by an ordinary space, "1.1 Le cadre", is the heading's first word: the piece goes back whole)
+  if (split && !q.label) first.items.splice(first.items.indexOf(split[0]), 2, lead);
   q.srcTop = first.y + 0.8 * q.size; q.srcBottom = L.at(-1).y - 0.3 * q.size; q.firstBase = first.y; q.lastBase = L.at(-1).y;
   q.type = 'para';
   q.heading = n <= 3 && (q.size > p.body * 1.08 || L.every(l => l.items.filter(it => /\p{L}/u.test(it.str)).every(trBold))) && !L.at(-1).text.endsWith('.');
@@ -8097,9 +8126,9 @@ function trParaParts(q) {
         if (!trHyphenKept(q, last.text, next.text)) last.text = last.text.slice(0, -1);
         return;
       }
-      // a compound of capitals or digits broken after its hyphen ("P3D-" / "DFS", "COVID-" / "19") goes on as one word,
-      // its hyphen kept
-      if (t.k === 'break' && last?.k === 'text' && /[\p{Lu}\p{N}]-\s*$/u.test(last.text) && next?.k === 'text' && /^\s*[\p{Lu}\p{N}]/u.test(next.text)) {
+      // a compound broken after its hyphen before a capital or a digit ("P3D-" / "DFS", "High-" / "Performance",
+      // "COVID-" / "19") goes on as one word, its hyphen kept
+      if (t.k === 'break' && last?.k === 'text' && /[\p{L}\p{N}]-\s*$/u.test(last.text) && next?.k === 'text' && /^\s*[\p{Lu}\p{N}]/u.test(next.text)) {
         last.text = last.text.replace(/\s+$/, ''); next.text = next.text.replace(/^\s+/, '');
         return;
       }
@@ -8221,8 +8250,10 @@ function trAbbrLetters(a) {
 // gives its first letter, or one per part when hyphenated ("Non-Volatile"), or its first two (Albanian "Nj", "Sh"); a
 // word like "of" or "e" may give none. The last word and the first must give a letter.
 function trLongForm(letters, words) {
-  const ini = w => trFold(w)[0], go = (li, wi, first) => {
+  // (a failed search is not repeated: the same letters against the same words give the same answer)
+  const ini = w => trFold(w)[0], seen = new Set(), go = (li, wi, first) => {
     if (li < 0) return wi + 1 < words.length && !TR_FUNCTION_WORDS.has(words[wi + 1].toLowerCase()) ? wi + 1 : -1;
+    const key = li * 64 + wi * 2 + (first ? 1 : 0); if (seen.has(key)) return -1; seen.add(key);
     if (wi < 0 || words.length - wi > 2 * letters.length + 3) return -1;
     const w = words[wi], parts = w.split(/[-‐‑]/).filter(Boolean), f = trFold(w);
     if (parts.length > 1 && parts.length <= li + 1 && parts.every((p, k) => ini(p) === letters[li - parts.length + 1 + k])) { const r = go(li - parts.length, wi - 1, false); if (r >= 0) return r; }
@@ -8277,7 +8308,9 @@ async function trAbbreviations(job, pages) {
     const t = String(longs[k] || '').trim().replace(/[.!?。]+$/u, ''), letters = trAbbrLetters(a).join(''), same = trFold(t) === trFold(long);
     const ini = trInitials(t), row = TR_ABBR.find(r => r[job.from] === a.replace(/(?<=\p{Lu})s$/u, '') && r[job.to]);
     let to = a;
-    if (same || trFold(ini) === letters) to = a;   // already the new language's
+    // (already the new language's: the translation is the same words, perhaps in another order, or gives its letters)
+    const words0 = new Set(trFold(long).split(/[\s-]+/)), sameWords = trFold(t).split(/[\s-]+/).every(w => words0.has(w));
+    if (same || sameWords || trFold(ini) === letters) to = a;
     else if (row) to = row[job.to] + (a.endsWith('s') && /\p{Lu}s$/u.test(a) ? 's' : '');
     // (an English abbreviation that is not in the table stays: other languages' technical writing uses HPC, CPU and
     // NVM as they are; a local one, the Albanian MJV, takes the initials of its translation, NVM)
@@ -8285,6 +8318,13 @@ async function trAbbreviations(job, pages) {
     job.abbr.set(a, { to, long: t || long, src: long });
   });
 }
+const TR_ACRO_ENDINGS = {
+  sq: { plural: ['të', 've', 'ave', 't'], other: /^(ja|je|në|së|it|in|i|ës|ët|ash|s|ja|n|së|ra|ri)$/ },
+  tr: { plural: ['lar', 'ler', 'ları', 'leri'], other: /^(\p{Ll}{1,4})$/u },
+  fi: { plural: ['t', 'iden', 'ita', 'issa'], other: /^(\p{Ll}{1,4})$/u },
+  hu: { plural: ['k', 'ek', 'ok'], other: /^(\p{Ll}{1,4})$/u },
+  et: { plural: ['d', 'de'], other: /^(\p{Ll}{1,4})$/u },
+};
 // A translated text with the document's abbreviations in the new language's form: whole words, with their plural or
 // possessive ("IA", "IAs", "IA's"); and, from Albanian, an abbreviation's case ending after its hyphen ("HPC-ve",
 // "IA-së") left off, as the new language does not write it.
@@ -8296,7 +8336,10 @@ function trAbbrApply(job, text) {
     const esc = a.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
     out = out.replace(new RegExp(`(?<![\\p{L}\\p{N}])${esc}(?=(?:s|['’]s)?(?![\\p{L}\\p{N}]))`, 'gu'), m.to);
   }
-  if (job.from === 'sq' && job.to !== 'sq') out = out.replace(/(?<![\p{L}\p{N}])(\p{Lu}[\p{Lu}\p{N}]{1,9})-(?:ja|je|në|së|ve|të|it|in|i|ës|ët|ave|ash|s|ja)(?![\p{L}\p{N}])/gu, '$1');
+  // (from a language that inflects an abbreviation with an ending after a hyphen or an apostrophe, "GPU-ve", "GPU'lar",
+  // it comes out bare, or as a plural where the ending is one)
+  const end = TR_ACRO_ENDINGS[job.from];
+  if (end && job.to !== job.from) out = out.replace(/(?<![\p{L}\p{N}])(\p{Lu}[\p{Lu}\p{N}]{1,9})[-'’](\p{Ll}{1,4})(?![\p{L}\p{N}])/gu, (all, a, e) => (end.plural.includes(e) ? a + 's' : end.other.test(e) ? a : all));
   return out;
 }
 
@@ -8311,7 +8354,7 @@ function trAbbrApply(job, text) {
 // ("Work-Stealing"). Each becomes an atom; the authors and addresses always go to the model as placeholders, the other
 // names first as words, and as placeholders only if the model lost them (trTranslateFlow).
 const TR_ORG = /^(Laborator(y|ies)|Labs?|Universit(y|ies)|Institutes?|Cent(er|re)s?|Projects?|Foundations?|Forums?|Boards?|Groups?|Committees?|Consortium|Society|Association|Department|Council|Agency|Corporation|Inc|Ltd|GmbH|Team|Initiative|Organi[sz]ation)$/;
-const TR_JOINERS = new Set(['of', 'for', 'and', 'the', 'on', 'in', 'de', 'du', 'des', 'la', 'le', 'für', 'der', '&']);
+const TR_JOINERS = new Set(['of', 'for', 'and', 'the', 'on', 'in', 'de', 'du', 'des', 'la', 'le', 'für', 'der', '&', 'e', 'i', 'të', 'së', 'në', 'dhe']);
 const TR_MONTHS = /^(January|February|March|April|May|June|July|August|September|October|November|December|Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday)$/;
 // An acronym (HPC, MPI, PhD, GPUs): the model keeps it as it is anyway, and seeing it as a word lets it put it where the
 // new language wants it ("sistemet HPC" is "HPC systems") or drop it where the language says it otherwise ("PhD thesis"
@@ -8332,6 +8375,9 @@ function trDocNames(flow, body) {
   const cap = new Map(), low = new Set();
   for (const p of flow) for (const l of p.lines) {
     if (l.size < 0.8 * body || l.size > 1.08 * body || l.items.every(it => !/\p{L}/u.test(it.str) || trBold(it))) continue;   // (not headings)
+    // (nor a line in title case, a contents entry or a heading set at the body's size: its capitals are no names)
+    const content = (l.text.match(/\p{L}{4,}/gu) || []);
+    if (content.length >= 2 && content.filter(w => /^\p{Lu}/u.test(w)).length >= 0.6 * content.length) continue;
     const toks = [...l.text.matchAll(/[\p{L}\p{N}][\p{L}\p{N}'’+-]*/gu)];
     toks.forEach((m, k) => {
       const w = m[0].replace(/[-'’]+$/, ''), before = l.text.slice(0, m.index).trimEnd(), after = l.text.slice(m.index + m[0].length).trimStart();
@@ -8344,7 +8390,8 @@ function trDocNames(flow, body) {
       cap.set(w, (cap.get(w) || 0) + 1);
     });
   }
-  return new Set([...cap.keys()].filter(w => w.length > 1 && !low.has(w.toLowerCase()) && !TR_MONTHS.test(w)));
+  // (a name is seen three times at least: a word capitalised once or twice, "Ligji i Amdahl", is a word)
+  return new Set([...cap.keys()].filter(w => w.length > 1 && cap.get(w) >= 3 && !low.has(w.toLowerCase()) && !TR_MONTHS.test(w)));
 }
 function trProtectNames(q, names) {
   // (a name keeps the spaces it had on each side: none in "Chapel's" or "(Chapel)")
@@ -8772,20 +8819,52 @@ function trSetLines(job, q, W) {
   el.append(marker);
   let label = null;
   if (q.label) { label = h('span', { class: 'trm-box', text: q.label.text }); label.style.width = q.label.w + 'pt'; trApplyFont(label, q.fonts.get(q.label.look) || main); el.append(label); }
-  for (const p of q.out) {
+  // (no line breaks between a word and a citation or formula set against it, nor before the stop after one: a word
+  // joiner on each side, which the words read back leave out)
+  const out = q.out.map(p => ({ ...p }));
+  out.forEach((p, k) => {
+    if (!p.atom) return;
+    const prev = out[k - 1], next = out[k + 1];
+    if (prev && !prev.atom && /\S$/.test(prev.text)) prev.text += '\u2060';
+    if (next && !next.atom && /^[.,;:!?)\]]/.test(next.text)) next.text = '\u2060' + next.text;
+  });
+  // A word set against an atom (a citation, a formula), the atom, and the stop after it go into one unbreakable group:
+  // the last word of the text before is moved into it, and the stop after (both marked with a word joiner above).
+  let glue = null;
+  const group = () => {
+    const last = nodes.at(-1), t = last?.text;
+    const g = h('span'); g.style.whiteSpace = 'nowrap';
+    if (t && /\u2060$/.test(t.data)) {
+      const i = t.data.search(/\S+$/), holder = t.parentNode === el ? null : t.parentNode;
+      if (i > 0) { const tail = t.splitText(i); if (holder) { const sp = holder.cloneNode(false); sp.append(tail); g.append(sp); } else g.append(tail); nodes.push({ text: tail, ft: last.ft, link: last.link }); }
+      else g.append(holder || t);
+    }
+    el.append(g);
+    return g;
+  };
+  const textNode = (txt, ft, link, into) => {
+    if (ft === main && link === null) { const t = document.createTextNode(txt); into.append(t); nodes.push({ text: t, ft, link }); }
+    else { const sp = h('span', { text: txt }); trApplyFont(sp, ft); into.append(sp); nodes.push({ text: sp.firstChild, ft, link }); }
+  };
+  for (const p of out) {
     if (p.atom?.word) {
+      // (a list of names may break across lines: only a citation or a code is glued to its word)
+      const g = p.atom.exact ? el : group();
       const keep = h('span'); if (!p.atom.exact) keep.style.whiteSpace = 'nowrap';   // a citation is not broken across lines; a list of names may be
       for (const [k, w] of p.atom.word.entries()) {
         const ft = q.fonts.get(w.look) || main, sp = h('span', { text: w.text }); trApplyFont(sp, ft); keep.append(sp);
         nodes.push({ text: sp.firstChild, ft, link: w.link ?? null, glued: k > 0 });
       }
-      el.append(keep);
+      g.append(keep); glue = p.atom.exact ? null : g;
       continue;
     }
-    if (p.atom) { const a = h('span', { class: 'trm-box' }); a.style.width = p.atom.w + 'pt'; el.append(a); nodes.push({ atom: p.atom, el: a }); continue; }
+    if (p.atom) { const g = group(), a = h('span', { class: 'trm-box' }); a.style.width = p.atom.w + 'pt'; g.append(a); nodes.push({ atom: p.atom, el: a }); glue = g; continue; }
     const id = /\|L(\d+)$/.exec(p.look ?? q.look), ft = q.fonts.get(p.look ?? q.look) || main, link = id ? +id[1] : null;
-    if (ft === main && link === null) { const t = document.createTextNode(p.text); el.append(t); nodes.push({ text: t, ft, link }); }
-    else { const sp = h('span', { text: p.text }); trApplyFont(sp, ft); el.append(sp); nodes.push({ text: sp.firstChild, ft, link }); }
+    let txt = p.text;
+    const lead = glue && /^\u2060\S*/.exec(txt);
+    if (lead) { textNode(lead[0], ft, link, glue); txt = txt.slice(lead[0].length); }
+    glue = null;
+    if (txt) textNode(txt, ft, link, el);
   }
   job.host.append(el);
   const box = el.getBoundingClientRect(), base = (marker.getBoundingClientRect().bottom - box.top) * px;
@@ -8800,7 +8879,7 @@ function trSetLines(job, q, W) {
       const space = m.index > 0 ? /\s/.test(s[m.index - 1]) : n.glued ? false : endsSpace;
       const r = document.createRange(); r.setStart(t, m.index); r.setEnd(t, m.index + m[0].length);
       const rects = [...r.getClientRects()].filter(x => x.width > 0);
-      if (rects.length <= 1) { frags.push({ text: m[0], ft: n.ft, link: n.link, rect: rects[0] || r.getBoundingClientRect(), space }); continue; }
+      if (rects.length <= 1) { if (m[0] !== '\u2060') frags.push({ text: m[0].replace(/\u2060/g, ''), ft: n.ft, link: n.link, rect: rects[0] || r.getBoundingClientRect(), space }); continue; }
       // a word too long for a line, broken inside it: its pieces, line by line
       let from = 0, top = null;
       for (let c = 0; c <= m[0].length; c++) {
@@ -8808,7 +8887,7 @@ function trSetLines(job, q, W) {
         if (c < m[0].length) { const rc = document.createRange(); rc.setStart(t, m.index + c); rc.setEnd(t, m.index + c + 1); tt = Math.round(rc.getBoundingClientRect().top); }
         if (c === m[0].length || (top !== null && Math.abs(tt - top) > 2)) {
           const rr = document.createRange(); rr.setStart(t, m.index + from); rr.setEnd(t, m.index + c);
-          frags.push({ text: m[0].slice(from, c), ft: n.ft, link: n.link, rect: rr.getBoundingClientRect(), space: from ? false : space });
+          frags.push({ text: m[0].slice(from, c).replace(/\u2060/g, ''), ft: n.ft, link: n.link, rect: rr.getBoundingClientRect(), space: from ? false : space });
           from = c;
         }
         top = tt;
@@ -8832,6 +8911,7 @@ function trSetLines(job, q, W) {
       const spans = [], atoms = [], links = [];
       for (const f of ln.frags) {
         const x0 = (f.rect.left - box.left) * px, x1 = (f.rect.right - box.left) * px;
+        if (f.label && q.label.atom) { spans.push({ text: '', w: q.label.w, atom: q.label.atom }); atoms.push({ atom: q.label.atom, x: x0 }); continue; }
         if (f.label) { spans.push({ text: q.label.text, w: q.label.w, ft: q.fonts.get(q.label.look) || main }); continue; }
         if (f.atom) { if (f.space && spans.length) spans.push({ text: ' ', ft: spans.at(-1).ft }); spans.push({ text: '', w: f.atom.w, atom: f.atom }); atoms.push({ atom: f.atom, x: x0 }); if (f.atom.link != null) links.push({ link: f.atom.link, x0, x1 }); continue; }
         const last = spans.at(-1), text = (f.space && spans.length ? ' ' : '') + f.text;
@@ -8901,6 +8981,11 @@ function trTopFor(job, P, el) {
   const fl = job.flow, prev = fl.prev;
   if (fl.fresh) return fl.y;
   if (prev && prev.P === P && prev.el.col === el.col && prev.el.srcBottom > el.srcTop - 0.5 && !el.footnote) return fl.y - Math.max(0, prev.el.srcBottom - el.srcTop);
+  // (two elements the original had apart, on two pages or around a figure: the space the document usually leaves)
+  const kind = e => (e.type === 'band' ? 'b' : e.heading ? 'h' : e.caption ? 'c' : 'p');
+  // (in one column only: two columns' elements meet across the gutter, where no gap is learned)
+  const learned = prev && !el.footnote && job.frame.cols.length === 1 ? job.gaps?.get(kind(prev.el) + kind(el)) : null;
+  if (learned != null) return fl.y - learned;
   return fl.y - (el.type === 'para' ? Math.max(0, el.pitch - 1.1 * el.size) + (el.heading ? el.size : 0) : 0.6 * job.body);
 }
 // Places one element: a paragraph line by line (a page may break between lines), a band whole.
@@ -8912,7 +8997,7 @@ function trPlace(job, P, el, next) {
   if (el.col >= 0 && fl.prev?.el.col === -1 && fl.colIdx === 0 && F.cols.length > 1) fl.colTop = top;
   const room = () => top - fl.bottom;
   const height = e => (e.type === 'band' ? e.box[3] - e.box[1] + (e.grow || 0) : (Math.min(2, e.set?.lines.length || 1) - 1) * e.pitch + 1.1 * e.size);
-  if (el.keepNext && next && !fl.fresh && room() < height(el) + height(next) + job.body) { trNextRegion(job, P); top = fl.y; }
+  if (el.keepNext && next && !fl.fresh && room() < height(el) + (el.keepH ?? height(next)) + job.body) { trNextRegion(job, P); top = fl.y; }
   const R = () => trRegion(job, el), srcLeft = el.col >= 0 && P.cols[el.col] ? P.cols[el.col].x0 : P.cols[0].x0;
   if (el.type === 'band') {
     const hgt = height(el);
@@ -8957,7 +9042,7 @@ function trPlaceBand(job, P, b, dx, dy) {
     let x = b.box[0];
     for (const c of [...row.cells].sort((m, n) => m.span[0] - n.span[0])) { if (c.span[0] > x) page.draws.push({ P, box: [x, row.y0, c.span[0], row.y1], dx, dy: dy - shift }); x = Math.max(x, c.span[1]); }
     if (x < b.box[2]) page.draws.push({ P, box: [x, row.y0, b.box[2], row.y1], dx, dy: dy - shift });
-    for (const c of row.cells) c.set.lines.forEach((line, k) => trPlaceLine(job, P, c, line, c.x0 + dx, c.base + dy - shift - k * c.pitch, c.set.base));
+    for (const c of row.cells) if (!c.mergedCell) c.set.lines.forEach((line, k) => trPlaceLine(job, P, c, line, c.x0 + dx, c.base + dy - shift - k * c.pitch, c.set.base));
     shift += row.grow;
   }
 }
@@ -9112,8 +9197,11 @@ function trTableCells(P, b, algo = false) {
     const words = c => /\p{L}{2}/u.test(c.lines[0].text) && !c.leader;
     const a = row.cells.filter(words).sort((x, y) => y.x1 - x.x1)[0], nb = next.cells.filter(words).sort((x, y) => x.x0 - y.x0)[0];
     if (!a || !nb) continue;
-    a.lines.push(nb.lines[0]); a.x0 = Math.min(a.x0, nb.x0);
-    next.cells = next.cells.filter(c => c !== nb);
+    // (its lines go on at the pitch they had, the rows' own)
+    if (a.lines.length === 1) a.pitch = Math.max(a.pitch, a.lines[0].y - nb.lines[0].y);
+    a.lines.push(nb.lines[0]); a.x0 = Math.min(a.x0, nb.x0); a.spanRows = (a.spanRows || 1) + 1;
+    // (the continuation stays in its row as a cell that is neither translated nor drawn: its place is not the page's to show)
+    nb.mergedCell = true;
   }
 }
 // A flowing page's elements, read once: its paragraphs and bands, its links, its tables' cells. The first column's
@@ -9128,6 +9216,12 @@ function trPrepFlowPage(job, P) {
     b.links = P.links.filter(l => !l.used && l.rect[0] >= b.box[0] - 2 && l.rect[2] <= b.box[2] + 2 && l.rect[1] >= b.box[1] - 2 && l.rect[3] <= b.box[3] + 2).map(l => { l.used = true; return { link: l.id, rect: l.rect }; });
     if (b.kind === 'table') trTableCells(P, b);
     else if (b.kind === 'ruled' && trHasProse(b)) trTableCells(P, b, true);   // an algorithm: its words are translated
+  }
+  // a paragraph already in the new language (an English reference in an Albanian list) is kept as it is drawn
+  for (const q of els) if (q.type === 'para' && !q.footnote && trSameLanguage(job, q.lines.map(l => l.text).join(' '))) {
+    q.type = 'band'; q.kind = 'kept'; q.kept = true;
+    q.box = [Math.min(...q.lines.map(l => l.x0)) - 0.5, q.lines.at(-1).y - 0.32 * q.size, Math.max(...q.lines.map(l => l.x1)) + 0.5, q.lines[0].y + 0.95 * q.size];
+    q.srcTop = q.box[3]; q.srcBottom = q.box[1];
   }
   for (const q of els) if (q.type === 'para' && !q.footnote && !q.heading && q.lines.length > 1) {
     job.paras.all++;
@@ -9163,6 +9257,10 @@ function trContinues(job, Pa, a, Pb, b) {
 }
 function trJoinParas(Pb, a, b) {
   const head = a.mergedInto || a;
+  // (its alignment is the whole paragraph's: a first part of full lines only, read alone, can look centred or
+  // ragged; a justified part makes it justified, and the part with a short line tells otherwise)
+  const parts = [head.align, b.align];
+  if (parts.includes('justify') || (head.align === 'center' && b.align !== 'center')) head.align = parts.includes('justify') ? 'justify' : b.align;
   head.lines = head.lines.concat(b.lines);
   b.merged = true; b.mergedInto = head;
   for (const e of Pb.els || []) if (e.mergedInto === b) e.mergedInto = head;
@@ -9176,6 +9274,41 @@ function trFirstText(els) {
   }
   return null;
 }
+// A page number in roman numerals ("iv", "XII"): its value, or null; and a value written so, in the same case.
+function trRoman(t) {
+  if (!/^(?=[ivxlcdm]+$|[IVXLCDM]+$)/.test(t) || t.length > 9) return null;
+  const v = { i: 1, v: 5, x: 10, l: 50, c: 100, d: 500, m: 1000 }, s = t.toLowerCase();
+  let n = 0; for (let k = 0; k < s.length; k++) n += v[s[k]] < (v[s[k + 1]] || 0) ? -v[s[k]] : v[s[k]];
+  return n > 0 && trToRoman(n, 'lower') === s ? n : null;
+}
+function trToRoman(n, kase) {
+  let out = '', x = Math.max(1, Math.min(3999, n | 0));
+  for (const [v, r] of [[1000, 'm'], [900, 'cm'], [500, 'd'], [400, 'cd'], [100, 'c'], [90, 'xc'], [50, 'l'], [40, 'xl'], [10, 'x'], [9, 'ix'], [5, 'v'], [4, 'iv'], [1, 'i']]) while (x >= v) { out += r; x -= v; }
+  return kase === 'upper' ? out.toUpperCase() : out;
+}
+// Whether a text is in the language the copy is made in (and not in the document's own): long enough to tell.
+function trSameLanguage(job, text) {
+  const t = String(text || '').replace(/\s+/g, ' ').trim();
+  if (t.length < 60 || (t.match(/\p{L}/gu) || []).length < 40) return false;
+  const lang = trDetect(t.slice(0, 4000));
+  return lang === job.to && lang !== job.from;
+}
+// The space the document leaves between one kind of element and the next (a body paragraph after another, after a
+// heading, after a caption, after a figure, before a heading), from the pages where both are on one page and column:
+// the most usual of each, for where the copy brings two together that the original had apart (trTopFor).
+function trLearnGaps(job, pages) {
+  const kind = e => (e.type === 'band' ? 'b' : e.heading ? 'h' : e.caption ? 'c' : 'p'), seen = new Map();
+  for (const P of pages) {
+    trPrepFlowPage(job, P);
+    const els = P.els.filter(e => !e.footnote && !e.merged);
+    els.forEach((e, k) => {
+      const n = els[k + 1]; if (!n || n.col !== e.col) return;
+      const g = e.srcBottom - n.srcTop; if (!(g >= 0 && g < 6 * job.body)) return;
+      const key = kind(e) + kind(n); if (!seen.has(key)) seen.set(key, []); seen.get(key).push(g);
+    });
+  }
+  job.gaps = new Map([...seen].filter(([, v]) => v.length >= 2).map(([k, v]) => [k, trUsual(v)]));
+}
 // The last paragraph of one flowing page and the first of the next, joined when one runs on into the other.
 function trJoinPages(job, Pa, Pb) {
   const last = Pa.els.filter(e => e.type === 'para' && !e.footnote).at(-1), first = trFirstText(Pb.els);
@@ -9186,7 +9319,7 @@ async function trFlowPage(job, P) {
   const ctx = job.lib.context;
   trPrepFlowPage(job, P);
   const els = P.els.filter(e => !e.merged);
-  const paras = els.filter(e => e.type === 'para'), cells = els.filter(e => e.rows).flatMap(b => b.rows.flatMap(r => r.cells));
+  const paras = els.filter(e => e.type === 'para'), cells = els.filter(e => e.rows).flatMap(b => b.rows.flatMap(r => r.cells)).filter(c => !c.mergedCell);
   const furn = [...(P.heads || []), ...(P.foots || [])].map(l => ({ type: 'para', furniture: true, lines: [l], x0: l.x0, x1: l.x1, size: l.size, pitch: 1.2 * l.size, indent: 0, hang: false, label: null,
     align: Math.abs((l.x0 + l.x1) / 2 - (P.crop.x0 + P.crop.x1) / 2) < 3 ? 'center' : l.x0 > (P.crop.x0 + P.crop.x1) / 2 ? 'right' : 'left', number: l.number, src: l }));
   const all = [...paras, ...cells, ...furn];
@@ -9198,7 +9331,8 @@ async function trFlowPage(job, P) {
   // (a line of a formula whose only letters are names like "min" and "max" is not sent to be translated: the model
   // would move its pieces about)
   const MATH_NAMES = /^(min|max|log|ln|lg|exp|sin|cos|tan|cot|sec|csc|arcsin|arccos|arctan|sinh|cosh|tanh|lim|sup|inf|arg|argmin|argmax|det|dim|gcd|lcm|mod|deg|ker|hom|Pr|var|cov|tr|diag|sgn|sign)$/i;
-  const words = all.filter(q => !same && (q.text.match(/\p{L}{2,}/gu) || []).some(w => !MATH_NAMES.test(w)));
+  // (nor is a number alone, arabic or roman: a page number "iv" is no word to translate)
+  const words = all.filter(q => !q.kept && !/^[\s(\[]*(\d+|[ivxlcdm]+|[IVXLCDM]+)[.)\]]?\s*$/.test(q.text) && (q.text.match(/\p{L}{2,}/gu) || []).some(w => !MATH_NAMES.test(w)));
   if (job.stop) return;
   await trTranslateFlow(job, words);
   // what is not translated keeps its words, with the spaces its formulas had around them
@@ -9228,7 +9362,8 @@ async function trFlowPage(job, P) {
     q.width = W;
     q.set = trSetLines(job, q, W);
     for (const line of q.set.lines) if (line.atoms.length || line.links.length) trLineGeometry(job, q, line);
-    if (q.cell) { const row = els.flatMap(b => b.rows || []).find(r => r.cells.includes(q)); if (row) row.grow = Math.max(row.grow, (q.set.lines.length - 1) * q.pitch); }
+    // (a contents entry that wrapped onto lines of its own grows its row only by the lines it needs beyond those)
+    if (q.cell) { const row = els.flatMap(b => b.rows || []).find(r => r.cells.includes(q)); if (row) row.grow = Math.max(row.grow, (q.set.lines.length - (q.spanRows || 1)) * q.pitch); }
   }
   for (const b of els.filter(e => e.rows)) b.grow = b.rows.reduce((s, r) => s + r.grow, 0);
   P.furn = furn;
@@ -9241,10 +9376,22 @@ async function trFlowPage(job, P) {
 
   for (let k = 0; k < flowEls.length; k++) {
     const end = trFloatEnd(flowEls, k);
-    if (end < 0) { trPlace(job, P, flowEls[k], flowEls[k + 1]); continue; }
+    if (end < 0) {
+      // (a heading goes with the figure under it, caption and all: it is not left at a page's foot)
+      const ge = flowEls[k].heading && flowEls[k + 1] ? trFloatEnd(flowEls, k + 1) : -1;
+      if (ge >= 0) flowEls[k].keepH = trFloatHeight(job, flowEls.slice(k + 1, ge + 1));
+      trPlace(job, P, flowEls[k], flowEls[k + 1]); continue;
+    }
     // A figure, table or algorithm with its caption that does not fit where it would go waits for the top of the next
     // column or page, and the text after it fills this one, as LaTeX places floats; one waiting keeps the next behind it.
     const group = flowEls.slice(k, end + 1);
+    // (a word processor's figure sits in the text: one that does not fit goes to the next page, in its place in the
+    // reading order, with the heading above it, and leaves a gap)
+    if (!job.latex && job.frame.cols.length === 1) {   // (two columns keep floats as they were: their figures sit at a column's top)
+      if (!fl.fresh && trTopFor(job, P, group[0]) - fl.bottom < trFloatHeight(job, group)) trNextRegion(job, P);
+      group.forEach((e, j) => trPlace(job, P, e, group[j + 1] ?? flowEls[end + 1]));
+      k = end; continue;
+    }
     if (fl.floats?.length || (!fl.fresh && trTopFor(job, P, group[0]) - fl.bottom < trFloatHeight(job, group))) {
       (fl.floats ??= []).push({ P, els: group }); fl.prev = null;
     } else {
@@ -9384,7 +9531,7 @@ function trPageSpec(page, number) {
   // running heads and footers, the page number counted again
   for (const q of page.home.furn || []) {
     const line = q.set.lines[0]; if (!line) continue;
-    const spans = line.spans.map(sp => ({ text: q.number != null && number != null ? sp.text.replace(/\d+(?!.*\d)/, String(number)) : sp.text, ...(sp.w != null ? { w: sp.w } : {}), ...(sp.ft && sp.ft !== q.fonts.get(q.look) ? { style: style(sp.ft) } : {}) })).filter(sp => sp.text || sp.w);
+    const spans = line.spans.map(sp => ({ text: q.number != null && number != null ? (q.src?.roman ? sp.text.replace(/[ivxlcdm]+|[IVXLCDM]+/, trToRoman(number, q.src.roman)) : sp.text.replace(/\d+(?!.*\d)/, String(number))) : sp.text, ...(sp.w != null ? { w: sp.w } : {}), ...(sp.ft && sp.ft !== q.fonts.get(q.look) ? { style: style(sp.ft) } : {}) })).filter(sp => sp.text || sp.w);
     if (spans.length) blocks.push({ x: q.x0 - page.crop.x0, y: page.crop.y1 - (q.lines[0].y + q.set.base), w: Math.max(1, q.width), size: q.size, line: q.pitch, align: line.align, dir: q.dir, rot: 0, indent: 0, nowrap: true, style: style(q.fonts.get(q.look)), spans });
   }
   const faces = new Set(blocks.flatMap(b => [b.style.face, ...b.spans.map(sp => sp.style?.face)]).filter(Boolean));
@@ -9591,7 +9738,12 @@ async function trSaveCopy() {
     for (let i = 0; i < n && !job.stop; i++) { card.page(i, n, 'Reading'); P.push(await trAnalyse(job, await pdf.getPage(i + 1), pages[i], i)); }
     if (job.stop) { toast('Stopped. Nothing was saved.'); return; }
     trStructure(job, P);
+    // (figures float as LaTeX places them only in documents TeX made; elsewhere they keep their place in the text)
+    job.latex = /tex/i.test(`${job.lib.getProducer() || ''} ${job.lib.getCreator() || ''}`);
     await trAbbreviations(job, P);
+    // pages already in the new language (a bibliography in English inside an Albanian thesis) are kept as they are
+    // the space between paragraphs, after headings and after captions, as the document has it (trTopFor)
+    trLearnGaps(job, P.filter(p => p.kind === 'flow'));
     // page by page: flowing stretches become new pages; other pages are translated where they stand or kept
     const order = [], fixed = [];
     let run = [];

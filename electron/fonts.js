@@ -135,7 +135,8 @@ async function find(name, { truetype = false } = {}) {
   // (kept under the loose form of the name, so that other spellings of one font share an answer)
   const key = `${truetype ? 'tt' : ''}~${norm(name)}`;
   if (!recent.has(key)) {
-    const p = lookUp(name).catch(() => null).then(v => (truetype && v ? asTrueType(v) : v)).then(v => { if (!v && recent.get(key) === p) recent.delete(key); return v; });
+    // (a font that could not be converted is kept as such: not converted again on every request)
+    const p = lookUp(name).catch(() => null).then(v => (truetype && v ? asTrueType(v) || { failed: true } : v)).then(v => { if (!v && recent.get(key) === p) recent.delete(key); return v?.failed ? null : v; });
     recent.set(key, p);
     if (recent.size > 16) recent.delete(recent.keys().next().value);
   }

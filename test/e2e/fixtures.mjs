@@ -172,6 +172,10 @@ export async function buildFixtures() {
   writeFileSync(join(dir, 'report.pdf'), await reportDoc());
   // a paper set with LaTeX (pdflatex's output, committed with its source in test/e2e/latex)
   writeFileSync(join(dir, 'latex-paper.pdf'), readFileSync(join(dir, '..', 'latex', 'paper.pdf')));
+  // documents set by a word processor (LibreOffice's output, committed with their source in test/e2e/word): a French
+  // report (a contents entry that wraps, a figure under a heading, a paragraph across a page break, citations, a
+  // bullet list, an English bibliography) and an English cover page (centred, right-aligned, justified, indented)
+  for (const f of ['report-fr', 'cover-en']) writeFileSync(join(dir, f + '.pdf'), readFileSync(join(dir, '..', 'word', f + '.pdf')));
   // encrypted with the standard security handler by qpdf: each revision, most marked "no changes" (as Word's export
   // can do), one that needs a password to open, one that permits everything, and a French page for translated copies
   const enc = (src, out, args) => execFileSync('qpdf', ['--allow-weak-crypto', ...args, '--', join(dir, src), join(dir, out)]);
@@ -198,6 +202,10 @@ export const TOC_ROWS = [
   ['1.1.1', 126, 'La gestion de la mémoire', '2'], ['1.1.2', 126, 'Les algorithmes et les structures de données', '3'],
   ['1.2', 117, 'Les objectifs de l’étude', '4'], ['2.', 90, 'Étude de la littérature', '5'], ['2.1', 117, 'Le cadre théorique', '6'],
   ['2.1.1', 126, 'Les systèmes de mémoire partagée', '7'],
+  // (an entry that wraps, as Word sets one: its title runs past the page numbers' column, goes on under itself on the
+  // next line, and the page number is on that line)
+  ['2.2', 117, 'L’influence de la gestion de la mémoire sur la performance générale et durable du', null], [null, 151, 'système informatique', '8'],
+  ['2.2.1', 126, 'Les ressources utilisées', '9'],
 ];
 export const TOC_TITLE_X = { 72: 72, 90: 108, 117: 151, 126: 162 };
 async function tocDoc() {
@@ -208,13 +216,13 @@ async function tocDoc() {
   TOC_ROWS.forEach(([num, x, title, page], k) => {
     const y = 684 - k * 18;
     if (num) pg.drawText(num, { x, y, size: 12, font });
-    pg.drawText(title, { x: TOC_TITLE_X[x], y, size: 12, font });
-    pg.drawText(page, { x: 520, y, size: 12, font });
+    pg.drawText(title, { x: num ? TOC_TITLE_X[x] : x, y, size: 12, font });
+    if (page) pg.drawText(page, { x: 520, y, size: 12, font });
   });
   // (and a paragraph, so that the page's language is plain to see)
   ['Ce mémoire présente les résultats de notre étude sur la gestion de la mémoire dans les systèmes de calcul à',
     'haute performance, ainsi que les algorithmes que nous avons développés et les mesures que nous avons faites.']
-    .forEach((l, j) => pg.drawText(l, { x: 72, y: 480 - j * 15, size: 11, font: sans }));
+    .forEach((l, j) => pg.drawText(l, { x: 72, y: 430 - j * 15, size: 11, font: sans }));
   pg.drawText('i', { x: 304, y: 50, size: 12, font });
   // (pdf-lib writes a standard font's dictionary when it saves: it is renamed in the saved file)
   const again = await PDFDocument.load(await doc.save());

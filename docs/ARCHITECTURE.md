@@ -443,6 +443,55 @@ between paragraphs) in the new language; the copy may have more or fewer pages f
   page's foot is furniture even close to the text, as Word sets it; small text raised or lowered off its line (a
   citation set as a superscript) stays as drawn.
 
+- **Abbreviations** (`trAbbreviations`, `trAbbrApply`). Definitions are found in the document's own text, "long form
+  (ABBR)" and "ABBR (long form)", where the abbreviation's letters are the long form's initials (function words may
+  be passed over or give their letter, hyphenated words give one per part, Albanian digraphs two). Each is written in
+  the new language's form everywhere: the document's own when the long form is already the new language's (an
+  Albanian thesis that writes "High Performance Computing (HPC)" keeps HPC); else a table of well-known equivalents
+  (`TR_ABBR`: IA/AI, BE/EU, OKB/UN, OBSH/WHO, PBB/GDP, TVSH/VAT, NJQP/CPU and the same in French, German, Spanish,
+  Italian and Portuguese); else, from a language other than English, the initials of the translated long form; else
+  the document's own. A definition's long form is translated as usual. Acronyms in capitals go to the model as words
+  but must come back as written (or in their new form), so the model cannot turn NVM into "SMEs"; an ending after
+  a hyphen or an apostrophe ("GPU-ve", "GPU'lar") comes out bare, or plural where the ending is one. The summary lists
+  the mappings ("Abbreviations: IA → AI (artificial intelligence)").
+- **Documents set by a word processor.** Figures float as LaTeX places them only in documents TeX made (the producer
+  says so); in others a figure keeps its place in the reading order, and moves to the next page with the heading
+  above it when it does not fit. A paragraph's alignment is decided for the whole paragraph, across a page or column
+  break (`trJoinParas`): lines that all fill the measure are justified, never centred; centred needs a visibly
+  shorter line on the axis. The space between paragraphs, after headings, captions and figures is learned from the
+  document (`trLearnGaps`) and used where the copy brings two elements together that the original had apart. A
+  paragraph or a block already in the new language (an English bibliography in an Albanian thesis) is kept as it
+  is drawn, glyphs and fonts; so is a block whose translation comes back as it was (a university's name on a cover).
+  Page numbers, arabic or roman, are never translated and are counted again in their own kind. A bullet or other
+  sign that labels a list item is drawn with its own glyph. A word, the citation set against it and the stop after
+  it are one unbreakable group. A contents entry that wraps is one entry: its title goes on under itself, at the
+  rows' pitch, with its page number on its last line, and the rows below move only if it needs an extra line. A name
+  the document capitalises only once or twice, or in title-case lines, is no name; a place name the model writes in
+  the new language's spelling is kept.
+
+## Edit text, as a word processor
+
+Edit text opens the paragraph that was clicked, read with the translated copy's engine (`tePage`: `trItems`,
+`trLines`, `trElements`), or the clicked line when the paragraph has formulas or shares its runs with other words, or
+when words stand far apart on a line (`teParagraphAt`). The edit keeps the paragraph's shape: alignment (a line alone
+is centred or set right when other lines of the page share its middle or its end), left and right edges, first-line
+or hanging indent, tab stops of its first line, pitch, the first baseline, and the room below it (down to the next
+text or graphic). Its words keep their looks (font, size, colour, character spacing, horizontal scaling): the editor
+holds them as spans, and Ctrl+B/I/U do nothing there. `teLayout2` sets the text again: greedy wrapping at the
+paragraph's width (centred: around the same axis, as wide as the column allows; right: to the same right edge;
+justified: the spare room in the spaces, the last line ragged), from the first baseline down at the same pitch.
+Fonts (`teFaceFor`, `teLoadFaces`): the PDF's own font when every character typed has a code in its ToUnicode map
+(or WinAnsi encoding) that the page already draws with it (so the subset has the glyph); else the same font
+installed, by PostScript or full name (`translation.font` with `truetype: true`, a CFF font converted by
+`cff2ttf.js`); else a stand-in (`trStandIns`); a standard font only when none can draw the text. Saving
+(`drawEditedText2`) draws each word at its place: the own font by reference to its dictionary (found again through
+the runs taken out), an installed one embedded once per file as a Type 0 font (Identity-H, TrueType outlines with
+the unused glyphs emptied, widths and a ToUnicode map: `teEmbedFonts`, `teSubsetGlyphs`). Text is never made
+smaller by itself: when it runs past the room below, the editor and the frame show it in red, a question offers
+Shrink to fit (`teShrinkFit`: the largest size, in hundredths, that fits) or keeping its size, and the selection bar
+offers Shrink to fit until then. Each change is one history step, so Undo restores the exact layout. Recognised lines
+of scanned pages keep the line-by-line editing in a standard font.
+
 ## Encrypted PDFs that open
 
 A PDF can open without a password and still be encrypted with the standard security handler, with an owner
