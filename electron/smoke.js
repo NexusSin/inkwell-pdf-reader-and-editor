@@ -377,8 +377,10 @@ async function translationChecks({ ok, page, iso }) {
     const cached = path.join(MODEL_CACHE, f.sha256);
     if (req.url.includes(M.pairs.es_en.files[0].path)) { res.writeHead(302, { location: `${base.replace('127.0.0.1', 'localhost')}${req.url}` }); res.end(); return; }
     if (req.url.includes(M.pairs.de_en.files[0].path)) { res.writeHead(200, { 'content-length': String(f.size) }); res.write(crypto.randomBytes(256 * 1024)); held = res; return; }   // stalls
-    // English to Italian: the right size, the wrong bytes (as is anything the cache does not hold)
-    const body = fs.existsSync(cached) && !req.url.includes(M.pairs.en_it.files[0].path) ? fs.readFileSync(cached) : crypto.randomBytes(f.size);
+    // English to Italian and the French dictionary: the right size, the wrong bytes (as is anything the cache does not
+    // hold)
+    const wrong = req.url.includes(M.pairs.en_it.files[0].path) || req.url.includes(translation.DICTS.langs.fr.path);
+    const body = fs.existsSync(cached) && !wrong ? fs.readFileSync(cached) : crypto.randomBytes(f.size);
     res.writeHead(200, { 'content-length': String(body.length) });
     res.end(body);
   });
