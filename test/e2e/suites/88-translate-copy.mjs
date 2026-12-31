@@ -202,6 +202,71 @@ export async function run(b, t) {
     await clean(`abbreviations ${doc}`);
   }
 
+  // ---- the rules that set a translation's abbreviations right, sentence by sentence: what the Albanian to English
+  // model wrote in a thesis (the first of each pair), the Albanian it translated (the second), and what the copy must
+  // say (the third). The rules are general ones (src/app.js, trAcronymText): none of these sentences is named in them.
+  const ACRONYM_FIXES = [
+    ['Exploration involves a theoretical examination of the integration of emerging technologies, such as “non-volatile memory” technologies, in (NVM) existing HPC memory management practices.',
+      'Eksplorimi përfshin një shqyrtim teorik të integrimit të teknologjive në zhvillim, si teknologjitë e “memorjes jo-volatile” (NVM), në praktikat ekzistuese të menaxhimit të memories HPC.',
+      'Exploration involves a theoretical examination of the integration of emerging technologies, such as “non-volatile memory” (NVM) technologies, in existing HPC memory management practices.'],
+    ['Innovations like Non-Volatile Memory Technologies, (NVM) High Band Memory (HBM), and the integration of machine learning algorithms are transforming traditional approaches.',
+      'Inovacionet si Teknologjitë e Memories Jo-Volatile (NVM), Kujtesa me Bandë të Lartë (HBM), dhe integrimi i algoritmeve të mësimit të makinës po transformojnë qasjet tradicionale.',
+      'Innovations like Non-Volatile Memory (NVM) Technologies, High-Bandwidth Memory (HBM), and the integration of machine learning algorithms are transforming traditional approaches.'],
+    ['High Performance (HPC) calculation relies on advanced algorithms designed to make the most of the computing power of hardware resources.',
+      'Llogaritja me performancë të lartë (HPC) mbështetet në algoritme të avancuara të dizajnuara për të shfrytëzuar sa më mirë fuqinë llogaritëse të burimeve harduerike.',
+      'High Performance Computing (HPC) relies on advanced algorithms designed to make the most of the computing power of hardware resources.'],
+    ['For example, in the field of computational fluid dynamics, (CFD) the optimization of algorithms for the solution of Navier-Stokes equations has led to major improvements.',
+      'Për shembull, në fushën e dinamikës kompjuterike të fluideve (CFD), optimizimi i algoritmeve për zgjidhjen e ekuacioneve Navier-Stokes ka çuar në përmirësime të mëdha.',
+      'For example, in the field of computational fluid dynamics (CFD), the optimization of algorithms for the solution of Navier-Stokes equations has led to major improvements.'],
+    ['Another approach is the use of conscious memory management techniques NUMA for, which minimize the latency of memory access.',
+      'Një qasje tjetër është përdorimi i teknikave të menaxhimit të memories të ndërgjegjshme për NUMA, të cilat minimizojnë latencën e qasjes në memorie.',
+      'Another approach is the use of conscious memory management techniques for NUMA, which minimize the latency of memory access.'],
+    ['Similarly, the use of data structures that optimally exploit the GPU memory hierarchy can significantly improve the performance of HPC applications that run on. GPU',
+      'Në mënyrë të ngjashme, përdorimi i strukturave të të dhënave që shfrytëzojnë në mënyrë optimale hierarkinë e memories së GPU-së mund të përmirësojë ndjeshëm performancën e aplikacioneve HPC që ekzekutohen në GPU.',
+      'Similarly, the use of data structures that optimally exploit the GPU memory hierarchy can significantly improve the performance of HPC applications that run on GPUs.'],
+    ['Modern processors include advanced features to support efficient memory management, such as Transactional Memory (TM) and Direct Memory (DMA) Access.',
+      'Procesorët modernë përfshijnë veçori të avancuara për të mbështetur menaxhimin efikas të memories, si Memoria Transaksionale (TM) dhe Qasja Direkte në Memorje (DMA).',
+      'Modern processors include advanced features to support efficient memory management, such as Transactional Memory (TM) and Direct Memory Access (DMA).'],
+    ['They promise to fill the gap between traditional volatile storage (DRAM) and non-volatile storage (SSD) NVM. It offers the speed of the DRAM with the stability of SSDs.',
+      'Ato premtojnë të mbushin hendekun midis ruajtjes tradicionale të paqëndrueshme (DRAM) dhe ruajtjes jo të paqëndrueshme (SSD). NVM ofron shpejtësinë e DRAM me stabilitetin e SSD-ve.',
+      'They promise to fill the gap between traditional volatile storage (DRAM) and non-volatile storage (SSD). NVM offers the speed of the DRAM with the stability of SSDs.'],
+  ];
+  const fixed = await ev(`(async () => { const m = await import('/app/app.js'), job = { from: 'sq', to: 'en', abbr: m.trTableAbbr() };
+    return ${q(ACRONYM_FIXES)}.map(([out, src]) => m.trAcronymText(job, out, src)); })()`);
+  ACRONYM_FIXES.forEach(([out, , want], k) => t.ok(`translated copy (abbreviations): "${out.slice(0, 60)}…" is set right`, fixed[k] === want, JSON.stringify({ got: fixed[k], want })));
+  // ...and a sentence the model already wrote right is left as it was
+  const kept = 'Memory management in High Performance Computing (HPC) systems, such as those with Non-Volatile Memory (NVM), is essential.';
+  t.ok('translated copy (abbreviations): a sentence whose abbreviations are already right is left as it was', await ev(`import('/app/app.js').then(m => m.trAcronymText({ to: 'en', abbr: m.trTableAbbr() }, ${q(kept)}, ''))`) === kept);
+  // Before translation, a definition's long form in Albanian, in any case and inflection, is the one long form; the
+  // ones in another word order than the abbreviation's letters once their own translation says the same thing (as the
+  // copy learns: trLearnLongForms); words before it that are not part of it stay ("sistemeve të")
+  const LONG_FORMS = [
+    ['Në fushën e llogaritjes me performancë të lartë (HPC), menaxhimi', 'Në fushën e High Performance Computing (HPC), menaxhimi'],
+    ['strategjitë e sistemeve të kompjuterizimit me performancë të lartë (HPC).', 'strategjitë e sistemeve të High Performance Computing (HPC).'],
+    ['e memories në kompjutimin me performancë të lartë (HPC), duke', 'e memories në High Performance Computing (HPC), duke'],
+    ['mjediset e kompjuterëve me performancë të lartë (HPC)', 'mjediset e High Performance Computing (HPC)'],
+    ['Llogaritja me Performancë të Lartë (HPC)', 'High Performance Computing (HPC)'],
+    ['Menaxhimit të Memories në “High Performance Computing” (HPC)', 'Menaxhimit të Memories në “High Performance Computing” (HPC)'],
+    ['si Fushat e Programueshme të Portave të Përgjithshme (FPGAs), janë', 'si Field-Programmable Gate Arrays (FPGAs), janë'],
+    ['Memoria Transaksionale (TM) dhe Qasja Direkte në Memorje (DMA).', 'Transactional Memory (TM) dhe Direct Memory Access (DMA).'],
+    ['Teknologjitë e Memories Jo-Volatile (NVM), Kujtesa me Bandë të Lartë (HBM), dhe', 'Teknologjitë e Non-Volatile Memory (NVM), High-Bandwidth Memory (HBM), dhe'],
+    ['Metoda si efektiviteti i përdorimit të energjisë (PUE) ndihmojnë', 'Metoda si Power Usage Effectiveness (PUE) ndihmojnë'],
+    ['Metodat përfshijnë koha mesatare deri në dështim (MTTF), koha mesatare për riparim (MTTR) dhe', 'Metodat përfshijnë Mean Time To Failure (MTTF), Mean Time To Repair (MTTR) dhe'],
+    ['si shkallëzimi dinamik i tensionit dhe frekuencës (DVFS), dhe', 'si Dynamic Voltage and Frequency Scaling (DVFS), dhe'],
+    ['zhvillimin e sistemeve të përpunimit masivisht paralel (MPP).', 'zhvillimin e sistemeve të Massively Parallel Processing (MPP).'],
+    ['krahasuar me structure-of-arrays (SoA).', 'krahasuar me Structure of Arrays (SoA).'],
+    // (an example in brackets, not a long form: its translation, "non-volatile storage", is no Solid-State Drive)
+    ['midis ruajtjes tradicionale të paqëndrueshme (DRAM) dhe ruajtjes jo të paqëndrueshme (SSD).', 'midis ruajtjes tradicionale të paqëndrueshme (DRAM) dhe ruajtjes jo të paqëndrueshme (SSD).'],
+  ];
+  const learned = ['llogaritjes me performancë të lartë', 'kompjuterizimit me performancë të lartë', 'kompjutimin me performancë të lartë', 'kompjuterëve me performancë të lartë', 'Llogaritja me Performancë të Lartë',
+    'Fushat e Programueshme të Portave të Përgjithshme', 'Qasja Direkte në Memorje', 'Kujtesa me Bandë të Lartë', 'efektiviteti i përdorimit të energjisë', 'koha mesatare deri në dështim', 'koha mesatare për riparim',
+    'shkallëzimi dinamik i tensionit dhe frekuencës', 'përpunimit masivisht paralel', 'Memoria Transaksionale', 'Memories Jo-Volatile'];
+  const subs = await ev(`(async () => { const m = await import('/app/app.js'), abbr = m.trTableAbbr();
+    for (const [a, said] of [['HPC', 0], ['HPC', 1], ['HPC', 2], ['HPC', 3], ['HPC', 4], ['FPGA', 5], ['DMA', 6], ['HBM', 7], ['PUE', 8], ['MTTF', 9], ['MTTR', 10], ['DVFS', 11], ['MPP', 12], ['TM', 13], ['NVM', 14]])
+      (abbr.get(a).orders ??= new Set()).add(${q(learned)}[said].normalize('NFD').replace(/\\p{M}/gu, '').toLowerCase().replace(/[\\s‐‑-]+/gu, ''));
+    return ${q(LONG_FORMS)}.map(([src]) => m.trLongFormsIn(abbr, src)); })()`);
+  LONG_FORMS.forEach(([src, want], k) => t.ok(`translated copy (abbreviations): before translation, "${src.slice(0, 50)}…" has the one long form`, subs[k] === want, JSON.stringify({ got: subs[k], want })));
+
   // ---- a report set by a word processor, into English: a contents entry that wraps stays one entry, the figure keeps
   // its place under its heading, a paragraph split by a page break stays justified, no citation or stop starts a line,
   // the bullets are the original's glyphs, the English bibliography is kept as it was drawn, the page numbers too

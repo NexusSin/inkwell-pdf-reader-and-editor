@@ -454,6 +454,20 @@ between paragraphs) in the new language; the copy may have more or fewer pages f
   but must come back as written (or in their new form), so the model cannot turn NVM into "SMEs"; an ending after
   a hyphen or an apostrophe ("GPU-ve", "GPU'lar") comes out bare, or plural where the ending is one. The summary lists
   the mappings ("Abbreviations: IA → AI (artificial intelligence)").
+- **One long form per abbreviation** (`TR_EXPAND`, `trLongFormsIn`, `trLearnLongForms`, `trAcronymText`). Into
+  English, each abbreviation the table knows has its table long form wherever it is spelled out, whatever words the
+  document or the model use (the document's own only where it means something else by the letters). Before
+  translation, a definition's long form in the document's language becomes that long form: the words before "(ABBR)"
+  whose initials spell it, or, in a language that orders them otherwise ("efektiviteti i përdorimit të energjisë
+  (PUE)"), as many words of substance as the long form has, once their own translation shares its words (so
+  "ruajtjes jo të paqëndrueshme (SSD)", an example in brackets, stays). If the model then breaks it, the paragraph
+  goes again with the document's words there (`trLongFormKept`). After translation, general rules set the brackets
+  right: "(ABBR)" goes right after its long form wherever it is in the sentence, before a comma that came between
+  them, inside a long form split around it, or past the words after it where the original ends it there; a bare
+  abbreviation does not end up after its sentence's stop, nor in the sentence before the one it opens in the original
+  with "It" in its place, nor before a preposition left with nothing after it. A table long form takes the case of
+  the words it replaces. Two abbreviations joined by a preposition ("NUMA në HPC") are two names, not one, so the
+  preposition is translated.
 - **Documents set by a word processor.** Figures float as LaTeX places them only in documents TeX made (the producer
   says so); in others a figure keeps its place in the reading order, and moves to the next page with the heading
   above it when it does not fit. A paragraph's alignment is decided for the whole paragraph, across a page or column

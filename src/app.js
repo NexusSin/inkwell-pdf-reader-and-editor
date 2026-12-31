@@ -7112,7 +7112,8 @@ async function trTranslateBlocks(from, to, blocks, job = null) {
   }
   for (const B of blocks) {
     // whitespace as one space, none at the ends
-    const runs = B.out.map(([k, t]) => [k, trAbbrApply(job, t).replace(/\s+/g, ' ')]);
+    // (one run is set as a sentence: its abbreviations' brackets after their long forms, trAcronymText)
+    const runs = B.out.map(([k, t]) => [k, (B.out.length === 1 ? trAcronymText(job, trAbbrApply(job, t), B.text) : trCanonApply(job, trAbbrApply(job, t))).replace(/\s+/g, ' ')]);
     if (runs.length) { runs[0][1] = runs[0][1].replace(/^ /, ''); runs.at(-1)[1] = runs.at(-1)[1].replace(/ $/, ''); }
     B.out = runs.filter(([, t]) => t);
     B.outText = B.out.map(([, t]) => t).join('');
@@ -8063,8 +8064,9 @@ function trElements(p) {
   els.forEach((e, k) => {
     const nx = els[k + 1];
     if (e.type === 'para' && (e.heading || (e.caption && nx?.type === 'band'))) e.keepNext = true;
-    // (as does a one-line lead-in that ends in a colon, a list item's "3. To implement simulation models:")
-    if (e.type === 'para' && e.lines.length === 1 && /:\s*$/.test(e.lines[0].text) && nx?.type === 'para') e.keepNext = true;
+    // (as does a short lead-in, one or two lines, that ends in a colon or asks a question: a list item's "3. To
+    // implement simulation models:", a research question with its answer under it)
+    if (e.type === 'para' && e.lines.length <= 2 && /[:?]\s*$/.test(e.lines.at(-1)?.text || '') && nx?.type === 'para' && !nx.heading) e.keepNext = true;
     if (e.type === 'band' && nx?.type === 'para' && nx.caption) e.keepNext = true;
   });
   return els.filter(e => !e.footnote).concat(els.filter(e => e.footnote));
@@ -8243,7 +8245,7 @@ const TR_ABBR = [
 // The long forms of common technical, scientific and organisational abbreviations in English, for a copy made in
 // English when the document itself does not spell one out in English: one long form per abbreviation, everywhere.
 const TR_EXPAND = {
-  NUMA: 'Non-Uniform Memory Access', HPC: 'High Performance Computing', NVM: 'Non-Volatile Memory', HBM: 'High Bandwidth Memory', DMA: 'Direct Memory Access',
+  NUMA: 'Non-Uniform Memory Access', HPC: 'High Performance Computing', NVM: 'Non-Volatile Memory', HBM: 'High-Bandwidth Memory', DMA: 'Direct Memory Access',
   FPGA: 'Field-Programmable Gate Array', ReRAM: 'Resistive Random-Access Memory', DRAM: 'Dynamic Random-Access Memory', SRAM: 'Static Random-Access Memory',
   DVFS: 'Dynamic Voltage and Frequency Scaling', PUE: 'Power Usage Effectiveness', MTTF: 'Mean Time To Failure', MTTR: 'Mean Time To Repair', MTBF: 'Mean Time Between Failures',
   SoA: 'Structure of Arrays', AoS: 'Array of Structures', MPP: 'Massively Parallel Processing', CFD: 'Computational Fluid Dynamics', GPU: 'Graphics Processing Unit',
@@ -8256,7 +8258,7 @@ const TR_EXPAND = {
 };
 // Words a long form's initials pass over ("Organizata Botërore e Shëndetësisë": O, B, SH), in the languages the
 // models translate most; they may also give their letter ("Internet of Things", IoT).
-const TR_FUNCTION_WORDS = new Set(('of the and for in on to a an with by at from ' + 'e i të së në dhe me për nga mbi ose si ' + 'de du des la le les l d et pour en à au aux sur par ' +
+const TR_FUNCTION_WORDS = new Set(('of the and for in on to a an with by at from ' + 'e i të së në dhe me për nga mbi ose si deri tek te pa ndaj prej sipas drejt midis ndërmjet gjatë ' + 'de du des la le les l d et pour en à au aux sur par ' +
   'der die das dem den des und für von zur zum im am ' + 'del el los las y para con por ' + 'di della dello dei degli delle il lo gli per ' + 'do da dos das em o os as').split(/\s+/).filter(Boolean));
 const trFold = s => s.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase();
 // An abbreviation as written: two to ten letters or digits, starting with a capital, at least two capitals, nothing but
@@ -8316,12 +8318,24 @@ function trInitials(long) {
   }
   return out.join('');
 }
+// The table's abbreviations as the copy uses them where the document does not spell them out: { to, long, src, canon,
+// own }, `own` false (their long form takes the case of the sentence it is in).
+function trTableAbbr(into = new Map()) {
+  for (const [k, v] of Object.entries(TR_EXPAND)) if (v && !into.has(k)) into.set(k, { to: k, long: v, src: null, canon: v, own: false });
+  return into;
+}
+// Whether two long forms say the same words, whatever their case, hyphens, plurals and words like "of": the document's
+// "structure-of-arrays" is the table's "Structure of Arrays".
+function trSameLong(a, b) {
+  const key = s => trFold(String(s || '')).split(/[\s‐‑-]+/).filter(w => w && !TR_FUNCTION_WORDS.has(w)).map(w => w.replace(/s$/, '')).join(' ');
+  return !!a && !!b && key(a) === key(b);
+}
 // The forms the copy uses: job.abbr, abbreviation -> { to, long } (the translated long form).
 async function trAbbreviations(job, pages) {
   job.abbr = new Map();
   for (const P of pages) P.abbr = job.abbr;   // (read where names are found: a definition's long form is translated)
   const found = trFindAbbreviations(pages);
-  if (!found.size) { if (job.to === 'en') for (const [k, v] of Object.entries(TR_EXPAND)) if (v) job.abbr.set(k, { to: k, long: v, src: null, canon: v }); return; }
+  if (!found.size) { if (job.to === 'en') trTableAbbr(job.abbr); return; }
   const list = [...found];
   let longs = [];
   try { longs = await trTranslate(job.from, job.to, list.map(([, l]) => l)); } catch { return; }
@@ -8336,12 +8350,16 @@ async function trAbbreviations(job, pages) {
     // (an English abbreviation that is not in the table stays: other languages' technical writing uses HPC, CPU and
     // NVM as they are; a local one, the Albanian MJV, takes the initials of its translation, NVM)
     else if (job.from !== 'en' && ini.length >= 2 && ini.length <= 6 && Math.abs(ini.length - letters.length) <= 1 && /^\p{Lu}+$/u.test(ini)) to = ini;
-    // (its one long form: the document's own when it already writes it in the new language, else the table's)
+    // (its one long form: the table's, whatever words the document or the model use for it, "Structure of Arrays" for
+    // "structure-of-arrays" and "Power Usage Effectiveness" for "energy use effectiveness"; the document's own only
+    // where it means something else by the abbreviation, its long form spelling it with none of the table's words)
     const own = same || sameWords ? long : null, table = job.to === 'en' ? TR_EXPAND[to.replace(/(?<=\p{Lu})s$/u, '')] : null;
-    job.abbr.set(a, { to, long: t || long, src: long, canon: own || table || null });
+    const said = own || t, other = !!table && !!said && trFold(trInitials(said)) === letters && !trSameLong(said, table) &&
+      !trFold(said).split(/[\s-]+/).some(w => w.length > 3 && trFold(table).split(/[\s-]+/).some(v => v.slice(0, 4) === w.slice(0, 4)));
+    job.abbr.set(a, { to, long: t || long, src: long, canon: (other ? own : table) || own || null, own: !!own });
   });
   // the table's abbreviations the document uses without spelling them out in the new language
-  if (job.to === 'en') for (const [k, v] of Object.entries(TR_EXPAND)) if (v && !job.abbr.has(k)) job.abbr.set(k, { to: k, long: v, src: null, canon: v });
+  if (job.to === 'en') trTableAbbr(job.abbr);
 }
 // An abbreviation's one long form, in the number the abbreviation has ("FPGAs": "Field-Programmable Gate Arrays").
 function trCanon(m, a) {
@@ -8355,6 +8373,11 @@ const TR_ACRO_ENDINGS = {
   hu: { plural: ['k', 'ek', 'ok'], other: /^(\p{Ll}{1,4})$/u },
   et: { plural: ['d', 'de'], other: /^(\p{Ll}{1,4})$/u },
 };
+// A long form in the case of the words it replaces: the table's, which the sentence spells in lower case, in lower case
+// ("computational fluid dynamics (CFD)"); the document's own as the document writes it.
+function trCased(m, c, said) {
+  return !m.own && /^\p{Ll}/u.test(String(said || '').replace(/^[“"‘]/u, '')) ? c.replace(/\p{Lu}(?=\p{Ll})/gu, ch => ch.toLowerCase()) : c;
+}
 // A translated text with each abbreviation's one long form where it is spelled out next to it: "NUMA (Not Equal to
 // Memory)" is "NUMA (Non-Uniform Memory Access)"; and "high-performance computing (HPC)", the model's own words for the
 // long form, the document's ("High Performance Computing (HPC)"). Words are only replaced where they are the long
@@ -8363,26 +8386,238 @@ function trCanonApply(job, text) {
   if (!text || !job?.abbr || !/\(/.test(text)) return text;
   let out = text;
   for (const [a, m] of job.abbr) {
-    const c = trCanon(m, a); if (!c) continue;
-    const to = m.to + (/\p{Lu}s$/u.test(a) && !/s$/.test(m.to) ? 's' : ''), ab = to.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-    out = out.replace(new RegExp(`(?<![\\p{L}\\p{N}])(${ab})(\\s*)\\(([\\p{L}][\\p{L}\\s'’,-]{2,80})\\)`, 'gu'), (all, x, sp, inner) => (inner.trim().split(/\s+/).length >= 2 ? `${x}${sp}(${c})` : all));
-    // (words right before "(ABBR)" whose initials spell it, hyphenated words counting a letter a part, are the one long
-    // form: "high-performance computing (HPC)" and "High Band Memory (HBM)" are "High Performance Computing (HPC)" and
-    // "High Bandwidth Memory (HBM)")
-    const letters = trAbbrLetters(a);
-    if (letters) out = out.replace(new RegExp(`((?:[\\p{L}][\\p{L}'’-]*\\s+){1,${letters.length}})(\\(${ab}\\))`, 'gu'), (all, words, tail) => {
-      const ws = words.trim().split(/\s+/);
-      for (let k = ws.length; k >= 1; k--) {
-        const take = ws.slice(-k), ini = take.flatMap(w => w.split(/[-‐‑]/)).filter(Boolean).map(w => trFold(w)[0]).join('');
-        if (ini === letters.join('')) return [...ws.slice(0, -k), c].join(' ') + ' ' + tail;
-      }
-      return all;
+    if (!m?.canon) continue;
+    // (and its plural, "FPGAs", with the plural long form)
+    const to = m.to + (/\p{Lu}s$/u.test(a) && !/s$/.test(m.to) ? 's' : ''), ab = to.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + (/s$/.test(to) ? '' : 's?');
+    out = out.replace(new RegExp(`(?<![\\p{L}\\p{N}])(${ab})(\\s*)\\(([\\p{L}][\\p{L}\\s'’,-]{2,80})\\)`, 'gu'), (all, x, sp, inner) => (inner.trim().split(/\s+/).length >= 2 ? `${x}${sp}(${trCased(m, trCanon(m, x), inner)})` : all));
+    // (words right before "(ABBR)" whose initials spell it, hyphenated words counting a letter a part and words like
+    // "and" none, are the one long form: "high-performance computing (HPC)" and "High Band Memory (HBM)" are "High
+    // Performance Computing (HPC)" and "High-Bandwidth Memory (HBM)"; inside quotes, the quotes stay)
+    const letters = trAbbrLetters(to);
+    if (letters) out = out.replace(new RegExp(`((?:[“"‘]?[\\p{L}][\\p{L}'’‐‑-]*[”"]?\\s+){1,${2 * letters.length + 1}})\\((${ab})\\)`, 'gu'), (all, words, x) => {
+      const ws = words.trim().split(/\s+/), core = ws.map(w => w.replace(/^[“"‘]|[”"]$/gu, ''));
+      const at = trLongForm(letters, core);
+      if (at < 0) return all;
+      const take = ws.slice(at), open = /^[“"‘]/u.exec(take[0])?.[0] || '', close = /[”"]$/u.exec(take.at(-1))?.[0] || '';
+      return [...ws.slice(0, at), open + trCased(m, trCanon(m, x), core[at]) + close].join(' ') + ` (${x})`;
     });
     const said = String(m.long || '').trim(); if (!said || /\p{N}/u.test(said)) continue;
     const words = said.split(/\s+/).map(w => w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('[\\s-]+');
-    out = out.replace(new RegExp(`(?<![\\p{L}])${words}(\\s*\\(${ab}\\))`, 'giu'), (all, tail) => c + tail);
+    out = out.replace(new RegExp(`(?<![\\p{L}])${words}(\\s*\\((${ab})\\))`, 'giu'), (all, tail, x) => trCased(m, trCanon(m, x), all) + tail);
   }
   return out;
+}
+// Before translation: the long form a definition spells out in the document's language, "llogaritja me performancë të
+// lartë (HPC)" or "Fushat e Programueshme të Portave të Përgjithshme (FPGA)", put in as the copy's one long form ("High
+// Performance Computing (HPC)"), so that the model writes the sentence around it with no word of its own inside it
+// ("high-performance computing systems (HPC)"). Its words are those right before "(ABBR)" whose initials spell it, or,
+// in a language that says them in another order, as many words of substance as the long form has (in "sistemeve të
+// kompjuterizimit me performancë të lartë", the last three: "systems" stays outside).
+function trLongFormsIn(abbr, text, put = null) {
+  if (!abbr?.size || !text || !/\(/.test(text)) return text;
+  const hits = [];
+  for (const site of trLongFormSites(abbr, text)) {
+    // (one in another word order only where its translation was found to say the same thing: trLearnLongForms)
+    if (site.how === 'order' && !site.entry.orders?.has(trOrderKey(site.said))) continue;
+    if (site.said !== site.canon) { hits.push(site); put?.push({ a: site.a, said: site.said, canon: site.canon }); }
+  }
+  let out = text;
+  for (const h of hits.reverse()) out = out.slice(0, h.s) + h.canon + out.slice(h.e);
+  return out;
+}
+// The abbreviation's entry, for its plural too ("FPGAs": the entry of "FPGA").
+function trAbbrEntry(abbr, a) {
+  return abbr?.get(a) || (/\p{Lu}s$/u.test(a) ? abbr?.get(a.slice(0, -1)) : null) || null;
+}
+// The definitions in a text, "long form (ABBR)", whose abbreviation has a long form in the copy: each with where its
+// long form is ({ s, e }), its words (said), the one long form (canon), and how its words were found: their initials
+// spell the abbreviation ('initials'), or they are as many words of substance as the long form has ('order').
+function trLongFormSites(abbr, text) {
+  const out = [];
+  for (const m of text.matchAll(/\(([\p{L}\p{N}]{2,10})\)/gu)) {
+    const a = m[1], entry = trAbbrEntry(abbr, a), c = trCanon(entry, a), letters = trAbbrLetters(a);
+    if (!c || !letters) continue;
+    // the words before it, back to a stop, a bracket or an opening quote (a closing quote may end the long form)
+    // (in the 400 characters before it, its first word dropped where the window cuts one)
+    const toks = [], from = Math.max(0, m.index - 400), ts = [...text.slice(from, m.index).matchAll(/\S+/gu)];
+    if (from > 0 && /\S/u.test(text[from - 1] || '')) ts.shift();
+    for (const t of ts.reverse()) {
+      const raw = t[0], core = raw.replace(/^[“"‘„«]+/u, '').replace(/[”"’»]+$/u, ''), at = from + t.index + raw.indexOf(core);
+      if (/^[([]/u.test(raw) || !/^\p{L}[\p{L}‐‑-]*$/u.test(core) || (toks.length && /[.,;:!?)\]]$/u.test(raw.replace(/[”"’»]+$/u, '')))) break;
+      toks.unshift({ w: core, s: at, e: at + core.length });
+      if (/^[“"‘„«]/u.test(raw) || toks.length > 2 * letters.length + 3) break;
+    }
+    if (!toks.length || /[.,;:!?]$/u.test(text.slice(toks.at(-1).s, m.index).trim().replace(/[”"’»]+$/u, ''))) continue;
+    const words = toks.map(t => t.w);
+    let at = trLongForm(letters, words), how = 'initials';
+    if (at < 0) { at = trContentSpan(words, c); how = 'order'; }
+    if (at < 0) continue;
+    out.push({ a, entry, canon: c, how, s: toks[at].s, e: toks.at(-1).e, said: text.slice(toks[at].s, toks.at(-1).e) });
+  }
+  return out;
+}
+// A long form's words as one key, whatever their case, accents, spaces and hyphens (a page's text and a paragraph's
+// may join a word broken at a line's end differently).
+const trOrderKey = t => trFold(t).replace(/[\s‐‑-]+/gu, '');
+// The definitions whose words are in another order than the abbreviation's letters ("efektiviteti i përdorimit të
+// energjisë (PUE)"), kept for trLongFormsIn only where their own translation shares words with the one long form
+// ("energy use effectiveness", "Power Usage Effectiveness"): "ruajtjes jo të paqëndrueshme (SSD)", non-volatile
+// storage, names an example in brackets, not the long form of SSD.
+async function trLearnLongForms(job, pages) {
+  if (!job.abbr?.size) return;
+  const seen = new Map();
+  for (const P of pages) {
+    if (!P.lines?.length) continue;
+    const text = P.lines.map(l => l.text).join('\n').replace(/(\p{L})-\n(\p{Ll})/gu, '$1$2').replace(/\s+/g, ' ');
+    if (text.length > 200000) continue;
+    for (const site of trLongFormSites(job.abbr, text)) if (site.how === 'order') seen.set(trOrderKey(site.said) + '\u0000' + site.a, site);
+  }
+  const list = [...seen.values()].slice(0, 400);
+  if (!list.length) return;
+  let got = [];
+  try { got = await trTranslate(job.from, job.to, list.map(x => x.said)); } catch { return; }
+  const stems = t => trFold(t).split(/[\s‐‑-]+/).filter(w => w.length >= 3 && !TR_FUNCTION_WORDS.has(w)).map(w => w.slice(0, 4));
+  list.forEach((x, k) => {
+    const t = String(got[k] || ''), mine = stems(t), want = stems(x.canon);
+    const shared = want.filter(w => mine.includes(w)).length;
+    if (trFold(trInitials(t)) === trAbbrLetters(x.a).join('') || shared >= Math.max(1, Math.ceil(want.length / 3))) (x.entry.orders ??= new Set()).add(trOrderKey(x.said));
+  });
+}
+// Where a long form in another word order starts: as many words of substance (hyphenated ones counting a word a part)
+// as the one long form has, counted back from its end, or -1.
+function trContentSpan(words, canon) {
+  const parts = w => w.split(/[‐‑-]/).filter(Boolean), small = w => TR_FUNCTION_WORDS.has(w.toLowerCase());
+  const need = canon.split(/\s+/).flatMap(parts).filter(w => !small(w)).length;
+  let n = 0;
+  for (let k = words.length - 1; k >= 0; k--) {
+    const w = words[k];
+    if (small(w)) { if (k === words.length - 1) return -1; continue; }
+    if (/^\p{Lu}[\p{Lu}\p{N}]+s?$/u.test(w)) return -1;   // (another abbreviation: no long form here)
+    n += parts(w).length;
+    if (n === need) return k;
+    if (n > need) return -1;
+  }
+  return -1;
+}
+// The words around an abbreviation in brackets set right, after translation (the model moves a bracket it does not
+// understand): "(X)" goes right after its long form, wherever in the sentence that is ("Non-Volatile Memory
+// Technologies, (NVM)" is "Non-Volatile Memory (NVM) Technologies,"), before a comma that came between them, and
+// inside a long form split around it ("Direct Memory (DMA) Access" is "Direct Memory Access (DMA)"). A bare
+// abbreviation does not end up after its sentence's stop ("run on. GPU" is "run on GPUs."), nor before the stop of the
+// sentence before the one it opens in the original ("(SSD) NVM. It offers" is "(SSD). NVM offers"), nor before a
+// preposition left with nothing after it ("NUMA for, which" is "for NUMA, which"). Then each long form is the one
+// long form (trCanonApply). `src`: the paragraph's original text.
+const TR_ACRO = '\\p{Lu}[\\p{Lu}\\p{N}]{1,9}';
+const TR_PREPS = 'for|in|on|of|to|with|by|at|from|into|onto|across|about';
+// (the things one counts, as a long form ends: a bare "GPU" after "on" is "GPUs" in English)
+const TR_COUNTABLE = /(Unit|Array|Drive|Disk|Device|Cube|Processor|Accelerator|Node|Core|Network|Computer|Card|Controller|Module|Server|Chip)$/;
+function trAcronymText(job, text, src = '') {
+  if (!text || !job?.abbr) return text;
+  let s = text;
+  const bare = new RegExp(`^${TR_ACRO}s?$`, 'u');
+  // an abbreviation after its paragraph's last stop, where the original ends with it: back before the stop
+  s = s.replace(new RegExp(`([\\p{L}\\p{N}])([.!?])\\s+(${TR_ACRO})(s?)\\s*$`, 'u'), (all, prev, stop, x, pl) => {
+    if (!new RegExp(`(?<![\\p{L}\\p{N}])${x}\\S{0,4}\\s*[.!?]["”’)]*\\s*$`, 'u').test(src.trim())) return all;
+    const m = job.abbr.get(x), before = /(\S+)$/u.exec(s.slice(0, s.length - all.length) + prev)?.[1] || '';
+    const many = !pl && new RegExp(`^(${TR_PREPS})$`, 'i').test(before) && TR_COUNTABLE.test(m?.canon || '') ? 's' : pl;
+    return `${prev} ${x}${many}${stop}`;
+  });
+  // an abbreviation that opens a sentence in the original, set in the sentence before it with "It" in its place ("(SSD)
+  // NVM. It offers", "NVM storage. It offers"): back where it was; or set at its sentence's start with the pronoun still
+  // after it ("NVM It offers")
+  const opens = (text, x) => [...text.matchAll(new RegExp(`(?:^|[.!?]\\s+)(${x})(?=\\s)`, 'gu'))].map(m => m[1]);
+  for (const x of new Set(opens(src, TR_ACRO))) {
+    const xs = x.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    // (only where the copy opens fewer sentences with it than the original)
+    let missing = opens(src, xs).length - opens(s, xs).length;
+    for (const m of [...s.matchAll(/([.!?])\s+(?:It|This)\s+(?=\p{Ll})/gu)].reverse()) {
+      if (missing <= 0) break;
+      const s0 = Math.max(0, ...[...s.slice(0, m.index).matchAll(/[.!?]\s+/gu)].map(k => k.index + k[0].length)), sent = s.slice(s0, m.index);
+      const hits = [...sent.matchAll(new RegExp(`(?<![\\p{L}\\p{N}(])${xs}(?![\\p{L}\\p{N})])`, 'gu'))];
+      if (hits.length !== 1 || hits[0].index === 0) continue;
+      const h = s0 + hits[0].index, gone = s.slice(0, h).replace(/\s+$/u, '') + (/^[\s]*[,.;:!?)]/u.test(s.slice(h + x.length)) ? '' : ' ') + s.slice(h + x.length).replace(/^\s+/u, '');
+      const at = m.index - (s.length - gone.length);
+      s = gone.slice(0, at) + gone.slice(at).replace(/^([.!?])\s+(?:It|This)\s+/u, `$1 ${x} `);
+      missing--;
+    }
+    s = s.replace(new RegExp(`(^|[.!?]\\s+)(${xs})\\s+(?:It|This)\\s+(?=\\p{Ll})`, 'u'), (all, lead, a) => `${lead}${a} `);
+  }
+  // a preposition left after an abbreviation, before a comma or a stop: before it
+  s = s.replace(new RegExp(`(?<![\\p{L}\\p{N}])(${TR_ACRO}s?)\\s+(${TR_PREPS})(?=[,;:.!?])`, 'gu'), (all, x, prep) => `${prep} ${x}`);
+  // each "(X)" right after its long form
+  for (const [a, m] of job.abbr) {
+    const x = m.to, letters = trAbbrLetters(x); if (!letters) continue;
+    const re = new RegExp(`\\(${x.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}s?\\)`, 'gu');
+    // (in the original, followed by a stop, a comma or a word like "and": it ends its words there, not inside them)
+    const next = new RegExp(`\\(${a.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}s?\\)\\s*(\\S*)`, 'u').exec(src)?.[1] ?? null;
+    const ends = next != null && (!next || /^[,.;:!?)]/u.test(next) || TR_FUNCTION_WORDS.has(next.toLowerCase()));
+    // (each from the last, its place found again after every move, until none moves: a move shifts the others)
+    for (let round = 0, moved = true; moved && round < 3; round++) {
+      moved = false;
+      for (let k = [...s.matchAll(re)].length - 1; k >= 0; k--) {
+        const hit = [...s.matchAll(re)][k]; if (!hit) continue;
+        const t = trAcronymPlace(s, hit.index, hit[0], letters, ends);
+        if (t !== s) { s = t; moved = true; }
+      }
+    }
+  }
+  return trCanonApply(job, s);
+}
+// One "(X)" at `i` set right after its long form (trAcronymText).
+function trAcronymPlace(s, i, br, letters, ends = false) {
+  const end = i + br.length;
+  // the sentence it is in: from after the stop before it to its own stop
+  let s0 = 0;
+  for (const m of s.slice(0, i).matchAll(/[.!?]["”’)]*\s+(?=["“‘(]?[\p{Lu}\p{N}])/gu)) s0 = m.index + m[0].length;
+  const stop = /[.!?](?=["”’)]*(\s|$))/u.exec(s.slice(end)), s1 = stop ? end + stop.index : s.length;
+  const toks = (from, to) => [...s.slice(from, to).matchAll(/\S+/gu)].map(t => {
+    const raw = t[0], core = raw.replace(/^[“"‘(]+/u, '').replace(/[”"’),.;:!?]+$/u, '');
+    // (ce: where its word ends; qe: after a closing quote that follows it)
+    const ce = from + t.index + raw.indexOf(core) + core.length, qe = ce + (/^[”"’]+/u.exec(raw.slice(raw.indexOf(core) + core.length))?.[0].length || 0);
+    return { raw, core, s: from + t.index, e: from + t.index + raw.length, ce, qe, punct: /[,.;:!?]$/u.test(raw.replace(/[”"’)]+$/u, '')), word: /^\p{L}[\p{L}‐‑'’-]*$/u.test(core) };
+  });
+  const before = toks(s0, i), after = toks(end, s1);
+  const spells = list => { const ws = []; for (let k = list.length - 1; k >= 0 && list[k].word && (k === list.length - 1 || !list[k].punct); k--) ws.unshift(list[k]); const at = trLongForm(letters, ws.map(t => t.core)); return at < 0 ? null : ws.slice(at); };
+  const last = before.at(-1);
+  // already right after it
+  if (last && !last.punct && spells(before)) return s;
+  // a comma or the like between them: before it
+  // (the comma goes after it, unless a stop or a comma already follows it: "Memory, (NVM)." is "Memory (NVM).")
+  if (last?.punct && last.word && spells(before)) return s.slice(0, last.qe) + ' ' + br + (/^[,.;:!?]/u.test(s.slice(end)) ? '' : s.slice(last.qe, i).replace(/\s+$/u, '')) + s.slice(end);
+  // split around it: the words after it that end the long form come before it
+  if (last && !last.punct && last.word) {
+    for (let j = 1; j < letters.length && j <= after.length; j++) {
+      const tail = after.slice(0, j);
+      if (tail.some((t, k) => !t.word || (k < j - 1 && t.punct)) || TR_FUNCTION_WORDS.has(tail[0].core.toLowerCase())) break;
+      const ws = [...before, ...tail], run = spells(ws);
+      if (run && run[0].s < i) return s.slice(0, i).replace(/\s+$/u, '') + s.slice(end, tail.at(-1).qe) + ' ' + br + s.slice(tail.at(-1).qe);
+    }
+  }
+  // elsewhere in the sentence: the nearest run of words that spells it, not already followed by a bracket
+  const all = [...before, ...after];
+  let best = null;
+  for (let k = 0; k < all.length; k++) {
+    const t = all[k];
+    if (!t.word || /^\s*\(/u.test(s.slice(t.e))) continue;
+    const run = spells(all.slice(0, k + 1).filter(u => (u.s < i) === (t.s < i)));
+    if (!run) continue;
+    const d = t.s < i ? i - t.e : t.s - end;
+    if (!best || d < best.d) best = { t, d };
+  }
+  // no long form in the sentence: where the original has it end its words, it goes past the words the model set after
+  // it, to a stop or a word like "and" ("non-volatile (SSD) storage." is "non-volatile storage (SSD).")
+  if (!best) {
+    if (!ends) return s;
+    const run = [];
+    for (const t of after) { if (!t.word || !/^\p{Ll}/u.test(t.core) || TR_FUNCTION_WORDS.has(t.core.toLowerCase()) || run.length >= 3) break; run.push(t); if (t.punct) break; }
+    const nx = after[run.length];
+    if (!run.length || !(run.at(-1).punct || !nx || TR_FUNCTION_WORDS.has(nx.core.toLowerCase()))) return s;
+    return s.slice(0, i).replace(/\s+$/u, '') + s.slice(end, run.at(-1).qe) + ' ' + br + s.slice(run.at(-1).qe);
+  }
+  const at = best.t.e - (best.t.raw.length - best.t.raw.replace(/[,.;:!?]+$/u, '').length);   // (after a closing quote, before a comma)
+  const cut = (str, a0, a1) => str.slice(0, a0).replace(/\s+$/u, '') + (/^[\s]*[,.;:!?)]/u.test(str.slice(a1)) ? '' : ' ') + str.slice(a1).replace(/^\s+/u, '');
+  if (at < i) return s.slice(0, at) + ' ' + br + cut(s.slice(at), i - at, end - at).replace(/^(?=[^\s,.;:!?)])/u, ' ');
+  return cut(s.slice(0, at), i, end) + ' ' + br + s.slice(at);
 }
 // A translated text with the document's abbreviations in the new language's form: whole words, with their plural or
 // possessive ("IA", "IAs", "IA's"); and, from Albanian, an abbreviation's case ending after its hyphen ("HPC-ve",
@@ -8472,20 +8707,11 @@ function trProtectNames(q, names) {
   // as if it were a name, so it is sent in lower case and translated like any other word
   // An abbreviation's one long form goes in before translation, where the document spells it out next to it: the
   // model then translates a sentence that already has it, in its own words and order (no guessed placement after)
+  // (a long form in brackets after the abbreviation is set after translation, trCanonApply: the model may drop words in
+  // brackets it already finds in English)
   const abbr0 = q.lines[0]?.P?.abbr;
-  if (abbr0?.size) q.parts.forEach(p => {
-    if (p.k !== 'text' || p.ref || !/\(/.test(p.text)) return;
-    for (const [a, m] of abbr0) {
-      const c = trCanon(m, a); if (!c) continue;
-      const ab = a.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-      // (a long form in brackets after the abbreviation is set after translation, trCanonApply: the model may drop
-      // words in brackets it already finds in English)
-      if (m.src && m.src !== c) {
-        const long = m.src.split(/\s+/).map(w => w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('\\s+');
-        p.text = p.text.replace(new RegExp(`${long}(["”’']?\\s*\\(${ab}\\))`, 'giu'), (all, tail) => c + tail);
-      }
-    }
-  });
+  // (each noted, q.lf, to be undone if the model breaks it: trLongFormKept)
+  if (abbr0?.size) q.parts.forEach(p => { if (p.k === 'text' && !p.ref) p.text = trLongFormsIn(abbr0, p.text, (q.lf ??= [])); });
   q.parts.forEach((p, n) => {
     if (p.k !== 'text' || p.ref) return;
     const refNext = q.parts[n + 1]?.ref;
@@ -8524,10 +8750,14 @@ function trProtectNames(q, names) {
     if (abbr?.size && spans.length) {
       const regions = [];
       for (const [a, m] of abbr) {
-        if (!m.src) continue;
-        const long = m.src.split(/\s+/).map(w => w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('\\s+'), ab = a.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-        for (const x of t.matchAll(new RegExp(`(${long})\\s*\\(${ab}\\)`, 'giu'))) regions.push([x.index, x.index + x[1].length]);
-        for (const x of t.matchAll(new RegExp(`${ab}\\s*\\((${long})\\)`, 'gu'))) { const at = x.index + x[0].indexOf('(') + 1; regions.push([at, at + x[1].length]); }
+        const ab = a.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+        // (the document's long form, and the one long form put in its place before translation, trLongFormsIn)
+        for (const said of [m.src, trCanon(m, a)]) {
+          if (!said) continue;
+          const long = said.split(/\s+/).map(w => w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('\\s+');
+          for (const x of t.matchAll(new RegExp(`(${long})["”’']?\\s*\\(${ab}\\)`, 'giu'))) regions.push([x.index, x.index + x[1].length]);
+          for (const x of t.matchAll(new RegExp(`${ab}\\s*\\((${long})\\)`, 'gu'))) { const at = x.index + x[0].indexOf('(') + 1; regions.push([at, at + x[1].length]); }
+        }
       }
       for (let k = spans.length - 1; k >= 0; k--) if (!spans[k][2] && regions.some(([r0, r1]) => spans[k][0] < r1 && spans[k][1] > r0)) spans.splice(k, 1);
     }
@@ -8536,8 +8766,12 @@ function trProtectNames(q, names) {
     const merged = [];
     for (const sp of spans) {
       const last = merged.at(-1), gap = last ? t.slice(last[1], sp[0]) : '';
-      // (names next to each other, or joined by "du", "of" and the like, are one: "Université du Luxembourg")
-      if (last && (sp[0] <= last[1] || /^\s+$/.test(gap) || (/^\s+(\S+)\s+$/.test(gap) && TR_JOINERS.has(gap.trim()) && !/^(and|&)$/.test(gap.trim())))) { last[1] = Math.max(last[1], sp[1]); last[2] = last[2] === 'authors' || sp[2] === 'authors' ? 'authors' : last[2] || sp[2]; }
+      // (names next to each other, or joined by "du", "of" and the like, are one: "Université du Luxembourg"; not two
+      // abbreviations, nor a word and an abbreviation, with a preposition between them, "NUMA në HPC", which is "NUMA in
+      // HPC": the preposition is translated)
+      const acro = w => /^\(?\p{Lu}[\p{Lu}\p{N}]+s?\)?$/u.test(w || '');
+      const joined = /^\s+(\S+)\s+$/.test(gap) && TR_JOINERS.has(gap.trim()) && !/^(and|&)$/.test(gap.trim()) && !acro(t.slice(last?.[0], last?.[1]).split(/\s+/).at(-1)) && !acro(t.slice(sp[0], sp[1]).split(/\s+/)[0]);
+      if (last && (sp[0] <= last[1] || /^\s+$/.test(gap) || joined)) { last[1] = Math.max(last[1], sp[1]); last[2] = last[2] === 'authors' || sp[2] === 'authors' ? 'authors' : last[2] || sp[2]; }
       else merged.push([...sp]);
     }
     let at = 0;
@@ -8814,6 +9048,7 @@ async function trTranslateFlow(job, paras) {
       if (go < 3 && !lost.length && v.names.length && /\p{Ll}{2,}/u.test(sent) && fold(got[i].pieces.filter(x => !x.atom).map(x => x.text).join('')) === fold(sent)) { for (const a of v.names) hard.get(q).add(a); again.push(q); continue; }
       if (window.__trDebug && new RegExp(window.__trDebug).test(q.text)) console.warn('TRDBG', go, JSON.stringify({ src: v.parts.map(p => p.k === 'atom' ? `[${p.atom.text}]` : p.text).join(''), names: v.names.map(a => a.text), how: got[i].how, out: got[i].pieces.map(p => p.atom ? `[${p.atom.text}]` : p.text).join(''), lost: lost.map(a => a.text) }));
       if (lost.length && !(await trNamesBack(job, v, got[i].pieces, lost))) { for (const a of trLostNames(v, got[i].pieces, job)) hard.get(q).add(a); again.push(q); continue; }
+      if (go < 3 && !trLongFormKept(job, q, got[i].pieces, sent)) { again.push(q); continue; }
       q.view = v; q.got = got[i];
     }
     todo = again;
@@ -8826,7 +9061,8 @@ async function trTranslateFlow(job, paras) {
   for (const q of paras) {
     if (!q.out) continue;
     // the document's abbreviations in the new language's form, in the words and in the names shown as words
-    for (const p of q.out) { if (!p.atom) p.text = trCanonApply(job, trAbbrApply(job, p.text)); else if (p.atom.soft) for (const w of p.atom.word) w.text = trAbbrApply(job, w.text); }
+    // (their long forms and brackets are set at the end, trAcronymPieces)
+    for (const p of q.out) { if (!p.atom) p.text = trAbbrApply(job, p.text); else if (p.atom.soft) for (const w of p.atom.word) w.text = trAbbrApply(job, w.text); }
     // (an abbreviation kept as a placeholder, its long form in brackets after it in the words that follow)
     q.out.forEach((p, k) => {
       const n = q.out[k + 1], a = p.atom?.word?.[0]?.text?.trim(), m = a && job.abbr?.get(a), c = trCanon(m, a);
@@ -8847,7 +9083,61 @@ async function trTranslateFlow(job, paras) {
     q.out.forEach((p, k) => { if (!p.atom && k && /^ [.,)\]]/.test(p.text)) p.text = p.text.slice(1); });
     if (!q.out.some(p => p.atom || p.text.trim())) q.out = q.parts.map(p => (p.k === 'atom' ? { atom: p.atom } : { look: p.look, text: p.text }));
     q.out = q.out.map(p => (p.atom ? p : { look: p.look === q.look ? null : p.look, text: p.text }));
+    trAcronymPieces(job, q);
   }
+}
+// Whether the long forms put in before translation (trLongFormsIn) came back whole, each right before its abbreviation
+// once the brackets are set right. One the model broke ("Partial Differential Equations (PDEs)" came back as "the
+// Differential Equations (PDEs) Party") is given back the document's own words, for the paragraph to go again: the model
+// translates those well enough, and its words become the one long form after (trCanonApply).
+function trLongFormKept(job, q, pieces, src) {
+  const open = q.lf?.filter(x => !x.back);
+  if (!open?.length) return true;
+  const esc = t => t.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const text = trAcronymText(job, trAbbrApply(job, pieces.map(p => (p.atom ? (p.atom.word ? p.atom.word.map(w => w.text).join('') : ' ') : p.text)).join('')), src);
+  const broken = open.filter(x => !new RegExp(`${esc(x.canon).replace(/(\\?[\s-])+/g, '[\\s‐‑-]+')}["”’']?\\s*\\(${esc(trAbbrEntry(job.abbr, x.a)?.to || x.a)}s?\\)`, 'iu').test(text));
+  for (const x of broken) {
+    x.back = true;
+    // (in the text right before its "(ABBR)", which may be an atom of its own)
+    q.parts.some((p, k) => {
+      if (p.k !== 'text') return false;
+      const nx = q.parts[k + 1], tail = nx?.k === 'atom' && nx.atom.word?.[0]?.text === `(${x.a})` ? '$' : `(?=["”’']?\\s*\\(${esc(x.a)}\\))`;
+      const re = new RegExp(`${esc(x.canon)}(["”’']?\\s*)${tail}`, 'u');
+      if (!re.test(p.text)) return false;
+      p.text = p.text.replace(re, (all, sp) => x.said + sp);
+      return true;
+    });
+  }
+  return !broken.length;
+}
+// The abbreviations of a translated paragraph set right and given their one long form (trAcronymText), across its
+// pieces: a name kept as a placeholder that is an abbreviation in the paragraph's look is a word again (it is drawn as
+// one anyway), and every other atom a mark that the rules move no word across.
+function trAcronymPieces(job, q) {
+  if (!job.abbr || !q.out?.length) return;
+  const src = q.parts.map(p => (p.k === 'atom' ? (p.atom.word ? p.atom.word.map(w => w.text).join('') : ' ') : p.text)).join('');
+  const out = q.out.map(p => {
+    const w = p.atom?.soft && p.atom.word?.length === 1 ? p.atom.word[0] : null;
+    return w && w.link == null && w.look === q.look && /^\(?\p{Lu}[\p{L}\p{N}]{1,9}\)?$/u.test(w.text.trim()) && trAbbrLetters(w.text.trim().replace(/[()]/g, '')) ? { look: null, text: w.text } : p;
+  });
+  const merged = [];
+  for (const p of out) { const last = merged.at(-1); if (!p.atom && last && !last.atom && last.look === p.look) last.text += p.text; else merged.push({ ...p }); }
+  const marks = merged.filter(p => p.atom);
+  // (one look only, and no character of the marks' range in the words: otherwise piece by piece)
+  if (merged.some(p => !p.atom && (p.look != null || /[\uE000-\uF8FF]/u.test(p.text))) || marks.length > 6000) {
+    q.out = merged.map(p => (p.atom ? p : { ...p, text: trAcronymText(job, p.text, src) }));
+    return;
+  }
+  const flat = merged.map(p => (p.atom ? String.fromCharCode(0xE000 + marks.indexOf(p)) : p.text)).join('');
+  const fixed = trAcronymText(job, flat, src), pieces = [];
+  let buf = '';
+  for (const ch of fixed) {
+    const k = ch.charCodeAt(0) - 0xE000;
+    if (k >= 0 && k < marks.length) { if (buf) pieces.push({ look: null, text: buf }); buf = ''; pieces.push(marks[k]); } else buf += ch;
+  }
+  if (buf) pieces.push({ look: null, text: buf });
+  const order = pieces.filter(p => p.atom);
+  q.out = order.length === marks.length && order.every((p, k) => p === marks[k]) ? pieces : merged.map(p => (p.atom ? p : { ...p, text: trCanonApply(job, p.text) }));
 }
 // Citations and references to numbered things, sent as plain text (trParaParts), get their links back: each is found
 // in the translation, in order (spaces inside it may differ), and set as it was: each number in its own look, with its
@@ -9120,6 +9410,11 @@ function trPlace(job, P, el, next) {
   if (el.type === 'band') {
     const hgt = height(el);
     if (room() < hgt && !fl.fresh) { trNextRegion(job, P); top = fl.y; }
+    // (at a region's top, a band whose top is a line of text, a table of contents' first row, sets that line where a
+    // page's first line goes: the region's top is a line's height above a baseline, and the band's box reaches a
+    // little higher than that)
+    const L = fl.fresh && Math.abs(top - job.frame.top) < 0.5 && el.lines?.length ? el.lines.reduce((a, l) => (l.y > a.y ? l : a)) : null;
+    if (L && el.box[3] - (L.y + 0.8 * L.size) >= 0 && el.box[3] - (L.y + 0.8 * L.size) < 0.3 * L.size) top = trFirstBase(job, L, top) + (el.box[3] - L.y);
     const x = R().x0 + (el.box[0] - srcLeft), dx = x - el.box[0], dy = top - el.box[3];
     trPlaceBand(job, P, el, dx, dy);
     job.map.push({ P, srcY: el.box[3], srcY0: el.box[1], page: fl.page, y: top });
@@ -9912,6 +10207,7 @@ async function trSaveCopy() {
     // (figures float as LaTeX places them only in documents TeX made; elsewhere they keep their place in the text)
     job.latex = /tex/i.test(`${job.lib.getProducer() || ''} ${job.lib.getCreator() || ''}`);
     await trAbbreviations(job, P);
+    await trLearnLongForms(job, P);
     // pages already in the new language (a bibliography in English inside an Albanian thesis) are kept as they are
     // the space between paragraphs, after headings and after captions, as the document has it (trTopFor)
     trLearnGaps(job, P.filter(p => p.kind === 'flow'));
@@ -10480,3 +10776,7 @@ async function init() {
 }
 init();
 setupDesktop();
+
+// For the tests (test/e2e/suites/88-translate-copy.mjs), which import this module again and so reach the copy's
+// abbreviation rules, plain text functions, to check them sentence by sentence (the page itself exports nothing).
+export { trAcronymText, trLongFormsIn, trTableAbbr };
