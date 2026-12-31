@@ -63,5 +63,5 @@ jobs:
         run: |
           cmake -S native/windows-thumbnails -B native/windows-thumbnails/out -A x64
           cmake --build native/windows-thumbnails/out --config Release
-          dll=native/windows-thumbnails/out/bin/inkwell-thumbnails.dll
+          dll=native/windows-thumbnails/out/bin/morax-thumbnails.dll
           if [ ! -s "$dll" ]; then echo "::error::$dll was not built"; exit 1; fi

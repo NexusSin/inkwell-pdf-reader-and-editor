@@ -6,15 +6,15 @@
 ; page offers to open Settings > Default apps.
 ;
 ; File Explorer shows no picture of a PDF's first page unless a thumbnail handler is registered for it.
-; resources\inkwell-thumbnails.dll (built from native/windows-thumbnails) is one. It is registered on Morax's own
+; resources\morax-thumbnails.dll (built from native/windows-thumbnails) is one. It is registered on Morax's own
 ; "PDF Document" ProgID only, so it is used while Morax is the PDF app and other apps' handlers are left alone.
 ; Explorer runs it in a separate COM Surrogate process (DisableProcessIsolation is deliberately not set).
 
-!define INKWELL_CAPABILITIES "Software\NexusSin\Morax\Capabilities"
-!define INKWELL_THUMBS_CLSID "{47477C1F-91E6-4AA7-88A2-EC6FBAC86CAC}"
-!define INKWELL_THUMBS_KEY "Software\Classes\CLSID\${INKWELL_THUMBS_CLSID}"
-!define INKWELL_THUMBS_DLL "$INSTDIR\resources\inkwell-thumbnails.dll"
-!define INKWELL_THUMBS_SHELLEX "Software\Classes\PDF Document\ShellEx\{e357fccd-a995-4576-b01f-234630154e96}"   ; IThumbnailProvider
+!define MORAX_CAPABILITIES "Software\NexusSin\Morax\Capabilities"
+!define MORAX_THUMBS_CLSID "{47477C1F-91E6-4AA7-88A2-EC6FBAC86CAC}"
+!define MORAX_THUMBS_KEY "Software\Classes\CLSID\${MORAX_THUMBS_CLSID}"
+!define MORAX_THUMBS_DLL "$INSTDIR\resources\morax-thumbnails.dll"
+!define MORAX_THUMBS_SHELLEX "Software\Classes\PDF Document\ShellEx\{e357fccd-a995-4576-b01f-234630154e96}"   ; IThumbnailProvider
 
 ; The welcome page, with the tall picture (installerSidebar.bmp). An update skips it, as it skips the license.
 !macro customWelcomePage
@@ -24,31 +24,61 @@
   !insertmacro MUI_PAGE_WELCOME
 !macroend
 
+; Morax was called Inkwell PDF up to 1.4.0, installed in a folder of that name. It keeps the appId, so electron-builder
+; finds that install and updates it (its uninstaller runs first, with --updated), but would put Morax in the old
+; folder, or in a Morax folder inside it (instFilesPre adds one to a folder whose name lacks it). Morax goes in a
+; Morax folder beside the old one instead: here before the pages, and again after them (the install-mode page reads
+; the old folder back from the registry).
+!macro moraxFolder
+  Push $R9
+  StrCpy $R9 "$INSTDIR" "" -12
+  ${if} $R9 == "\Inkwell PDF"
+    StrCpy $R9 "$INSTDIR" -12
+    StrCpy $INSTDIR "$R9\Morax"
+  ${endIf}
+  Pop $R9
+!macroend
+
+!macro customInit
+  !insertmacro moraxFolder
+!macroend
+
+!macro customPageAfterChangeDir
+  Page custom moraxFolderPage
+  Function moraxFolderPage
+    !insertmacro moraxFolder
+    Abort   ; (nothing to show: the page only corrects the folder)
+  FunctionEnd
+!macroend
+
 !macro customInstall
-  ; Morax was called Inkwell PDF up to 1.4.0 and keeps its appId, so this installer updates such an install in place
-  ; (its uninstaller runs first). What that one left under its old name goes: its Default apps entry, its shortcuts,
-  ; and its program folder where it was not this one; the thumbnail handler is registered again below.
+  ; What the Inkwell PDF install left under its old name goes: its Default apps entry and settings key, its shortcuts
+  ; (its uninstaller removes them too), its thumbnail handler's old file, and its folder: whole where it still holds
+  ; the old program, else only if empty (RMDir leaves a folder that is not). The thumbnail handler is registered again
+  ; below, on the same class id, at this folder's DLL.
   DeleteRegValue SHELL_CONTEXT "Software\RegisteredApplications" "Inkwell PDF"
   DeleteRegKey SHELL_CONTEXT "Software\NexusSin\Inkwell PDF"
   Delete "$SMPROGRAMS\Inkwell PDF.lnk"
   Delete "$DESKTOP\Inkwell PDF.lnk"
-  ; (a folder still holding the old program goes whole; an emptied one goes too, and RMDir leaves a folder that is not
-  ; empty, such as this install's own when the update kept the old folder)
-  ${if} ${FileExists} "$INSTDIR\..\Inkwell PDF\Inkwell PDF.exe"
-    RMDir /r "$INSTDIR\..\Inkwell PDF"
+  Delete /REBOOTOK "$INSTDIR\resources\inkwell-thumbnails.dll"
+  ${if} ${FileExists} "$INSTDIR\..\Inkwell PDF\inkwell-pdf.exe"
+  ${orIf} ${FileExists} "$INSTDIR\..\Inkwell PDF\Uninstall Inkwell PDF.exe"
+    RMDir /r /REBOOTOK "$INSTDIR\..\Inkwell PDF"
   ${endIf}
+  Delete /REBOOTOK "$INSTDIR\..\Inkwell PDF\resources\inkwell-thumbnails.dll"
+  RMDir "$INSTDIR\..\Inkwell PDF\resources"
   RMDir "$INSTDIR\..\Inkwell PDF"
-  WriteRegStr SHELL_CONTEXT "${INKWELL_CAPABILITIES}" "ApplicationName" "Morax"
-  WriteRegStr SHELL_CONTEXT "${INKWELL_CAPABILITIES}" "ApplicationDescription" "Read, fill in, mark up and sign PDFs."
-  WriteRegStr SHELL_CONTEXT "${INKWELL_CAPABILITIES}" "ApplicationIcon" "$appExe,0"
-  WriteRegStr SHELL_CONTEXT "${INKWELL_CAPABILITIES}\FileAssociations" ".pdf" "PDF Document"
-  WriteRegStr SHELL_CONTEXT "Software\RegisteredApplications" "Morax" "${INKWELL_CAPABILITIES}"
+  WriteRegStr SHELL_CONTEXT "${MORAX_CAPABILITIES}" "ApplicationName" "Morax"
+  WriteRegStr SHELL_CONTEXT "${MORAX_CAPABILITIES}" "ApplicationDescription" "Read, fill in, mark up and sign PDFs."
+  WriteRegStr SHELL_CONTEXT "${MORAX_CAPABILITIES}" "ApplicationIcon" "$appExe,0"
+  WriteRegStr SHELL_CONTEXT "${MORAX_CAPABILITIES}\FileAssociations" ".pdf" "PDF Document"
+  WriteRegStr SHELL_CONTEXT "Software\RegisteredApplications" "Morax" "${MORAX_CAPABILITIES}"
   ; A build made without the DLL (a local npm run dist:win) simply has no previews.
-  ${if} ${FileExists} "${INKWELL_THUMBS_DLL}"
-    WriteRegStr SHELL_CONTEXT "${INKWELL_THUMBS_KEY}" "" "Morax thumbnails"
-    WriteRegStr SHELL_CONTEXT "${INKWELL_THUMBS_KEY}\InprocServer32" "" "${INKWELL_THUMBS_DLL}"
-    WriteRegStr SHELL_CONTEXT "${INKWELL_THUMBS_KEY}\InprocServer32" "ThreadingModel" "Apartment"
-    WriteRegStr SHELL_CONTEXT "${INKWELL_THUMBS_SHELLEX}" "" "${INKWELL_THUMBS_CLSID}"
+  ${if} ${FileExists} "${MORAX_THUMBS_DLL}"
+    WriteRegStr SHELL_CONTEXT "${MORAX_THUMBS_KEY}" "" "Morax thumbnails"
+    WriteRegStr SHELL_CONTEXT "${MORAX_THUMBS_KEY}\InprocServer32" "" "${MORAX_THUMBS_DLL}"
+    WriteRegStr SHELL_CONTEXT "${MORAX_THUMBS_KEY}\InprocServer32" "ThreadingModel" "Apartment"
+    WriteRegStr SHELL_CONTEXT "${MORAX_THUMBS_SHELLEX}" "" "${MORAX_THUMBS_CLSID}"
   ${endIf}
   ; Tell Explorer the associations changed (SHCNE_ASSOCCHANGED).
   System::Call 'shell32::SHChangeNotify(i 0x08000000, i 0, p 0, p 0)'
@@ -60,12 +90,12 @@
     DeleteRegValue SHELL_CONTEXT "Software\RegisteredApplications" "Morax"
     DeleteRegKey SHELL_CONTEXT "Software\NexusSin\Morax"
     DeleteRegKey /ifempty SHELL_CONTEXT "Software\NexusSin"
-    DeleteRegKey SHELL_CONTEXT "${INKWELL_THUMBS_SHELLEX}"
-    DeleteRegKey SHELL_CONTEXT "${INKWELL_THUMBS_KEY}"
+    DeleteRegKey SHELL_CONTEXT "${MORAX_THUMBS_SHELLEX}"
+    DeleteRegKey SHELL_CONTEXT "${MORAX_THUMBS_KEY}"
     ; The COM Surrogate may still have the DLL loaded for a while; then it is removed at the next restart.
-    Delete "${INKWELL_THUMBS_DLL}"
-    ${if} ${FileExists} "${INKWELL_THUMBS_DLL}"
-      Delete /REBOOTOK "${INKWELL_THUMBS_DLL}"
+    Delete "${MORAX_THUMBS_DLL}"
+    ${if} ${FileExists} "${MORAX_THUMBS_DLL}"
+      Delete /REBOOTOK "${MORAX_THUMBS_DLL}"
     ${endIf}
     System::Call 'shell32::SHChangeNotify(i 0x08000000, i 0, p 0, p 0)'
   ${endIf}

@@ -73,10 +73,10 @@ function checkLang(lang) {
 
 // ---------- where requests may go ----------
 
-// INKWELL_TRANSLATION_URL replaces Mozilla's address in a development copy only (the smoke test serves the files on
+// MORAX_TRANSLATION_URL replaces Mozilla's address in a development copy only (the smoke test serves the files on
 // 127.0.0.1); a packaged app always asks Mozilla.
 function overrideBase() {
-  const v = app.isPackaged ? '' : process.env.INKWELL_TRANSLATION_URL;
+  const v = app.isPackaged ? '' : process.env.MORAX_TRANSLATION_URL;
   if (!v) return null;
   try { const u = new URL(v.endsWith('/') ? v : `${v}/`); return /^https?:$/.test(u.protocol) ? u : null; } catch { return null; }
 }
@@ -95,7 +95,7 @@ const dictUrl = (d, override = overrideBase()) => new URL(d.path, override ? ove
 let ses = null;
 function modelsSession() {
   if (ses) return ses;
-  ses = session.fromPartition('inkwell-translation', { cache: false });   // in memory only: nothing is kept between runs
+  ses = session.fromPartition('morax-translation', { cache: false });   // in memory only: nothing is kept between runs
   ses.setUserAgent(USER_AGENT, 'en');   // a fixed language too, so the requests say nothing about the person's settings
   ses.setPermissionRequestHandler((_wc, _permission, callback) => callback(false));
   ses.setPermissionCheckHandler(() => false);

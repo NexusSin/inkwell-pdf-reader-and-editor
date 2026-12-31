@@ -47,22 +47,43 @@ export async function run(_b, t) {
     await migrate.linuxDesktop({ home, dataHome: data, dataDirs: [sys], execPath: '/opt/Morax/morax', xdgMime });
     t.ok('rename: another default PDF app is left as it is', dflt === 'org.gnome.Evince.desktop' && !calls.some(c => c.startsWith('default')), JSON.stringify(calls));
     setup(); dflt = 'inkwell-pdf.desktop';
+    writeFileSync(leftovers[0], '[Desktop Entry]\nName=Inkwell PDF\nExec=x %U\nStartupWMClass=inkwell-pdf\n');
     const kept = await migrate.linuxDesktop({ home, dataHome: data, dataDirs: [sys], execPath: '/tmp/.mount_x/morax', appImage: join(home, '.local', 'opt', 'inkwell-pdf', 'Inkwell-PDF-x86_64.AppImage'), xdgMime });
-    t.ok('rename: an old install that the old updater turned into Morax keeps its working menu entry', leftovers.every(f => existsSync(f)) && !kept.some(x => x.includes('applications')), JSON.stringify(kept));
+    t.ok('rename: an old install that the old updater turned into Morax keeps its working menu entry, called Morax', leftovers.every(f => existsSync(f))
+      && readFileSync(leftovers[0], 'utf8') === '[Desktop Entry]\nName=Morax\nExec=x %U\nStartupWMClass=morax\n' && !existsSync(join(data, 'applications', 'morax.desktop.x')), JSON.stringify(kept));
 
     // ---- the .deb: morax replaces inkwell-pdf; the old command starts Morax
     const builder = readFileSync(join(ROOT, 'electron-builder.yml'), 'utf8');
     const fpm = builder.slice(builder.indexOf('  fpm:')).split('\n').slice(1).filter(l => /^\s+- /.test(l)).map(l => l.replace(/^\s+- /, ''));
     const pair = flag => fpm[fpm.indexOf(flag) + 1];
     t.ok('rename: the morax package conflicts with, replaces and provides inkwell-pdf', builder.includes('packageName: morax') && ['--conflicts', '--replaces', '--provides'].every(f => pair(f) === 'inkwell-pdf'), JSON.stringify(fpm));
-    t.ok('rename: it installs the old command at its old path, starting Morax', fpm.includes('installer/linux/inkwell-compat.sh=/opt/Inkwell PDF/inkwell-pdf')
+    t.ok('rename: the package installs the old command at its old path, starting Morax (Inkwell 1.4.0 restarts it after its update)', fpm.includes('installer/linux/inkwell-compat.sh=/opt/Inkwell PDF/inkwell-pdf')
       && /exec "\/opt\/Morax\/morax" "\$@"/.test(readFileSync(join(ROOT, 'installer', 'linux', 'inkwell-compat.sh'), 'utf8')));
     const deb = readdirSync(join(ROOT, 'dist')).find(f => /^morax_.*_amd64\.deb$/.test(f));
     if (deb) {
       const { execFileSync } = await import('node:child_process');
       const fields = execFileSync('dpkg-deb', ['-f', join(ROOT, 'dist', deb), 'Package', 'Conflicts', 'Replaces', 'Provides'], { encoding: 'utf8' });
       t.ok('rename: the built package says so in its control file', /Package: morax/.test(fields) && /Conflicts: inkwell-pdf/.test(fields) && /Replaces: inkwell-pdf/.test(fields) && /Provides: inkwell-pdf/.test(fields), fields);
+      const files = execFileSync('dpkg-deb', ['-c', join(ROOT, 'dist', deb)], { encoding: 'utf8', maxBuffer: 64 << 20 });
+      t.ok('rename: it installs in /opt/Morax, with its sandbox helper, menu entry and thumbnailer under the new name', /\.\/opt\/Morax\/morax\n/.test(files) && /\.\/opt\/Morax\/chrome-sandbox\n/.test(files)
+        && /usr\/share\/applications\/morax\.desktop\n/.test(files) && /usr\/share\/thumbnailers\/morax\.thumbnailer\n/.test(files) && !/inkwell-pdf\.(desktop|thumbnailer|png)/.test(files));
+      // (the bridge for Inkwell 1.4.0's updater: the same package under the old name, an upgrade of the installed one)
+      const bridge = deb.replace(/^morax_/, 'inkwell-pdf_');
+      if (existsSync(join(ROOT, 'dist', bridge))) {
+        const old = execFileSync('dpkg-deb', ['-f', join(ROOT, 'dist', bridge), 'Package', 'Version', 'Conflicts', 'Replaces'], { encoding: 'utf8' });
+        // (the names only, sorted: dpkg-deb -b packs them in another order)
+        const names = list => list.split('\n').map(l => l.split(/\s+/).slice(5).join(' ')).sort().join('\n');
+        const same = names(execFileSync('dpkg-deb', ['-c', join(ROOT, 'dist', bridge)], { encoding: 'utf8', maxBuffer: 64 << 20 })) === names(files);
+        t.ok('rename: the bridge package is Morax named inkwell-pdf, with the same files and no conflict with itself', /^Package: inkwell-pdf$/m.test(old) && !/Conflicts|Replaces/.test(old) && same, old);
+      }
     }
+
+    // ---- Windows: the same appId, so the installer updates an Inkwell install; Morax in its own folder, the rest gone
+    const nsh = readFileSync(join(ROOT, 'build', 'installer.nsh'), 'utf8');
+    t.ok('rename: Windows keeps the appId, so the installer updates an Inkwell PDF install in place', /^appId: io\.github\.nexussin\.inkwell$/m.test(builder));
+    t.ok('rename: the Windows installer moves an "Inkwell PDF" folder to a Morax one and removes the old entries', /!macro customInit\s+!insertmacro moraxFolder/.test(nsh)
+      && /Page custom moraxFolderPage/.test(nsh) && nsh.includes('StrCpy $INSTDIR "$R9\\Morax"')
+      && ['DeleteRegValue SHELL_CONTEXT "Software\\RegisteredApplications" "Inkwell PDF"', 'DeleteRegKey SHELL_CONTEXT "Software\\NexusSin\\Inkwell PDF"', 'Delete "$SMPROGRAMS\\Inkwell PDF.lnk"', 'RMDir "$INSTDIR\\..\\Inkwell PDF"'].every(l => nsh.includes(l)));
 
     // ---- the bridge: every file Inkwell 1.4.0's updater asks for is in the release, with its SHA256SUMS line
     const wf = readFileSync(join(ROOT, '.github', 'workflows', 'release.yml'), 'utf8'), version = '1.5.0';

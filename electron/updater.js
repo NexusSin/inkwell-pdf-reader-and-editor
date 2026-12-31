@@ -29,14 +29,17 @@ const MAX_ASSET = 1024 * 1024 * 1024;       // the AppImage is about 250 MB; any
 const MAX_NOTES = 8000;
 const ANSWER_TIMEOUT = 20000;               // the release and SHA256SUMS: the whole answer
 const STALL_TIMEOUT = 60000;                // an installer: as long as data keeps coming
-const DIR_PREFIX = 'inkwell-update-';
-const MARKER = '.inkwell-update';
+const DIR_PREFIX = 'morax-update-';
+const MARKER = '.morax-update';
+// (the same, as Inkwell PDF 1.4.0 named them: what it left behind is swept too)
+const OLD_DIRS = [['inkwell-update-', '.inkwell-update']];
 const DEB_DIR = '/opt/Morax';
 const DEB_LIST = '/var/lib/dpkg/info/morax.list';
-// A 1.4.0 .deb updated by its own updater keeps the package name inkwell-pdf (that updater may not remove a package,
-// so it installs Morax as an upgrade of that one, release.yml): it is updated the same way while the release carries
-// that file, and the morax package replaces it once installed by hand or by the setup wizard.
-const OLD_DEB_LIST = '/var/lib/dpkg/info/inkwell-pdf.list';
+// A 1.4.0 .deb that its own updater moved to Morax is still the package inkwell-pdf (that updater may not remove a
+// package, so it installed Morax as an upgrade of that one: release.yml, scripts/make-compat-deb.sh). Its next update
+// installs the morax package in its place, which replaces it.
+const OLD_PACKAGE = 'inkwell-pdf';
+const OLD_DEB_LIST = `/var/lib/dpkg/info/${OLD_PACKAGE}.list`;
 const PKEXEC = '/usr/bin/pkexec';
 const APT_GET = '/usr/bin/apt-get';
 
@@ -82,10 +85,10 @@ function compareVersions(a, b) {
 
 // ---------- where requests may go ----------
 
-// INKWELL_UPDATE_URL replaces the releases URL in a development copy only (the smoke test serves a release on
+// MORAX_UPDATE_URL replaces the releases URL in a development copy only (the smoke test serves a release on
 // 127.0.0.1); a packaged app always asks GitHub.
 function overrideUrl() {
-  const v = app.isPackaged ? '' : process.env.INKWELL_UPDATE_URL;
+  const v = app.isPackaged ? '' : process.env.MORAX_UPDATE_URL;
   if (!v) return null;
   try { const u = new URL(v); return /^https?:$/.test(u.protocol) ? u : null; } catch { return null; }
 }
@@ -115,7 +118,7 @@ function releasePage(url, override = overrideUrl()) {
 let updSession = null;
 function updatesSession() {
   if (updSession) return updSession;
-  const ses = session.fromPartition('inkwell-updates', { cache: false });   // in memory only: nothing is kept between runs
+  const ses = session.fromPartition('morax-updates', { cache: false });   // in memory only: nothing is kept between runs
   // A fixed language too, so the requests say nothing about the person's settings.
   ses.setUserAgent(USER_AGENT, 'en');
   ses.setPermissionRequestHandler((_wc, _permission, callback) => callback(false));
@@ -271,10 +274,10 @@ function detectInstall({ platform = process.platform, arch = process.arch, packa
     if (typeof img === 'string' && path.isAbsolute(img) && /\.AppImage$/i.test(img) && typeof dir === 'string' && path.isAbsolute(dir)
       && dir !== '/' && execPath.startsWith(path.join(dir, '/')) && isFile(img)) return { kind: 'appimage', target: img };
     const owner = path.dirname(execPath) !== DEB_DIR ? null : readText(DEB_LIST).split('\n').includes(execPath) ? 'morax'
-      : readText(OLD_DEB_LIST).split('\n').includes(execPath) ? 'inkwell-pdf' : null;
+      : readText(OLD_DEB_LIST).split('\n').includes(execPath) ? OLD_PACKAGE : null;
     if (owner) {
       if (!isFile(PKEXEC) || !isFile(APT_GET)) return { kind: null, reason: `This system has no pkexec to ask for your password. ${manual}` };
-      return owner === 'morax' ? { kind: 'deb' } : { kind: 'deb', package: 'inkwell-pdf' };
+      return owner === 'morax' ? { kind: 'deb' } : { kind: 'deb', package: OLD_PACKAGE };
     }
     return { kind: null, reason: manual };
   }
@@ -282,10 +285,9 @@ function detectInstall({ platform = process.platform, arch = process.arch, packa
 }
 
 // The release file for each kind of install (.github/workflows/release.yml, electron-builder.yml).
-function assetName(kind, version, pkg = null) {
+function assetName(kind, version) {
   const v = parseVersion(version)?.text;
   if (!v) return null;
-  if (kind === 'deb' && pkg === 'inkwell-pdf') return `inkwell-pdf_${v}_amd64.deb`;   // (the bridge package, above)
   return { windows: 'Morax-Setup.exe', deb: `morax_${v}_amd64.deb`, appimage: 'Morax-x86_64.AppImage' }[kind] ?? null;
 }
 
@@ -302,7 +304,7 @@ function checkOptions(o) {
 
 let latest = null;   // the newer release the last check found
 let job = null;      // the download or install that is running: { abort }
-let ready = null;    // a download that passed its check: { version, kind, name, file, dir, sha256 }
+let ready = null;    // a download that passed its check: { version, kind, name, file, dir, sha256, replaces }
 
 function dropReady() {
   if (ready) fsp.rm(ready.dir, { recursive: true, force: true }).catch(() => {});
@@ -380,11 +382,11 @@ async function saveTo(asset, file, me, onProgress) {
 
 // Downloads this install's file from the release the last check found into a new folder in the temp folder, and
 // keeps it only if its SHA-256 is the one in the release's SHA256SUMS.
-async function download({ kind, pkg = null, onProgress = () => {} }) {
+async function download({ kind, pkg = null, onProgress = () => {} }) {   // pkg: the package an update replaces (above)
   if (job) return { ok: false, reason: BUSY };
   const rel = latest;
   if (!rel) return { ok: false, reason: 'There is no newer version to download. Check for updates first.' };
-  const name = assetName(kind, rel.version, pkg);
+  const name = assetName(kind, rel.version);
   if (!name) return { ok: false, reason: "This copy of Morax can't update itself." };
   if (ready && ready.version === rel.version && ready.name === name && isFileSync(ready.file)) return { ok: true, version: rel.version };
   dropReady();
@@ -408,7 +410,7 @@ async function download({ kind, pkg = null, onProgress = () => {} }) {
     const sha256 = await saveTo(asset, file, me, onProgress);
     onProgress({ phase: 'verify' });
     if (sha256 !== expected) throw new UpdateError(MISMATCH);
-    ready = { version: rel.version, kind, name, file, dir, sha256 };
+    ready = { version: rel.version, kind, name, file, dir, sha256, replaces: kind === 'deb' && pkg === OLD_PACKAGE ? OLD_PACKAGE : null };
     return { ok: true, version: rel.version };
   } catch (err) {
     if (dir) await fsp.rm(dir, { recursive: true, force: true }).catch(() => {});
@@ -468,13 +470,16 @@ function runInstaller(file, args) {
 // pkexec shows the system's own password prompt (polkit), so Morax never sees the password; apt then installs the
 // package as when it was first installed, dependencies and scripts included. The lock timeout waits out a running
 // software update instead of failing at once; --no-remove stops rather than remove another package.
-function aptCommand(file) {
+// `replaces` (the old inkwell-pdf package, above) is removed by name in the same step, as the morax package's Conflicts
+// asks; --no-remove would refuse that, so it is left out only then, with the one package to remove named.
+function aptCommand(file, replaces = null) {
+  if (replaces === OLD_PACKAGE) return [PKEXEC, [APT_GET, '-o', 'DPkg::Lock::Timeout=120', 'install', '-y', file, `${OLD_PACKAGE}-`]];
   return [PKEXEC, [APT_GET, '-o', 'DPkg::Lock::Timeout=120', 'install', '-y', '--no-remove', file]];
 }
 
-function runApt(file) {
+function runApt(file, replaces = null) {
   return new Promise(resolve => {
-    const [cmd, args] = aptCommand(file);
+    const [cmd, args] = aptCommand(file, replaces);
     let tail = '', child;
     const keep = d => { tail = (tail + d).slice(-6000); };
     try { child = spawn(cmd, args, { stdio: ['ignore', 'pipe', 'pipe'] }); } catch (err) {
@@ -505,7 +510,7 @@ async function replaceFile(from, target, sha256) {
   // In a folder other people can write to (without the sticky bit), one of them could swap the new file before the rename.
   const ds = await fsp.stat(dir).catch(() => null);
   if (ds && (ds.mode & 0o002) && !(ds.mode & 0o1000)) throw new UpdateError(`Other people can change ${dir}, so Morax won't replace its app file there. Move the AppImage to a folder of your own.`);
-  const tmp = path.join(dir, `.${path.basename(target)}.${crypto.randomBytes(6).toString('hex')}.inkwell-update`);
+  const tmp = path.join(dir, `.${path.basename(target)}.${crypto.randomBytes(6).toString('hex')}.morax-update`);
   try {
     await fsp.copyFile(from, tmp, fs.constants.COPYFILE_EXCL);
     await fsp.chmod(tmp, 0o755);
@@ -548,7 +553,7 @@ async function install({ kind, target, prepare = async () => true, onProgress = 
       return { ok: true, how: 'windows', relaunch: null };
     }
     if (kind === 'deb') {
-      const run = await runApt(r.file);
+      const run = await runApt(r.file, r.replaces);
       if (!run.ok) throw new UpdateError(run.reason);
       dropReady();
       return { ok: true, how: 'deb', relaunch: { args: [] } };
@@ -577,12 +582,13 @@ function cancel() {
 async function sweep() {
   const tmp = app.getPath('temp');
   for (const name of await fsp.readdir(tmp).catch(() => [])) {
-    if (!name.startsWith(DIR_PREFIX)) continue;
+    const kind = [[DIR_PREFIX, MARKER], ...OLD_DIRS].find(([p]) => name.startsWith(p));
+    if (!kind) continue;
     const dir = path.join(tmp, name);
     try {
       const st = await fsp.lstat(dir);
       if (!st.isDirectory() || (process.getuid && st.uid !== process.getuid()) || Date.now() - st.mtimeMs < 3600000) continue;
-      if (ready?.dir === dir || !isFileSync(path.join(dir, MARKER))) continue;
+      if (ready?.dir === dir || !isFileSync(path.join(dir, kind[1]))) continue;
       await fsp.rm(dir, { recursive: true, force: true });
     } catch {}
   }

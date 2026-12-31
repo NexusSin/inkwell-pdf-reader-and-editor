@@ -103,7 +103,7 @@ const wordBreak = lang => (lang === 'ko' ? 'keep-all' : 'normal');
 
 // The same declarations the page measures with (src/app.js, "translated copy": trFontCss), so the lines break the same.
 function fontCss(st) {
-  if (st.face >= 0) return `font-family:inkwell-f${st.face},${st.generic};font-weight:400;font-style:normal;font-synthesis:none;color:${st.color}`;
+  if (st.face >= 0) return `font-family:morax-f${st.face},${st.generic};font-weight:400;font-style:normal;font-synthesis:none;color:${st.color}`;
   return `font-family:${st.family ? `'${st.family}',` : ''}${st.generic};font-weight:${st.weight};font-style:${st.italic ? 'italic' : 'normal'};font-synthesis:weight style;color:${st.color}`;
 }
 
@@ -128,7 +128,7 @@ function html(spec) {
   const sizes = new Map();   // one named @page rule per page size
   const named = p => { const k = `${pt(p.w)} ${pt(p.h)}`; if (!sizes.has(k)) sizes.set(k, `p${sizes.size}`); return sizes.get(k); };
   const body = spec.pages.map(p => `<section class="pg" style="page:${named(p)};width:${pt(p.w)};height:${pt(p.h)}">${p.blocks.map(blockHtml).join('')}</section>`).join('');
-  const faces = spec.fonts.map((f, i) => `@font-face{font-family:inkwell-f${i};src:url(data:font/ttf;base64,${Buffer.from(f).toString('base64')});font-display:block}`).join('');
+  const faces = spec.fonts.map((f, i) => `@font-face{font-family:morax-f${i};src:url(data:font/ttf;base64,${Buffer.from(f).toString('base64')});font-display:block}`).join('');
   const pages = [...sizes].map(([size, name]) => `@page ${name}{size:${size};margin:0}`).join('');
   return `<!DOCTYPE html><html lang="${spec.lang}"><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="${CSP}">`
     + `<style>${faces}${pages}html,body{margin:0;padding:0;background:transparent}`
@@ -145,7 +145,7 @@ const jobs = new Map();   // address -> HTML, for the one load each job makes
 let ses = null;
 function typesetSession() {
   if (ses) return ses;
-  ses = session.fromPartition('inkwell-typeset', { cache: false });   // in memory, and shared with nothing
+  ses = session.fromPartition('morax-typeset', { cache: false });   // in memory, and shared with nothing
   ses.setPermissionRequestHandler((_wc, _permission, callback) => callback(false));
   ses.setPermissionCheckHandler(() => false);
   ses.setDevicePermissionHandler(() => false);

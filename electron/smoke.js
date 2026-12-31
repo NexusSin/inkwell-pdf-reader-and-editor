@@ -1,5 +1,5 @@
 'use strict';
-// Smoke test for the desktop shell (INKWELL_SMOKE_TEST=1 or --smoke-test; `npm run smoke`). It never shows a
+// Smoke test for the desktop shell (MORAX_SMOKE_TEST=1 or --smoke-test; `npm run smoke`). It never shows a
 // window: it loads the page hidden, waits for the sample document to render, then checks the app:// protocol,
 // the CSP, text recognition and translation (with translated copies), the bridge, the save path and
 // updates. main.js points userData at a temp folder first. Exit code 0 or 1.
@@ -238,7 +238,7 @@ async function run({ win, fixtures, internals, timeoutMs = 360000 }) {
     const again = await saveOver();
     ok('later saves of that file in the same window don\'t ask again', again?.status === 'saved' && asks.length === 2, JSON.stringify({ again, asks }));
     answer = false;
-    const leftovers = fs.readdirSync(fixtures.docs).filter(f => f.includes('inkwell-tmp'));
+    const leftovers = fs.readdirSync(fixtures.docs).filter(f => f.includes('morax-tmp'));
     ok('save leaves no temp files behind', !leftovers.length, leftovers.join(', '));
     const recentJson = JSON.parse(fs.readFileSync(path.join(app.getPath('userData'), 'recent.json'), 'utf8'));
     ok('recent.json is pruned', recentJson.files.length === 1 && recentJson.files[0] === fixtures.pdf, JSON.stringify(recentJson));
@@ -321,7 +321,7 @@ const WORKER = `const w = new Worker('./translate-worker.js', { name: 'translate
   const call = (m, tr = []) => new Promise((res, rej) => { const id = ++seq; pend.set(id, { res, rej }); w.postMessage({ ...m, id }, tr); });`;
 
 // Translation. The engine runs in the packaged app too. In a development copy (a packaged app ignores
-// INKWELL_TRANSLATION_URL) the French to English model is served on 127.0.0.1 from the model cache, downloaded through
+// MORAX_TRANSLATION_URL) the French to English model is served on 127.0.0.1 from the model cache, downloaded through
 // the bridge as the page does it, checked, and used for a real translation; then a damaged file, a redirect and Cancel.
 // Nothing reaches the internet, unless the model cache does not hold that model yet (scripts/translation.mjs).
 async function translationChecks({ ok, page, iso }) {
@@ -377,7 +377,7 @@ async function translationChecks({ ok, page, iso }) {
   });
   await new Promise(r => server.listen(0, '127.0.0.1', r));
   base = `http://127.0.0.1:${server.address().port}`;
-  process.env.INKWELL_TRANSLATION_URL = `${base}/`;
+  process.env.MORAX_TRANSLATION_URL = `${base}/`;
   const root = translation.cacheRoot();
   const leftovers = () => (fs.existsSync(root) ? fs.readdirSync(root).filter(n => n.startsWith('.')) : []);
   try {
@@ -441,7 +441,7 @@ async function translationChecks({ ok, page, iso }) {
     const removed = await page(`const n = window.inkwellNative.translation; await n.remove('fr'); return (await n.list()).filter(p => p.from === 'fr' || p.to === 'fr').map(p => p.downloaded || p.onDisk > 0);`);
     ok('translation: remove() takes a language off the computer', again?.ok === true && removed.length === 2 && removed.every(x => x === false) && !fs.existsSync(path.join(root, 'fr_en')), JSON.stringify({ again, removed }));
   } finally {
-    delete process.env.INKWELL_TRANSLATION_URL;
+    delete process.env.MORAX_TRANSLATION_URL;
     held?.destroy();
     server.close();
   }
@@ -528,7 +528,7 @@ async function translatedCopyChecks({ ok, page, waitFor, fixtures, internals }) 
     res.writeHead(200, { 'content-length': String(body.length) }); res.end(body);
   });
   await new Promise(r => server.listen(0, '127.0.0.1', r));
-  process.env.INKWELL_TRANSLATION_URL = `http://127.0.0.1:${server.address().port}/`;
+  process.env.MORAX_TRANSLATION_URL = `http://127.0.0.1:${server.address().port}/`;
   let second = null, secondWin = null;
   try {
     const got = await page(`return window.inkwellNative.translation.download([{ from: 'en', to: 'fr' }], 'fr').then(async a => [a, await window.inkwellNative.translation.download([{ from: 'en', to: 'ar' }])])`);
@@ -624,7 +624,7 @@ async function translatedCopyChecks({ ok, page, waitFor, fixtures, internals }) 
       console.log(`note   translated copy (${name}): ${c.ms} ms; ${c.fontsLine}; PNG test/e2e/out/translated-${to}.png`);
     }
   } finally {
-    delete process.env.INKWELL_TRANSLATION_URL;
+    delete process.env.MORAX_TRANSLATION_URL;
     server.close();
     // gone before the next checks count the windows
     if (secondWin && !secondWin.isDestroyed()) { const id = secondWin.id; secondWin.destroy(); await waitFor(() => !internals.wins.has(id), 5000); }
@@ -644,7 +644,7 @@ async function latexCopyChecks({ ok, page, waitFor, fixtures, internals }) {
   const files = new Map(Object.values(translation.MANIFEST.pairs).flatMap(p => p.files).map(f => [`/${f.path}`, f]));
   const server = http.createServer((req, res) => { const f = files.get(req.url), c = f && path.join(MODEL_CACHE, f.sha256); if (!f || !fs.existsSync(c)) { res.writeHead(404); res.end(); return; } const b = fs.readFileSync(c); res.writeHead(200, { 'content-length': String(b.length) }); res.end(b); });
   await new Promise(r => server.listen(0, '127.0.0.1', r));
-  process.env.INKWELL_TRANSLATION_URL = `http://127.0.0.1:${server.address().port}/`;
+  process.env.MORAX_TRANSLATION_URL = `http://127.0.0.1:${server.address().port}/`;
   // every text piece: string, font (PostScript name), size, place; and the links, each with the page it leads to
   const model = file => page(`const pdfjs = await import('./vendor/pdfjs/pdf.min.mjs');
     const doc = await pdfjs.getDocument({ data: Uint8Array.from(atob(${JSON.stringify(fs.readFileSync(file).toString('base64'))}), c => c.charCodeAt(0)), isEvalSupported: false }).promise;
@@ -765,14 +765,14 @@ async function latexCopyChecks({ ok, page, waitFor, fixtures, internals }) {
       console.log(`note   LaTeX copy (${label}): ${A.pages} pages became ${B.pages}; ${summary.split('\n').filter(l => l.startsWith('Fonts')).join(' ')}`);
     }
   } finally {
-    delete process.env.INKWELL_TRANSLATION_URL;
+    delete process.env.MORAX_TRANSLATION_URL;
     server.close();
     if (second && !second.isDestroyed()) second.close();
   }
 }
 
 // Updates. The pure parts are checked directly. Then, in a development copy (a packaged app ignores
-// INKWELL_UPDATE_URL), a release on 127.0.0.1 is checked, downloaded and installed as an AppImage over a file in the
+// MORAX_UPDATE_URL), a release on 127.0.0.1 is checked, downloaded and installed as an AppImage over a file in the
 // smoke folder: first by calling updater.js, then through the bridge as the page does, with a second window whose
 // unsaved changes make it ask first. Nothing reaches the internet, and Morax never restarts (setFinishUpdate).
 async function updateChecks({ ok, page, waitFor, fixtures, internals }) {
@@ -829,9 +829,13 @@ async function updateChecks({ ok, page, waitFor, fixtures, internals }) {
   const env = { LOCALAPPDATA: 'C:\\Users\\a\\AppData\\Local', ProgramFiles: 'C:\\Program Files' };
   const winArgs = [['C:\\Users\\a\\AppData\\Local\\Programs\\Morax\\Morax.exe', '--updated /currentuser'], ['C:\\Program Files\\Morax\\Morax.exe', '--updated /allusers'],
     ['D:\\Apps\\Morax\\Morax.exe', '--updated']].filter(([exe, want]) => updater.windowsInstallerArgs(exe, env).join(' ') !== want);
-  const [cmd, args] = updater.aptCommand('/tmp/inkwell-update-x/morax_1.4.0_amd64.deb');
+  const [cmd, args] = updater.aptCommand('/tmp/morax-update-x/morax_1.5.0_amd64.deb');
   ok('updates: the commands that install: the Windows installer and pkexec apt-get', !winArgs.length && cmd === '/usr/bin/pkexec' && args[0] === '/usr/bin/apt-get'
-    && args.slice(-4).join(' ') === 'install -y --no-remove /tmp/inkwell-update-x/morax_1.4.0_amd64.deb', JSON.stringify({ winArgs, cmd, args }));
+    && args.slice(-4).join(' ') === 'install -y --no-remove /tmp/morax-update-x/morax_1.5.0_amd64.deb', JSON.stringify({ winArgs, cmd, args }));
+  // (Inkwell 1.4.0's package, moved to Morax by its own updater: the morax package replaces it, and only it)
+  const [, old] = updater.aptCommand('/tmp/morax-update-x/morax_1.5.0_amd64.deb', 'inkwell-pdf');
+  ok('updates: an install still named inkwell-pdf gets the morax package, which removes inkwell-pdf by name', !old.includes('--no-remove')
+    && old.slice(-4).join(' ') === 'install -y /tmp/morax-update-x/morax_1.5.0_amd64.deb inkwell-pdf-' && updater.assetName('deb', '1.5.0') === 'morax_1.5.0_amd64.deb', JSON.stringify(old));
 
   const bad = [undefined, {}, { startup: true }, 'x', [], { startup: 'yes' }, { startup: true, url: 'https://evil.example' }].map(o => { try { return updater.checkOptions(o).startup; } catch { return 'refused'; } });
   ok('updates: the check takes { startup } and nothing else', JSON.stringify(bad) === '[false,false,true,"refused","refused","refused","refused"]', JSON.stringify(bad));
@@ -863,8 +867,8 @@ async function updateChecks({ ok, page, waitFor, fixtures, internals }) {
   });
   await new Promise(r => server.listen(0, '127.0.0.1', r));
   base = `http://127.0.0.1:${server.address().port}`;
-  const use = p => { process.env.INKWELL_UPDATE_URL = base + p; };
-  const leftovers = () => fs.readdirSync(app.getPath('temp')).filter(n => n.startsWith('inkwell-update-')).length;
+  const use = p => { process.env.MORAX_UPDATE_URL = base + p; };
+  const leftovers = () => fs.readdirSync(app.getPath('temp')).filter(n => n.startsWith('morax-update-')).length;
   const target = path.join(fixtures.docs, 'Morax-x86_64.AppImage');
   let other = null;
   try {
@@ -888,7 +892,7 @@ async function updateChecks({ ok, page, waitFor, fixtures, internals }) {
     fs.chmodSync(target, 0o700);
     const inst = await updater.install({ kind: 'appimage', target, prepare: async () => true });
     ok('updates: install() replaces the AppImage, executable, and restarts it', inst.ok === true && inst.how === 'appimage' && inst.relaunch?.execPath === target
-      && fs.readFileSync(target).equals(appImage) && (fs.statSync(target).mode & 0o777) === 0o755 && !fs.readdirSync(fixtures.docs).some(n => n.includes('.inkwell-update')), JSON.stringify(inst));
+      && fs.readFileSync(target).equals(appImage) && (fs.statSync(target).mode & 0o777) === 0o755 && !fs.readdirSync(fixtures.docs).some(n => n.includes('.morax-update')), JSON.stringify(inst));
     use('/latest-elsewhere'); await updater.check();
     const away = await updater.download({ kind: 'appimage' });
     ok('updates: a redirect to another host is refused', away.ok === false && /somewhere other than GitHub/.test(away.reason), JSON.stringify(away));
@@ -932,7 +936,7 @@ async function updateChecks({ ok, page, waitFor, fixtures, internals }) {
     ok("updates: after Don't save that window closes, the update installs and Morax restarts", askedAgain && went?.ok === true && went.how === 'appimage'
       && other.isDestroyed() && fs.readFileSync(target).equals(appImage) && finished?.execPath === target, JSON.stringify({ went, finished }));
   } finally {
-    delete process.env.INKWELL_UPDATE_URL;
+    delete process.env.MORAX_UPDATE_URL;
     internals.setUpdateInstall(() => updater.detectInstall());
     server.close();
     if (other && !other.isDestroyed()) other.destroy();

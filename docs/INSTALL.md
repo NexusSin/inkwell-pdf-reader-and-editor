@@ -99,7 +99,7 @@ or for everyone on the computer (everyone needs administrator approval), and whe
 shortcuts and registers Morax as an app that opens PDF files.
 
 **Previews of PDFs.** File Explorer shows no picture of a PDF's first page unless an app provides one. Morax's
-installer adds a small thumbnail handler (`resources\inkwell-thumbnails.dll`) that draws the first page with
+installer adds a small thumbnail handler (`resources\morax-thumbnails.dll`) that draws the first page with
 Windows' own PDF renderer. It is registered for Morax's file type only, so you see the previews once Morax is
 your default PDF app, and other PDF apps' previews are left alone. Explorer keeps thumbnails in a cache, so files
 it has already shown may keep their old icon for a while. Uninstalling removes the handler.
@@ -164,7 +164,7 @@ cmake -S native/windows-thumbnails -B native/windows-thumbnails/out -A x64
 cmake --build native/windows-thumbnails/out --config Release
 ```
 
-electron-builder then puts `native/windows-thumbnails/out/bin/inkwell-thumbnails.dll` in the app's resources. A
+electron-builder then puts `native/windows-thumbnails/out/bin/morax-thumbnails.dll` in the app's resources. A
 build without it works, but has no previews. The release workflow always builds it and stops if it fails.
 
 Where AppArmor blocks the sandbox of the development copy of Electron (Ubuntu 24.04 and later, started from a

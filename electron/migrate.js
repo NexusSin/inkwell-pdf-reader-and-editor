@@ -48,8 +48,20 @@ async function linuxDesktop({ home = os.homedir(), execPath = process.execPath, 
     if (await xdgMime('xdg-mime', ['default', NEW_DESKTOP, 'application/pdf']) !== null) done.push('default');
   }
   const oldPrefix = path.join(home, '.local', 'opt', OLD_ID);
-  // (an AppImage runs from its mount: the file itself is in APPIMAGE)
-  if ([execPath, appImage].some(p => p && p.startsWith(oldPrefix + path.sep))) return done;
+  // (an AppImage runs from its mount: the file itself is in APPIMAGE) Its menu entry stays, as it starts this program,
+  // but is called Morax, and names Morax's window class so the dock matches the window to it.
+  if ([execPath, appImage].some(p => p && p.startsWith(oldPrefix + path.sep))) {
+    const entry = path.join(dataHome, 'applications', OLD_DESKTOP);
+    try {
+      const st = fs.lstatSync(entry);
+      const text = st.isFile() && (!process.getuid || st.uid === process.getuid()) ? fs.readFileSync(entry, 'utf8') : '';
+      if (/^Name=Inkwell PDF$/m.test(text)) {
+        fs.writeFileSync(entry, text.replace(/^Name=Inkwell PDF$/m, 'Name=Morax').replace(/^StartupWMClass=inkwell-pdf$/m, 'StartupWMClass=morax'));
+        done.push('renamed ' + path.relative(home, entry));
+      }
+    } catch {}
+    return done;
+  }
   const remove = f => { try { if (fs.lstatSync(f)) { fs.rmSync(f, { force: true }); done.push(path.relative(home, f)); } } catch {} };
   remove(path.join(dataHome, 'applications', OLD_DESKTOP));
   for (const size of ICON_SIZES) remove(path.join(dataHome, 'icons', 'hicolor', `${size}x${size}`, 'apps', `${OLD_ID}.png`));

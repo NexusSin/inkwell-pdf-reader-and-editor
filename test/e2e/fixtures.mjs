@@ -11,7 +11,7 @@ const dir = join(dirname(fileURLToPath(import.meta.url)), 'fixtures');
 
 async function textDoc(pages, title, size = [612, 792]) {
   const doc = await PDFDocument.create();
-  doc.setTitle(title); doc.setAuthor('Morax tests'); doc.setSubject('Test fixture'); doc.setKeywords(['inkwell', 'test']);
+  doc.setTitle(title); doc.setAuthor('Morax tests'); doc.setSubject('Test fixture'); doc.setKeywords(['morax', 'test']);
   doc.setCreator('test/e2e/fixtures.mjs'); doc.setProducer('pdf-lib');
   const font = await doc.embedFont(StandardFonts.Helvetica);
   for (let i = 0; i < pages; i++) {

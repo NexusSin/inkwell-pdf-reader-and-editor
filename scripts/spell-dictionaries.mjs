@@ -19,7 +19,7 @@ const hash = (alg, b, enc = 'hex') => createHash(alg).update(b).digest(enc);
 const get = async url => { const r = await fetch(url, { headers: { 'user-agent': 'Morax' } }); if (!r.ok) throw new Error(`${url}: HTTP ${r.status}`); return r; };
 
 const out = { base: REGISTRY, source: 'https://github.com/wooorm/dictionaries', langs: {} };
-const scratch = mkdtempSync(join(tmpdir(), 'inkwell-dicts-'));
+const scratch = mkdtempSync(join(tmpdir(), 'morax-dicts-'));
 try {
   for (const lang of targets) {
     const name = `dictionary-${lang}`;

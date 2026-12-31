@@ -57,14 +57,14 @@ jobs:
         run: |
           cmake -S native/windows-thumbnails -B native/windows-thumbnails/out -A x64
           cmake --build native/windows-thumbnails/out --config Release
-          dll=native/windows-thumbnails/out/bin/inkwell-thumbnails.dll
+          dll=native/windows-thumbnails/out/bin/morax-thumbnails.dll
           if [ ! -s "$dll" ]; then echo "::error::$dll was not built"; exit 1; fi
       - run: npm run dist:win     # electron-builder --win nsis --publish never
       - name: Check the installer carries the thumbnail handler
         shell: bash
         run: |
-          if [ ! -s "dist/win-unpacked/resources/inkwell-thumbnails.dll" ]; then
-            echo "::error::inkwell-thumbnails.dll is missing from the packaged app"; exit 1
+          if [ ! -s "dist/win-unpacked/resources/morax-thumbnails.dll" ]; then
+            echo "::error::morax-thumbnails.dll is missing from the packaged app"; exit 1
           fi
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:

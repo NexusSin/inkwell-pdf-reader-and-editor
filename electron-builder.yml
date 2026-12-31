@@ -104,8 +104,8 @@ win:
   # File Explorer previews of PDFs (registered by build/installer.nsh). The release workflow builds the DLL with MSVC
   # first and stops if it is missing; a local build without it just has no previews.
   extraResources:
-    - from: native/windows-thumbnails/out/bin/inkwell-thumbnails.dll
-      to: inkwell-thumbnails.dll
+    - from: native/windows-thumbnails/out/bin/morax-thumbnails.dll
+      to: morax-thumbnails.dll
 
 nsis:
   artifactName: Morax-Setup.exe

@@ -232,7 +232,7 @@ step and never touches the network itself, so the CSP stays as it is.
   and Morax never sees it. Then Morax restarts. After an install that failed at that point, the next try waits a
   few seconds. The AppImage: the new file is copied next to the old one, checked again, made executable and renamed
   over it (not in a folder other people can write to), then Morax restarts from it.
-- **Tests.** `INKWELL_UPDATE_URL` replaces the releases URL in a development copy only (a packaged app ignores it);
+- **Tests.** `MORAX_UPDATE_URL` replaces the releases URL in a development copy only (a packaged app ignores it);
   its origin is then allowed for every request. The smoke test serves a release on 127.0.0.1 with it and installs an
   AppImage over a file in its own folder; the e2e tests use the mock bridge in `test/e2e/mocks.mjs`.
 
@@ -282,11 +282,11 @@ comments list and All tools, one at a time. The PDF is never changed.
 - **The page.** "translate" in `src/app.js`: language detection (scripts, then frequent short words), the pickers
   (the To language is kept in `inkwell.translateTo`), the paragraphs from `pageParagraphs()`, a cache of translated
   paragraphs, Translate all pages with Stop, Copy, and Save as text. A page without text offers Make searchable.
-- **Tests.** `INKWELL_TRANSLATION_URL` replaces Mozilla's address in a development copy only. The smoke test serves the
+- **Tests.** `MORAX_TRANSLATION_URL` replaces Mozilla's address in a development copy only. The smoke test serves the
   French to English model on 127.0.0.1 from the model cache, downloads it through the bridge and translates a sentence
   with it, then checks a damaged file, a redirect and Cancel. The e2e tests (`87-translate`) use the mock bridge, with
   the real model from the same cache, so their translations come from the real engine. `scripts/translation.mjs`
-  fetches that model into the cache (`node_modules/.cache/inkwell`, or `MORAX_MODEL_CACHE`) the first time.
+  fetches that model into the cache (`node_modules/.cache/morax`, or `MORAX_MODEL_CACHE`) the first time.
 
 ## Translated copies
 

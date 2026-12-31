@@ -83,8 +83,8 @@ function findChrome() {
   throw new Error('No Chrome or Chromium found. Set CHROME to the browser binary.');
 }
 
-// INKWELL_E2E_PORT / INKWELL_E2E_CDP_PORT move the test server and Chrome's debugging port, so two checkouts can test at once.
-export async function launch({ port = +process.env.INKWELL_E2E_PORT || 8766, cdpPort = +process.env.INKWELL_E2E_CDP_PORT || 9336 } = {}) {
+// MORAX_E2E_PORT / MORAX_E2E_CDP_PORT move the test server and Chrome's debugging port, so two checkouts can test at once.
+export async function launch({ port = +process.env.MORAX_E2E_PORT || 8766, cdpPort = +process.env.MORAX_E2E_CDP_PORT || 9336 } = {}) {
   mkdirSync(OUT, { recursive: true });
   const server = await serve(port);
   const chrome = spawn(findChrome(), ['--headless=new', `--remote-debugging-port=${cdpPort}`, `--user-data-dir=${join(OUT, 'profile')}`, '--no-first-run', '--no-default-browser-check', '--mute-audio', '--window-size=1280,900', 'about:blank'], { stdio: 'ignore' });

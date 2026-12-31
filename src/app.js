@@ -7009,7 +7009,7 @@ function sfntComplete(ver, tables, bold, italic) {
   }));
   if (!have.has('post')) have.set('post', bytes(32, v => { v.setUint32(0, 0x00030000); v.setInt16(8, -100); v.setInt16(10, 50); }));
   if (!have.has('name')) {
-    const recs = [[1, 'Morax embedded'], [2, bold && italic ? 'Bold Italic' : bold ? 'Bold' : italic ? 'Italic' : 'Regular'], [4, 'Morax embedded'], [6, 'InkwellEmbedded']];
+    const recs = [[1, 'Morax embedded'], [2, bold && italic ? 'Bold Italic' : bold ? 'Bold' : italic ? 'Italic' : 'Regular'], [4, 'Morax embedded'], [6, 'MoraxEmbedded']];
     const strs = recs.map(([, s]) => { const u = new Uint8Array(s.length * 2); for (let i = 0; i < s.length; i++) { u[i * 2] = 0; u[i * 2 + 1] = s.charCodeAt(i); } return u; });
     const base = 6 + recs.length * 12;
     have.set('name', bytes(base + strs.reduce((n, u) => n + u.length, 0), v => {

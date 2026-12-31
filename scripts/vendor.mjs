@@ -5,7 +5,7 @@
 import { cpSync, mkdirSync, readFileSync, rmSync, writeFileSync, existsSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { BERGAMOT_VERSION, FIREFOX_REVISION, fetchBergamot } from './translation.mjs';
+import { BERGAMOT_VERSION, FIREFOX_REVISION, MODEL_CACHE, fetchBergamot } from './translation.mjs';
 // (the mozilla/translations commit the Bergamot .wasm Firefox downloads was built from)
 const BERGAMOT_SOURCE = '1de4a085d3a7afb625c51a60aabb5ad298e4059f';
 
@@ -99,7 +99,7 @@ as packaged in @tesseract.js-data 1.0.0 (MIT), https://github.com/naptha/tessdat
 // Translation: Bergamot (Marian in WebAssembly) as Firefox ships it, run by src/translate-worker.js. Only the engine is
 // copied here; the desktop app downloads each language's model when it is first needed (electron/translation.js).
 const berg = join(out, 'bergamot');
-const engine = await fetchBergamot(berg, process.env.MORAX_MODEL_CACHE || join(nm, '.cache', 'inkwell'));
+const engine = await fetchBergamot(berg, MODEL_CACHE);
 cpSync(need(join(root, 'licenses', 'MPL-2.0.txt')), join(berg, 'LICENSE'));
 cpSync(need(join(root, 'licenses', 'third-party', 'protobuf-LICENSE.txt')), join(berg, 'LICENSE.protobuf'));
 cpSync(need(join(root, 'licenses', 'Apache-2.0.txt')), join(berg, 'LICENSE.apache-2.0'));

@@ -16,7 +16,7 @@ const typeset = require('./typeset');
 const fonts = require('./fonts');
 const migrate = require('./migrate');
 
-const SMOKE = process.env.INKWELL_SMOKE_TEST === '1' || process.argv.includes('--smoke-test');
+const SMOKE = process.env.MORAX_SMOKE_TEST === '1' || process.argv.includes('--smoke-test');
 const APP_ID = 'io.github.nexussin.inkwell';
 const DESK = '#E2E5EC';                       // the page's desk colour, painted before the first frame
 // Linux and Windows: the page draws the title bar itself (its top bar, with the app's menus). The system's window
@@ -40,16 +40,16 @@ app.enableSandbox();
 // that earlier runs left behind: only ours (marker file, our uid, not a symlink).
 let smokeDir = null;
 if (SMOKE) {
-  const MARK = '.inkwell-smoke';
+  const MARK = '.morax-smoke';
   for (const name of fs.readdirSync(os.tmpdir())) {
     const dir = path.join(os.tmpdir(), name);
     try {
       const st = fs.lstatSync(dir);
-      if (name.startsWith('inkwell-smoke-') && st.isDirectory() && (!process.getuid || st.uid === process.getuid())
+      if (name.startsWith('morax-smoke-') && st.isDirectory() && (!process.getuid || st.uid === process.getuid())
         && fs.existsSync(path.join(dir, MARK))) fs.rmSync(dir, { recursive: true, force: true });
     } catch {}
   }
-  smokeDir = fs.mkdtempSync(path.join(os.tmpdir(), 'inkwell-smoke-'));
+  smokeDir = fs.mkdtempSync(path.join(os.tmpdir(), 'morax-smoke-'));
   fs.writeFileSync(path.join(smokeDir, MARK), '');
   app.setPath('userData', smokeDir);
 }
@@ -184,7 +184,7 @@ async function writeAtomic(target, bytes) {
     if (err.code !== 'ENOENT') throw err;
   }
   const dir = path.dirname(target);
-  const tmp = path.join(dir, `.${path.basename(target)}.${crypto.randomBytes(6).toString('hex')}.inkwell-tmp`);
+  const tmp = path.join(dir, `.${path.basename(target)}.${crypto.randomBytes(6).toString('hex')}.morax-tmp`);
   const fh = await fsp.open(tmp, 'wx', mode ?? 0o666);
   try {
     await fh.writeFile(bytes);
@@ -361,7 +361,7 @@ function createWindow({ files = [], parent = null } = {}) {
       navigateOnDragDrop: false,
       safeDialogs: true,
       devTools: !app.isPackaged,
-      additionalArguments: [`--inkwell-version=${app.getVersion()}`],
+      additionalArguments: [`--morax-version=${app.getVersion()}`],
     },
   });
   if (OWN_TITLE_BAR) win.setMenuBarVisibility(false);   // the page shows the menu in its title bar
@@ -1058,7 +1058,7 @@ if (!primary) {
       // by the next run (see smokeDir above).
       app.once('quit', () => {
         for (const name of fs.readdirSync(smokeDir)) {
-          if (name !== '.inkwell-smoke') fs.rmSync(path.join(smokeDir, name), { recursive: true, force: true });
+          if (name !== '.morax-smoke') fs.rmSync(path.join(smokeDir, name), { recursive: true, force: true });
         }
         app.exit(code);
       });

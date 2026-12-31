@@ -4,8 +4,8 @@
 // the main process hands out. This file runs sandboxed, so it can't require anything but 'electron'.
 const { contextBridge, ipcRenderer, webUtils } = require('electron');
 
-const arg = process.argv.find(a => a.startsWith('--inkwell-version='));
-const version = arg ? arg.slice('--inkwell-version='.length) : '';
+const arg = process.argv.find(a => a.startsWith('--morax-version='));
+const version = arg ? arg.slice('--morax-version='.length) : '';
 
 // ipcRenderer.invoke wraps a main-process error as "Error invoking remote method '…': Error: <message>".
 // The page only needs the message.

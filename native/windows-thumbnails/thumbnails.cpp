@@ -1,4 +1,4 @@
-// Inkwell PDF thumbnail handler for File Explorer: draws the first page of a PDF as its icon.
+// Morax thumbnail handler for File Explorer: draws the first page of a PDF as its icon.
 //
 // An in-process COM server (IThumbnailProvider + IInitializeWithStream) that build/installer.nsh registers on the
 // "PDF Document" ProgID. Explorer loads it in its isolated COM Surrogate process, hands it the file as a stream and
