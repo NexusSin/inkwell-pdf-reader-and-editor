@@ -35,7 +35,9 @@ modelled on the free tools of traditional PDF readers. Everything runs on your c
   fonts, sizes, colours, bold and italic words, alignment, indents and line spacing. Longer text flows on to new pages
   of the same size rather than being made smaller. Formulas, code, tables, figures, footnotes, links and bookmarks
   come along, names stay as written, and the summary names any font that had to be replaced. The fonts are embedded
-  as real fonts, so the copy can be edited afterwards. Scanned pages are kept as they are and listed.
+  as real fonts, so the copy can be edited afterwards. A PDF that opens without a password but is marked “no changes”
+  (as some exports to PDF do) can be edited and translated once you confirm it is yours; saving it keeps its
+  protection as it was. Scanned pages are kept as they are and listed.
   Right-to-left languages and other scripts are set properly, and the text stays selectable and searchable.
 - **Measuring.** Distance, perimeter and area, in mm, cm, in or pt, with a scale ratio you set.
 - **Printing.** Print all pages, the current page or a range, with or without comments. The desktop app lists your

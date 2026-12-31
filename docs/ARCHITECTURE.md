@@ -413,6 +413,45 @@ between paragraphs) in the new language; the copy may have more or fewer pages f
   fonts embedded as CID TrueType (not Type 3), no page but the last left short, and for the report its
   words in their columns, cells and captions, the picture, bookmarks, `/Lang` and right to left. It renders the copies
   to `test/e2e/out/` (`translated-fr.png`, `translated-ar.png`, `latex-paper-fr-*.png`, `latex-paper-twocol-fr-*.png`).
+- **Tables of contents** are read as tables: lines ending in a page number at a common tab stop (right or left
+  edge), set apart by a gap or dot leaders, with the lines among them that have no number (an entry that wraps: its
+  words join the next line's). Each entry is translated in its place, the numbers stay in their column, and dot
+  leaders are drawn again to fill from the entry's new end to its number (`trTocLeader`). A page number alone at a
+  page's foot is furniture even close to the text, as Word sets it; small text raised or lowered off its line (a
+  citation set as a superscript) stays as drawn.
+
+## Encrypted PDFs that open
+
+A PDF can open without a password and still be encrypted with the standard security handler, with an owner
+password and permissions that forbid changes or copying (Word's export can do this). pdf.js reads it; pdf-lib cannot.
+`src/app.js` ("PDFs encrypted with the standard security handler") decrypts it in memory for pdf-lib, with the
+empty open password or the one typed to open it (`loadPdf` keeps it with the open document, and nowhere else):
+
+- **Reading** (`pdfDecrypt`). pdf-lib parses the file twice, its parser instance patched. The first pass reads the
+  trailer and `/Encrypt` and sets the object streams aside; the file key is derived (revisions 2 to 4: MD5 and RC4,
+  written here since Web Crypto has neither, with algorithms 2, 6 and 7, the password tried as the open and as the
+  permissions password; revisions 5 and 6: SHA-256 and algorithm 2.B with AES-256 from Web Crypto); the object
+  streams are decrypted, and the second pass reads them. Then the strings and streams of the objects that stood in
+  the file on their own are decrypted in place, with per-object keys (and "sAlT" for AES-128), except the `/Encrypt`
+  dictionary, cross-reference streams, streams under an Identity crypt filter, metadata when `/EncryptMetadata` is
+  false, and signatures' `/Contents`. AES data whose padding is wrong is read whole rather than refused.
+- **Asking** (`mayRewrite`). Before the first change to such a file whose `/P` forbids changes (or copying text,
+  for a translated copy), the person is asked once for that open document: "The author of this PDF marked it “no
+  changes”. It opens without a password, so Inkwell can work on it — continue only if it’s yours or you have
+  permission to change it." Cancel changes nothing (`Declined`, which no toast reports). Every path that rewrites the
+  file goes through it: Edit text (`libDocOf`), saving drawings, signatures and page changes, the tools that build a
+  new file from it (`buildPdf({ forLib })`), and translated copies.
+- **Saving the original** (`buildPdf({ keepProtection })`, `pdfReencrypt`) encrypts it again with the same file
+  key, a copy of the same `/Encrypt` dictionary and the same `/ID`, so its passwords and permissions stand exactly
+  as they were; the result is decrypted again as a check before it is written. Unchanged, the file is saved as it
+  came. Translated copies and the tools' new files are new documents, not encrypted.
+- **Refused**: other security handlers (certificates), unknown versions, and files no password Inkwell has opens,
+  each with its own message.
+- **Tests.** `89-encrypted` opens files encrypted by qpdf (`fixtures.mjs`: revision 2 RC4 40-bit, 3 RC4 128-bit,
+  4 AES-128 with object streams, 6 AES-256, one with an open password, one with metadata in the clear, one that
+  permits everything), and checks the question (once, Cancel changing nothing, none when changes are permitted),
+  Edit text and a drawing saved, `qpdf --show-encryption` identical before and after, `qpdf --check`, the edit
+  read back by pdftotext, and a translated copy of a French page made without encryption.
 
 ## Saved annotations
 

@@ -115,6 +115,7 @@ function viewRectToBox(l, t, r, b, vp) { const [ax, ay] = vp.toPdf(l, t), [bx, b
 
 /* ================= UI feedback ================= */
 function toast(msg, kind = '') {
+  if (!msg) return;   // (a declined question, Declined, has nothing to say)
   const t = h('div', { class: 'toast ' + kind, role: kind === 'error' ? 'alert' : 'status', text: msg });
   $('#toasts').append(t);
   setTimeout(() => t.remove(), kind === 'error' ? 6500 : 3200);
@@ -220,13 +221,17 @@ function getProxy(p) {
 async function loadPdf(bytes, name) {
   // maxImageSize caps decoded image pixels, so a tiny file declaring a gigantic image cannot exhaust memory
   const task = pdfjsLib.getDocument({ data: bytes.slice(), isEvalSupported: false, enableXfa: false, maxImageSize: 64 * 1024 * 1024, ...PDFJS_ASSETS });
+  // the password typed to open it is kept with the open document (and only there), since decrypting the file for a
+  // change needs it again (libLoad)
+  let password = null;
   task.onPassword = (update, reason) => {
-    askPassword(name, reason === pdfjsLib.PasswordResponses.INCORRECT_PASSWORD).then(pw => { if (pw == null) task.destroy(); else update(pw); });
+    askPassword(name, reason === pdfjsLib.PasswordResponses.INCORRECT_PASSWORD).then(pw => { if (pw == null) task.destroy(); else { password = pw; update(pw); } });
   };
   const pdf = await task.promise;
-  let fields = null;
+  let fields = null, perms = null;
   try { fields = await pdf.getFieldObjects(); } catch { /* no form */ }
-  return { name, pdf, bytes, fields };
+  try { perms = await pdf.getPermissions(); } catch { perms = []; }   // (when pdf.js cannot tell, it is taken as encrypted)
+  return { name, pdf, bytes, fields, password, perms, encrypted: perms !== null };
 }
 async function pagesFor(doc, d) {
   const pages = [], prox = [], n = doc.pdf.numPages;
@@ -1507,14 +1512,14 @@ function pageContentBytes(ctx, node) {
   return out;
 }
 const teCache = new Map();   // "doc:index" -> { items, runs } read from the open document
-function libDocOf(d) { const doc = S.docs[d]; if (!doc.libP) doc.libP = PDFDocument.load(doc.bytes, { updateMetadata: false }); return doc.libP; }
+function libDocOf(d) { const doc = S.docs[d]; if (!doc.libP) doc.libP = libLoad(d, doc.bytes).catch(e => { doc.libP = null; throw e; }); return doc.libP; }   // (asked again after a Cancel)
 async function lineSources(p) {
   const k = p.doc + ':' + p.index;
   if (!teCache.has(k)) teCache.set(k, (async () => {
     const tc = await (await getProxy(p)).getTextContent();
     const items = tc.items.filter(it => it.str && it.transform && Math.abs(it.transform[1]) < 1e-3 && Math.abs(it.transform[2]) < 1e-3 && it.transform[0] > 0 && it.transform[3] > 0);
     let lib;
-    try { lib = await libDocOf(p.doc); } catch (e) { throw new UserError(/encrypt/i.test(e?.message || '') ? 'This PDF is encrypted, so its text cannot be edited.' : 'Inkwell could not read this page’s content.'); }
+    try { lib = await libDocOf(p.doc); } catch (e) { throw e instanceof UserError ? e : new UserError('Inkwell could not read this page’s content.'); }
     const pg = lib.getPage(p.index), bytes = pageContentBytes(lib.context, pg.node);
     if (!bytes) throw new UserError('This page’s content is stored in a way Inkwell cannot edit.');
     return { items, runs: textRuns(lib.context, pg.node, bytes, await stdFonts()) };
@@ -4275,18 +4280,15 @@ function purgeRemovedPages(doc, removedPages) {
 }
 async function buildPdf(opts = {}) {
   const pages = S.pages;   // the array is replaced, never mutated, on every change: edits during the save cannot mix in
+  // opts.forLib: the bytes go on to pdf-lib (a tool's copy), so an encrypted file is always decrypted; opts.keepProtection:
+  // the document itself is being saved, so an encrypted file is encrypted again as it was; opts.copy: its text is copied
+  const doc0 = S.docs[0];   // (the document being built, whatever is opened meanwhile)
   const identity = S.docs.length > 0 && pages.length === S.docs[0].pdf.numPages && pages.every((p, i) => p.doc === 0 && p.index === i);
-  const needsLib = !identity || !!S.meta || !!opts.flatten || pages.some(p => p.rot !== 0 || p.annots.length);
+  const needsLib = !identity || !!S.meta || !!opts.flatten || pages.some(p => p.rot !== 0 || p.annots.length) || (!!opts.forLib && !!doc0?.encrypted);
   if (!needsLib) return await formBytes(0);
   const libDocs = new Map();
   const loadLib = async d => {
-    if (!libDocs.has(d)) {
-      try { libDocs.set(d, await PDFDocument.load(await formBytes(d), { updateMetadata: false })); }
-      catch (e) {
-        if (/encrypt/i.test(e?.message || '')) throw new UserError(`${S.docs[d].name} is encrypted, so Inkwell can save form entries for it but not drawings, signatures or page changes.`);
-        throw e;
-      }
-    }
+    if (!libDocs.has(d)) libDocs.set(d, await libLoad(d, await formBytes(d), { copy: !!opts.copy }));
     return libDocs.get(d);
   };
   const base = await loadLib(0);
@@ -4332,7 +4334,8 @@ async function buildPdf(opts = {}) {
   if (S.meta?.tabOrder) for (const pg of finalPages) pg.node.set(PDFName.of('Tabs'), PDFName.of('S'));
   base.setModificationDate(new Date());
   if (opts.flatten) { await base.flush(); flattenDoc(base); }   // flush: embedded appearances become real objects first
-  return await base.save();
+  const out = await base.save();
+  return opts.keepProtection && doc0?.crypt ? await pdfReencrypt(out, doc0.crypt) : out;
 }
 function outName() {
   const b = (S.fileName || 'document.pdf').replace(/\.pdf$/i, '').replace(/[\u0000-\u001f\u007f\u200e\u200f\u202a-\u202e\u2066-\u2069]/g, '').replace(/[\\/:*?"<>|]+/g, '-').trim() || 'document';
@@ -4367,7 +4370,7 @@ async function savePdf({ saveAs = false } = {}) {
   let ok = false;
   const saved = () => { ok = true; if (editRev === rev) { S.dirty = false; updateDirty(); } };   // edits made while saving stay unsaved
   try {
-    const bytes = await buildPdf();
+    const bytes = await buildPdf({ keepProtection: true });
     if (native) {
       const res = await native.save({ bytes, fileId: saveAs || S.isSample ? undefined : S.fileId || undefined, suggestedName: S.fileName || 'document.pdf', saveAs });
       if (res?.status === 'saved') {
@@ -4667,7 +4670,7 @@ async function applyToDocument(busy, change, done) {
   if (!S.pages.length) return false;
   endTransientEdits(); setBusy(true, busy);
   try {
-    const out = await change(await buildPdf());
+    const out = await change(await buildPdf({ forLib: true }));
     if (!out) return false;
     const keep = { name: S.fileName, fileId: S.fileId, cur: S.cur, sample: S.isSample };
     if (!(await openDocument(out, keep.name, { fileId: keep.fileId, sample: keep.sample }))) return false;
@@ -4729,7 +4732,7 @@ async function combineFiles() {
     for (const f of list) {
       if (f.current || /pdf$/i.test(f.type) || /\.pdf$/i.test(f.name)) {
         let src;
-        try { src = await PDFDocument.load(f.current ? await buildPdf() : f.bytes, { updateMetadata: false }); }
+        try { src = await PDFDocument.load(f.current ? await buildPdf({ forLib: true }) : f.bytes, { updateMetadata: false }); }
         catch (e) { throw new UserError(/encrypt/i.test(e?.message || '') ? `${f.name} is protected with a password, so it cannot be combined.` : `${f.name} could not be read as a PDF.`); }
         for (const pg of await out.copyPages(src, src.getPageIndices())) out.addPage(pg);
       } else {
@@ -4761,12 +4764,12 @@ async function splitDocument() {
   else { const k = mode.value === 'each' ? 1 : Math.max(1, Math.floor(+every.value || 1)); groups = []; for (let i = 0; i < n; i += k) groups.push([...Array(Math.min(k, n - i)).keys()].map(j => i + j)); }
   setBusy(true, 'Making the PDFs…');
   try {
-    const src = await PDFDocument.load(await buildPdf(), { updateMetadata: false }), outs = [];
+    const src = await PDFDocument.load(await buildPdf({ forLib: true }), { updateMetadata: false }), outs = [];
     for (const g of groups) { const d = await PDFDocument.create(); for (const pg of await d.copyPages(src, g)) d.addPage(pg); outs.push({ g, bytes: await d.save() }); }
     const label = g => g.length === 1 ? `page-${g[0] + 1}` : `pages-${g[0] + 1}-${g[g.length - 1] + 1}`;
     if (outs.length === 1) await offerFile(outs[0].bytes, `${baseName()}-${label(outs[0].g)}.pdf`, 'application/pdf');
     else await offerFile(zipStore(outs.map(o => ({ name: `${baseName()}-${label(o.g)}.pdf`, bytes: o.bytes }))), `${baseName()}-split.zip`, 'application/zip');
-  } catch (e) { console.error(e); toast(`Couldn't split the document. ${e?.message || ''}`, 'error'); }
+  } catch (e) { console.error(e); if (!(e instanceof Declined)) toast(`Couldn't split the document. ${e?.message || ''}`, 'error'); }
   finally { setBusy(false); }
 }
 
@@ -4916,6 +4919,297 @@ async function encryptPdf(bytes, { user = '', owner = '', allow }) {
   const id = PDFHexString.of(hexOfBytes(rnd(16))); ctx.trailerInfo.ID = ctx.obj([id, id]);
   return await doc.save({ useObjectStreams: false, updateFieldAppearances: false });
 }
+/* ---------- PDFs encrypted with the standard security handler: read in memory, saved back as they were ---------- */
+// A PDF can open without a password and still be encrypted, with an owner password and a list of what it permits
+// (Word's export to PDF can do this). pdf.js shows it; pdf-lib cannot read it. So when the person says it is theirs,
+// the bytes are decrypted here, in memory, with the open password (empty, or the one typed to open the file), and
+// handed to pdf-lib. Saving the original encrypts it again with the same key, /Encrypt dictionary and /ID, so its
+// protection is exactly what it was; a translated copy is a new document, saved without it. The file comes from
+// anyone: every length is the data's own, and the work is that of reading the file once more.
+
+// MD5 (RFC 1321), which revisions 2 to 4 derive their keys with; Web Crypto has none. Only short inputs come here.
+function md5(data) {
+  const s = [7, 12, 17, 22, 5, 9, 14, 20, 4, 11, 16, 23, 6, 10, 15, 21], K = new Uint32Array(64);
+  for (let i = 0; i < 64; i++) K[i] = Math.floor(Math.abs(Math.sin(i + 1)) * 2 ** 32);
+  const n = data.length, len = (((n + 8) >>> 6) + 1) * 64, buf = new Uint8Array(len), dv = new DataView(buf.buffer);
+  buf.set(data); buf[n] = 0x80;
+  dv.setUint32(len - 8, (n * 8) >>> 0, true); dv.setUint32(len - 4, Math.floor(n / 2 ** 29), true);
+  let a0 = 0x67452301, b0 = 0xefcdab89, c0 = 0x98badcfe, d0 = 0x10325476;
+  for (let off = 0; off < len; off += 64) {
+    let A = a0, B = b0, C = c0, D = d0;
+    for (let i = 0; i < 64; i++) {
+      let F, g;
+      if (i < 16) { F = (B & C) | (~B & D); g = i; } else if (i < 32) { F = (D & B) | (~D & C); g = (5 * i + 1) % 16; }
+      else if (i < 48) { F = B ^ C ^ D; g = (3 * i + 5) % 16; } else { F = C ^ (B | ~D); g = (7 * i) % 16; }
+      F = (F + A + K[i] + dv.getUint32(off + 4 * g, true)) >>> 0;
+      const r = s[(i >> 4) * 4 + (i % 4)];
+      A = D; D = C; C = B; B = (B + ((F << r) | (F >>> (32 - r)))) >>> 0;
+    }
+    a0 = (a0 + A) >>> 0; b0 = (b0 + B) >>> 0; c0 = (c0 + C) >>> 0; d0 = (d0 + D) >>> 0;
+  }
+  const out = new Uint8Array(16), ov = new DataView(out.buffer);
+  [a0, b0, c0, d0].forEach((v, k) => ov.setUint32(4 * k, v, true));
+  return out;
+}
+// RC4, the cipher of revisions 2 and 3 and of crypt filter V2 (the same operation encrypts and decrypts).
+function rc4(key, data) {
+  const S = new Uint8Array(256);
+  for (let i = 0; i < 256; i++) S[i] = i;
+  for (let i = 0, j = 0; i < 256; i++) { j = (j + S[i] + key[i % key.length]) & 255; const t = S[i]; S[i] = S[j]; S[j] = t; }
+  const out = new Uint8Array(data.length);
+  for (let k = 0, i = 0, j = 0; k < data.length; k++) {
+    i = (i + 1) & 255; j = (j + S[i]) & 255; const t = S[i]; S[i] = S[j]; S[j] = t;
+    out[k] = data[k] ^ S[(S[i] + S[j]) & 255];
+  }
+  return out;
+}
+const PDF_PAD = new Uint8Array([0x28, 0xBF, 0x4E, 0x5E, 0x4E, 0x75, 0x8A, 0x41, 0x64, 0x00, 0x4E, 0x56, 0xFF, 0xFA, 0x01, 0x08, 0x2E, 0x2E, 0x00, 0xB6, 0xD0, 0x68, 0x3E, 0x80, 0x2F, 0x0C, 0xA9, 0xFE, 0x64, 0x53, 0x69, 0x7A]);
+// AES-CBC decryption. The data should end in PKCS#5 padding; when a writer got it wrong, Web Crypto refuses, and a
+// block that pads correctly is added after it (made by encrypting a padding block under the last block), so the
+// data comes back whole, its own last bytes included.
+// noPad: the data has no padding at all (the keys in /UE and /OE), so it is always read whole.
+async function aesCbcDecrypt(keyBytes, iv, data, { noPad = false } = {}) {
+  const ct = data.subarray(0, data.length - (data.length % 16));
+  if (!ct.length) return new Uint8Array(0);
+  const key = await crypto.subtle.importKey('raw', keyBytes, 'AES-CBC', false, ['encrypt', 'decrypt']);
+  try { if (!noPad) return new Uint8Array(await crypto.subtle.decrypt({ name: 'AES-CBC', iv }, key, ct)); }
+  catch { /* padding that is not PKCS#5: read whole below */ }
+  {
+    const extra = new Uint8Array(await crypto.subtle.encrypt({ name: 'AES-CBC', iv: ct.subarray(ct.length - 16) }, key, new Uint8Array(16).fill(16))).subarray(0, 16);
+    return new Uint8Array(await crypto.subtle.decrypt({ name: 'AES-CBC', iv }, key, catBytes(ct, extra)));
+  }
+}
+// A password as the handler takes it: up to 127 bytes of UTF-8 for revisions 5 and 6, and the single bytes of
+// PDFDocEncoding (Latin-1 here) for the older ones, padded to 32 with the standard padding.
+const pwUtf8 = (pw, norm = true) => new TextEncoder().encode(norm ? pw.normalize('NFKC') : pw).slice(0, 127);
+const pwPadded = pw => { const b = [...pw].map(c => c.charCodeAt(0) & 255).slice(0, 32); return catBytes(Uint8Array.from(b), PDF_PAD.subarray(0, 32 - b.length)); };
+
+// The encryption a parsed PDF declares: null when it has none, { unsupported } when it is not the standard handler.
+function pdfCryptOf(ctx) {
+  const enc = ctx.lookup(ctx.trailerInfo.Encrypt);
+  if (!(enc instanceof PDFDict)) return null;
+  const get = (d, k) => d?.lookup(PDFName.of(k));
+  const num = (d, k) => { const v = get(d, k); return v instanceof PDFNumber ? v.asNumber() : undefined; };
+  const bytes = (d, k) => { const v = get(d, k); return v instanceof PDFString || v instanceof PDFHexString ? v.asBytes() : new Uint8Array(0); };
+  const name = (d, k) => { const v = get(d, k); return v instanceof PDFName ? v.decodeText() : null; };
+  if (name(enc, 'Filter') !== 'Standard') return { unsupported: name(enc, 'Filter') || 'unknown' };
+  const V = num(enc, 'V') ?? 0, R = num(enc, 'R') ?? 2, P = (num(enc, 'P') ?? -1) | 0;
+  let stm = 'RC4', str = 'RC4', keyLen = V === 1 || R === 2 ? 5 : Math.min(16, Math.max(5, (num(enc, 'Length') ?? 40) / 8));
+  if (V >= 4) {
+    const cf = get(enc, 'CF');
+    const method = n => { if (!n || n === 'Identity') return 'none'; const m = name(cf instanceof PDFDict ? get(cf, n) : null, 'CFM'); return m === 'AESV2' ? 'AES128' : m === 'AESV3' ? 'AES256' : m === 'V2' ? 'RC4' : m === 'None' ? 'none' : 'unknown'; };
+    stm = method(name(enc, 'StmF')); str = method(name(enc, 'StrF'));
+    keyLen = V === 5 ? 32 : 16;
+    if (V === 4) { const l = num(cf instanceof PDFDict ? get(cf, name(enc, 'StmF') || '') : null, 'Length'); if (l) keyLen = l > 32 ? l / 8 : l; }
+  }
+  if ([stm, str].includes('unknown') || ![2, 3, 4, 5, 6].includes(R)) return { unsupported: `revision ${R}` };
+  const id = ctx.lookup(ctx.trailerInfo.ID), id0 = id instanceof PDFArray && id.size() ? id.lookup(0) : null;
+  const em = get(enc, 'EncryptMetadata');
+  return { enc, idArray: id, V, R, P, stm, str, keyLen, O: bytes(enc, 'O'), U: bytes(enc, 'U'), OE: bytes(enc, 'OE'), UE: bytes(enc, 'UE'),
+    id0: id0 instanceof PDFString || id0 instanceof PDFHexString ? id0.asBytes() : new Uint8Array(0), encryptMetadata: !(em && String(em) === 'false') };
+}
+// The file key from a password, tried as the open (user) password and then as the permissions (owner) one; null when
+// it is neither. ISO 32000-2, algorithms 2, 2.A, 6, 7, 11 and 12; revision 5 is Adobe's interim AES-256.
+async function pdfFileKey(c, pw, norm = true) {
+  if (c.R >= 5) {
+    const p = pwUtf8(pw, norm), U = c.U.subarray(0, 48), hash = (salt, udata) => (c.R === 6 ? hash2B(p, salt, udata) : sha('SHA-256', catBytes(p, salt, udata)));
+    const eq = (a, b) => a.length === b.length && a.every((v, i) => v === b[i]);
+    const zero = new Uint8Array(16);
+    if (c.U.length >= 48 && eq(await hash(c.U.subarray(32, 40), new Uint8Array(0)), c.U.subarray(0, 32)) && c.UE.length >= 32)
+      return (await aesCbcDecrypt(await hash(c.U.subarray(40, 48), new Uint8Array(0)), zero, c.UE.subarray(0, 32), { noPad: true })).subarray(0, 32);
+    if (c.O.length >= 48 && eq(await hash(c.O.subarray(32, 40), U), c.O.subarray(0, 32)) && c.OE.length >= 32)
+      return (await aesCbcDecrypt(await hash(c.O.subarray(40, 48), U), zero, c.OE.subarray(0, 32), { noPad: true })).subarray(0, 32);
+    return null;
+  }
+  const n = c.keyLen;
+  const keyFor = padded => {
+    const P = new Uint8Array(new Int32Array([c.P]).buffer);
+    let h = md5(catBytes(padded, c.O.subarray(0, 32), P, c.id0, c.R >= 4 && !c.encryptMetadata ? new Uint8Array([255, 255, 255, 255]) : new Uint8Array(0)));
+    if (c.R >= 3) for (let i = 0; i < 50; i++) h = md5(h.subarray(0, n));
+    return h.slice(0, n);
+  };
+  const isUser = key => {
+    if (c.R === 2) { const u = rc4(key, PDF_PAD); return u.every((v, i) => v === c.U[i]); }
+    let x = rc4(key, md5(catBytes(PDF_PAD, c.id0)));
+    for (let i = 1; i <= 19; i++) x = rc4(key.map(b => b ^ i), x);
+    return x.every((v, i) => v === c.U[i]);
+  };
+  let key = keyFor(pwPadded(pw));
+  if (isUser(key)) return key;
+  // as the owner password: it encrypts the user password into /O
+  let h = md5(pwPadded(pw));
+  if (c.R >= 3) for (let i = 0; i < 50; i++) h = md5(h);
+  const ok = h.slice(0, n);
+  let user = c.O.subarray(0, 32);
+  if (c.R === 2) user = rc4(ok, user); else for (let i = 19; i >= 0; i--) user = rc4(ok.map(b => b ^ i), user);
+  key = keyFor(user);
+  return isUser(key) ? key : null;
+}
+// The key one object's strings and streams are encrypted with: the file key itself for AES-256, otherwise the file
+// key with the object's number and generation (and "sAlT" for AES) hashed together.
+function pdfObjectKey(c, ref, aes) {
+  if (c.R >= 5) return c.key;
+  const o = ref.objectNumber, g = ref.generationNumber;
+  const salt = aes ? new Uint8Array([0x73, 0x41, 0x6C, 0x54]) : new Uint8Array(0);
+  return md5(catBytes(c.key, new Uint8Array([o & 255, (o >> 8) & 255, (o >> 16) & 255, g & 255, (g >> 8) & 255]), salt)).slice(0, Math.min(c.key.length + 5, 16));
+}
+async function pdfDecryptBytes(c, method, ref, data) {
+  if (method === 'none') return data;
+  if (method === 'RC4') return rc4(pdfObjectKey(c, ref, false), data);
+  if (data.length < 16) return new Uint8Array(0);
+  return aesCbcDecrypt(method === 'AES256' ? c.key : pdfObjectKey(c, ref, true), data.subarray(0, 16), data.subarray(16));
+}
+async function pdfEncryptBytes(c, method, ref, data) {
+  if (method === 'none') return data;
+  if (method === 'RC4') return rc4(pdfObjectKey(c, ref, false), data);
+  const iv = crypto.getRandomValues(new Uint8Array(16));
+  return catBytes(iv, await aesCbc(method === 'AES256' ? c.key : pdfObjectKey(c, ref, true), iv, data));
+}
+// A stream its own crypt filter leaves as it is (/Filter /Crypt with /Name /Identity), or metadata left in the clear.
+function pdfStreamClear(c, dict) {
+  const f = dict.lookup(PDFName.of('Filter')), filters = f instanceof PDFArray ? f.asArray() : f ? [f] : [];
+  if (filters.some(x => x === PDFName.of('Crypt'))) return true;
+  return !c.encryptMetadata && dict.lookup(PDFName.of('Type')) === PDFName.of('Metadata');
+}
+async function pdfCryptStrings(c, o, ref, fn, depth = 0) {
+  if (depth > 64) throw new UserError('This PDF nests its objects too deeply to be read.');
+  if (o instanceof PDFString || o instanceof PDFHexString) return PDFHexString.of(hexOfBytes(await fn(c, c.str, ref, o.asBytes())));
+  if (o instanceof PDFArray) { for (let i = 0; i < o.size(); i++) o.set(i, await pdfCryptStrings(c, o.get(i), ref, fn, depth + 1)); return o; }
+  if (o instanceof PDFDict) {
+    // a signature's /Contents is never encrypted (ISO 32000-2, 7.6.2)
+    const sig = o.get(PDFName.of('Type')) === PDFName.of('Sig') || o.get(PDFName.of('ByteRange')) instanceof PDFArray;
+    for (const [k, v] of o.entries()) if (!(sig && k === PDFName.of('Contents'))) o.set(k, await pdfCryptStrings(c, v, ref, fn, depth + 1));
+    return o;
+  }
+  return o;
+}
+
+// pdf-lib's parse of an encrypted file, done twice. The first pass reads the trailer and the /Encrypt dictionary and
+// sets the object streams aside (their contents are encrypted, and pdf-lib would try to read them); once the key is
+// known they are decrypted, and the second pass reads them like any other. Which objects stood in the file on their
+// own is noted, since only those are encrypted (an object stream's objects are not, its stream is): their strings
+// and streams are decrypted after, in place.
+async function pdfParseRaw(bytes, plainObjStms) {
+  const { PDFParser, PDFRawStream } = window.PDFLib;
+  const parser = PDFParser.forBytesWithOptions(bytes, 50, false, false);   // (yields every 50 objects, as pdf-lib does)
+  const objstms = [], own = new Set();
+  let cur = null, depth = 0, mode = 'own';
+  const header = parser.parseIndirectObjectHeader.bind(parser), parseObject = parser.parseObject.bind(parser);
+  parser.parseIndirectObjectHeader = () => (cur = header());
+  parser.parseObject = () => {
+    depth++;
+    try {
+      const o = parseObject();   // (nested objects come back through this same function, one level deeper)
+      if (depth !== 1 || !cur) return o;
+      const ref = cur; cur = null; mode = 'own';
+      if (o instanceof PDFRawStream && o.dict.lookup(PDFName.of('Type')) === PDFName.of('ObjStm')) {
+        mode = 'objstm';
+        if (!plainObjStms) { objstms.push({ ref, stream: o }); return PDFDict.withContext(parser.context); }
+        const plain = plainObjStms.get(ref.tag);
+        return plain ? PDFRawStream.of(o.dict, plain) : PDFDict.withContext(parser.context);
+      }
+      return o;
+    } finally { depth--; }
+  };
+  const assign = parser.context.assign.bind(parser.context);
+  parser.context.assign = (ref, obj) => { if (mode === 'own') own.add(ref.tag); else own.delete(ref.tag); assign(ref, obj); };
+  const ctx = await parser.parseDocument();
+  return { ctx, objstms, own };
+}
+// A decrypted pdf-lib document of an encrypted PDF, and what it takes to encrypt it again; throws a UserError when
+// the handler or its version is not one Inkwell reads, or no password it has opens it.
+async function pdfCryptInspect(bytes) {
+  const first = await pdfParseRaw(bytes, null);
+  const c = pdfCryptOf(first.ctx);
+  // (pdf-lib said encrypted, so a file whose /Encrypt cannot be found here is not one to read half of)
+  if (!c) throw new UserError('Inkwell could not read how this PDF is encrypted.');
+  if (c.unsupported) throw new UserError(`This PDF is protected in a way Inkwell can show but not change (${c.unsupported}).`);
+  c.first = first;
+  return c;
+}
+async function pdfDecrypt(bytes, passwords, c = null) {
+  c ??= await pdfCryptInspect(bytes);
+  const first = c.first;
+  for (const pw of ['', ...passwords]) { c.key = await pdfFileKey(c, pw) || (c.R >= 5 ? await pdfFileKey(c, pw, false) : null); if (c.key) break; }
+  if (!c.key) throw new UserError('This PDF needs its password before it can be changed. Open it again and type the password.');
+  const plain = new Map();
+  for (const { ref, stream } of first.objstms) plain.set(ref.tag, pdfStreamClear(c, stream.dict) ? stream.contents : await pdfDecryptBytes(c, c.stm, ref, stream.contents));
+  const { ctx, own } = await pdfParseRaw(bytes, plain);
+  const encRef = ctx.trailerInfo.Encrypt;
+  for (const [ref, o] of ctx.enumerateIndirectObjects()) {
+    if (!own.has(ref.tag) || (encRef instanceof PDFRef && ref.tag === encRef.tag)) continue;
+    if (o instanceof window.PDFLib.PDFRawStream) {
+      if (o.dict.lookup(PDFName.of('Type')) === PDFName.of('XRef')) continue;
+      const clear = pdfStreamClear(c, o.dict);
+      await pdfCryptStrings(c, o.dict, ref, pdfDecryptBytes);
+      if (!clear) ctx.assign(ref, window.PDFLib.PDFRawStream.of(o.dict, await pdfDecryptBytes(c, c.stm, ref, o.contents)));
+    } else if (o instanceof PDFDict || o instanceof PDFArray) await pdfCryptStrings(c, o, ref, pdfDecryptBytes);
+    else if (o instanceof PDFString || o instanceof PDFHexString) ctx.assign(ref, await pdfCryptStrings(c, o, ref, pdfDecryptBytes));
+  }
+  // the decrypted document has no /Encrypt: what is saved from it is not encrypted unless pdfReencrypt does it
+  c.encDict = first.ctx.lookup(first.ctx.trailerInfo.Encrypt); c.encCtx = first.ctx; c.passwords = passwords; delete c.first;
+  if (encRef instanceof PDFRef) ctx.delete(encRef);
+  delete ctx.trailerInfo.Encrypt;
+  return { doc: new PDFDocument(ctx, false, false), crypt: c };
+}
+// A copy of a pdf-lib object for another document's context (the /Encrypt dictionary and the /ID array).
+function pdfCopyObject(o, ctx, from, depth = 0) {
+  if (depth > 16) throw new UserError('This PDF’s encryption dictionary nests too deeply.');
+  if (o instanceof PDFRef) return pdfCopyObject(from.lookup(o), ctx, from, depth + 1);   // (written directly, as its value)
+  if (o instanceof PDFDict) { const d = ctx.obj({}); for (const [k, v] of o.entries()) d.set(k, pdfCopyObject(v, ctx, from, depth + 1)); return d; }
+  if (o instanceof PDFArray) { const a = ctx.obj([]); for (let i = 0; i < o.size(); i++) a.push(pdfCopyObject(o.get(i), ctx, from, depth + 1)); return a; }
+  if (o instanceof PDFString || o instanceof PDFHexString) return PDFHexString.of(hexOfBytes(o.asBytes()));
+  return o;
+}
+// The saved document encrypted again as the original was: the same file key, the same /Encrypt dictionary (so its
+// passwords and permissions stand as they were) and the same /ID, which the key depends on.
+async function pdfReencrypt(bytes, c) {
+  const doc = await PDFDocument.load(bytes, { updateMetadata: false }), ctx = doc.context;
+  for (const [ref, o] of ctx.enumerateIndirectObjects()) {
+    if (o instanceof window.PDFLib.PDFRawStream) {
+      const t = o.dict.lookup(PDFName.of('Type'));
+      if (t === PDFName.of('XRef') || t === PDFName.of('ObjStm')) { ctx.delete(ref); continue; }   // written again on save
+      const clear = pdfStreamClear(c, o.dict);
+      await pdfCryptStrings(c, o.dict, ref, pdfEncryptBytes);
+      if (!clear) ctx.assign(ref, window.PDFLib.PDFRawStream.of(o.dict, await pdfEncryptBytes(c, c.stm, ref, o.contents)));
+    } else if (o instanceof PDFDict || o instanceof PDFArray) await pdfCryptStrings(c, o, ref, pdfEncryptBytes);
+    else if (o instanceof PDFString || o instanceof PDFHexString) ctx.assign(ref, await pdfCryptStrings(c, o, ref, pdfEncryptBytes));
+  }
+  ctx.trailerInfo.Encrypt = ctx.register(pdfCopyObject(c.encDict, ctx, c.encCtx));
+  if (c.idArray instanceof PDFArray) ctx.trailerInfo.ID = pdfCopyObject(c.idArray, ctx, c.encCtx);
+  const out = await doc.save({ useObjectStreams: false, updateFieldAppearances: false });
+  // read back before it replaces the original: it must open with the same passwords, all its pages there
+  const back = await pdfDecrypt(out, c.passwords || []).catch(() => null);
+  if (!back || back.doc.getPageCount() !== doc.getPageCount()) throw new UserError('Inkwell could not save this encrypted PDF with its protection, so nothing was saved.');
+  return out;
+}
+// Before the first change to a document whose permissions forbid changes (or, for a translated copy, copying its
+// text): the person is asked once for that open document. Cancel leaves everything as it was.
+class Declined extends UserError { constructor() { super(''); } }
+// P: the permissions the file's /Encrypt gives (bit 4 changes, bit 5 copying text), as decryption will use them.
+async function mayRewrite(doc, P, { copy = false } = {}) {
+  if (!doc || doc.rewriteOk) return;
+  if ((P & 8) && (!copy || (P & 16))) return;
+  const v = await dialog({
+    title: 'Change this PDF?', size: '',
+    body: h('p', { text: `The author of this PDF marked it “no changes”. It opens ${doc.password ? 'with the password you typed' : 'without a password'}, so Inkwell can work on it — continue only if it’s yours or you have permission to change it.` }),
+    buttons: [{ label: 'Cancel', value: null }, { label: 'It’s mine, continue', value: 'ok', primary: true }],
+  });
+  if (v !== 'ok') throw new Declined();
+  doc.rewriteOk = true;
+}
+// pdf-lib's document for document d's bytes (its own, or with form entries filled in): decrypted, once the person
+// agrees, when the file is encrypted.
+async function libLoad(d, bytes, opts = {}) {
+  const doc = S.docs[d];   // (taken now: another file may be opened while this one is read)
+  try { return await PDFDocument.load(bytes, { updateMetadata: false }); }
+  catch (e) { if (!/encrypt/i.test(e?.message || '')) throw e; }
+  const c = await pdfCryptInspect(bytes);
+  await mayRewrite(doc, c.P, opts);
+  const { doc: lib, crypt } = await pdfDecrypt(bytes, doc?.password ? [doc.password] : [], c);
+  if (crypt && doc) doc.crypt = crypt;
+  return lib;
+}
 async function protectPdf() {
   if (!S.pages.length) return;
   const pw = h('input', { class: 'field-input', type: 'password', autocomplete: 'new-password' }), pw2 = h('input', { class: 'field-input', type: 'password', autocomplete: 'new-password' });
@@ -4941,8 +5235,8 @@ async function protectPdf() {
   const allow = restrict.checked ? { print: aPrint.checked, copy: aCopy.checked, change: aChange.checked, comment: aComment.checked } : { print: true, copy: true, change: true, comment: true };
   const owner = restrict.checked ? opw.value : hexOfBytes(crypto.getRandomValues(new Uint8Array(24)));
   setBusy(true, 'Encrypting…');
-  try { await offerFile(await encryptPdf(await buildPdf(), { user: pw.value, owner, allow }), baseName() + '-protected.pdf', 'application/pdf'); }
-  catch (e) { console.error(e); toast(`Couldn't protect the document. ${e?.message || ''}`, 'error'); }
+  try { await offerFile(await encryptPdf(await buildPdf({ forLib: true }), { user: pw.value, owner, allow }), baseName() + '-protected.pdf', 'application/pdf'); }
+  catch (e) { console.error(e); if (!(e instanceof Declined)) toast(`Couldn't protect the document. ${e?.message || ''}`, 'error'); }
   finally { setBusy(false); }
 }
 
@@ -4985,11 +5279,11 @@ async function compressPdf() {
   if (v !== 'ok') return;
   setBusy(true, 'Making the file smaller…');
   try {
-    const before = await buildPdf(), out = await shrinkPdf(before, { maxPx: +level.value, q: { 2400: 0.85, 1600: 0.75, 1000: 0.62 }[level.value] });
+    const before = await buildPdf({ forLib: true }), out = await shrinkPdf(before, { maxPx: +level.value, q: { 2400: 0.85, 1600: 0.75, 1000: 0.62 }[level.value] });
     if (out.length >= before.length * 0.95) { toast(`This file is already about as small as it gets (${fmtSize(before.length)}).`); return; }
     await offerFile(out, baseName() + '-smaller.pdf', 'application/pdf');
     toast(`The smaller copy is ${fmtSize(out.length)}, down from ${fmtSize(before.length)}.`);
-  } catch (e) { console.error(e); toast(`Couldn't make the file smaller. ${e?.message || ''}`, 'error'); }
+  } catch (e) { console.error(e); if (!(e instanceof Declined)) toast(`Couldn't make the file smaller. ${e?.message || ''}`, 'error'); }
   finally { setBusy(false); }
 }
 
@@ -5091,7 +5385,7 @@ async function accessibilityCheck() {
   setBusy(true, 'Checking the document…');
   let rows = [];
   try {
-    const doc = await PDFDocument.load(await buildPdf(), { updateMetadata: false }), cat = doc.catalog, pdf = S.docs[0].pdf;
+    const doc = await PDFDocument.load(await buildPdf({ forLib: true }), { updateMetadata: false }), cat = doc.catalog, pdf = S.docs[0].pdf;
     const title = doc.getTitle() || '', lang = cat.lookup(PDFName.of('Lang')), vp = cat.lookupMaybe(PDFName.of('ViewerPreferences'), PDFDict);
     const shows = vp?.lookup(PDFName.of('DisplayDocTitle'))?.asBoolean?.() === true || !!S.meta?.showTitle;
     const mark = cat.lookupMaybe(PDFName.of('MarkInfo'), PDFDict)?.lookup(PDFName.of('Marked'))?.asBoolean?.() === true, tree = !!cat.get(PDFName.of('StructTreeRoot'));
@@ -5110,7 +5404,7 @@ async function accessibilityCheck() {
       [untitled ? 'warn' : 'ok', 'Form field descriptions', !fields.length ? 'There are no form fields.' : untitled ? `${untitled} of ${fields.length} fields have no description for screen readers.` : 'Every field has a description.', null],
       [unordered ? 'warn' : 'ok', 'Tab order', !withAnnots.length ? 'No links, fields or comments to move between.' : unordered ? 'Tab moves between links and fields in no set order.' : 'Tab follows the document’s structure.', unordered ? ['Use the structure order', async () => { await ensureMeta(); S.meta = { ...S.meta, tabOrder: true }; markDirty(); }] : null],
     ];
-  } catch (e) { console.error(e); toast(`Couldn't check the document. ${e?.message || ''}`, 'error'); return; }
+  } catch (e) { console.error(e); if (!(e instanceof Declined)) toast(`Couldn't check the document. ${e?.message || ''}`, 'error'); return; }
   finally { setBusy(false); }
   const sym = { ok: '✓', warn: '!', bad: '✕' }, label = { ok: 'Passed', warn: 'Worth a look', bad: 'Needs fixing' };
   const list = h('ul', { class: 'tool-list' }, ...rows.map(([st, name, detail, fix]) => h('li', {},
@@ -5494,6 +5788,7 @@ const TR_STOPWORDS = {
   id: 'dan yang di ini itu dengan untuk tidak dari dalam akan pada juga ke adalah',
   vi: 'và của là có không được trong cho những một các với này đã người',
   ca: 'el la de que els les amb per una són del al però més és',
+  sq: 'të në dhe për që një nga është janë nuk ose por edhe kjo ky si me më do se ka',
 };
 const TR_STOPSETS = { ...STOPSETS, ...Object.fromEntries(Object.entries(TR_STOPWORDS).map(([k, v]) => [k, new Set(v.split(' '))])) };
 // Characters written differently in traditional and simplified Chinese.
@@ -6035,6 +6330,12 @@ function trBlocks(items, gfx) {
       if (L.line.tabular && C.line.tabular) return false;
       if (between(Math.min(B.u0, C.u0), Math.max(B.u1, C.u1), C.v + 0.6 * C.s, L.v - 0.3 * B.s)) return false;
       if (B.lines.length === 1 && look(L) !== look(C)) return false;   // a heading, then the text under it
+      // a line alone above lines set closer together, or a size apart from them, is a heading or label of its own
+      if (B.lines.length === 1) {
+        if (Math.abs(C.s - B.s) > 0.05 * B.s) return false;
+        const below = chunks.find(o => o.line !== C.line && o.v < C.v && C.v - o.v < 2.3 * C.s && Math.abs(o.s - C.s) < 0.05 * C.s && Math.min(o.u1, C.u1) > Math.max(o.u0, C.u0));
+        if (below && d > 1.25 * (C.v - below.v)) return false;
+      }
       // The line above ended early: the next line's first word would have fitted after it, so it ended a paragraph
       // (or an item, or a cell). Centred lines end where they like.
       if (!(centred && Math.abs(C.u0 - L.u0) > B.s)) {
@@ -6687,6 +6988,8 @@ function trGutter(items, crop) {
   if (!best) return null;
   const L = its.filter(it => it.x + it.w <= best[0] + 1), R = its.filter(it => it.x >= best[1] - 1);
   if (L.length <= 0.3 * its.length || R.length <= 0.3 * its.length) return null;
+  // (a column of page numbers, as in a table of contents, is no column of text)
+  if (R.filter(it => /^\s*([0-9]{1,4}|[ivxlcdm]{1,7})\s*$/i.test(it.str)).length > 0.6 * R.length) return null;
   // The columns run from the higher of the two columns' first full lines to the lower of their last ones; above and
   // below that (a title, names set apart on one line) lines are whole.
   const long = (side, w) => { const rows = new Map(); for (const it of side) { const k = Math.round(it.y / 2); rows.set(k, (rows.get(k) || 0) + it.w); } return [...rows].filter(([, sum]) => sum >= 0.5 * w).map(([k]) => k * 2); };
@@ -6757,8 +7060,10 @@ function trFurniture(pages) {
     const L = p.lines, H = p.crop.y1 - p.crop.y0;
     if (L.length < 2) continue;
     const [a, b] = [L[0], L[1]], [z, y] = [L.at(-1), L.at(-2)];
-    if (a.y > p.crop.y1 - 0.15 * H && a.y - b.y > 2.2 * a.size) cand.push({ p, line: a, top: true });
-    if (z.y < p.crop.y0 + 0.12 * H && y.y - z.y > 2.2 * z.size) cand.push({ p, line: z, top: false });
+    // (a page number alone may sit closer to the text, as Word's footers do)
+    const apart = l => (/^([\divxlc]{1,6})$/i.test(l.text.trim()) ? 1.5 : 2.2) * l.size;
+    if (a.y > p.crop.y1 - 0.15 * H && a.y - b.y > apart(a)) cand.push({ p, line: a, top: true });
+    if (z.y < p.crop.y0 + 0.12 * H && y.y - z.y > apart(z)) cand.push({ p, line: z, top: false });
   }
   const key = c => c.line.text.replace(/\d+/g, '#').replace(/\s+/g, ' ');
   for (const c of cand) {
@@ -6831,6 +7136,30 @@ function trBands(p, body) {
     // (it starts at a column's left edge: a fraction's bar low on a page is set in)
     const atEdge = p.cols.some(c => Math.abs(r.x0 - c.x0) < 3);
     if (atEdge && r.x1 - r.x0 < 0.45 * (p.cols.at(-1).x1 - p.cols[0].x0) && r.y0 < p.crop.y0 + 0.4 * (p.crop.y1 - p.crop.y0) && under.length && under.every(l => l.y < r.y0)) { p.footRule = r; taken.add(r); under.forEach(l => { l.footnote = true; }); }
+  }
+  // A table of contents: lines that end in a page number at a common right edge, set apart from their entry by a gap
+  // or by dot leaders. It is read as a table (trTableCells): each entry translated in its place and wrapping there,
+  // its number kept at the right, the leaders drawn again between them (trTocLeaders).
+  const pageNo = l => { const its = l.items.filter(it => it.str.trim()), last = its.at(-1); if (!last || its.length < 2) return null;
+    const m = /(?:^|[\s.…]{2,})([0-9]{1,4}|[ivxlcdm]{1,7})\s*$/i.exec(last.str); if (!m) return null;
+    const before = its.at(-2), gap = last.x + last.w * (1 - m[1].length / last.str.length) - (before.x + before.w);
+    const leader = /[.…]{3,}/.test(last.str) || /^[.…\s]{3,}$/.test(before.str);
+    return gap > 1.5 * l.size || leader ? { left: last.x + last.w * (1 - m[1].length / last.str.length), right: last.x + last.w, leader } : null; };
+  // (the numbers line up on their right edge, or on their left one when the tab stop is a left one)
+  const sameStop = (a, b) => { const p = pageNo(a), q = pageNo(b); return Math.abs(p.right - q.right) < 3 || Math.abs(p.left - q.left) < 3; };
+  const tocs = body.filter(l => !used.has(l) && !l.footnote && pageNo(l)).sort((a, b) => b.y - a.y);
+  for (let k = 0; k < tocs.length;) {
+    let j = k;
+    while (j + 1 < tocs.length && tocs[j].y - tocs[j + 1].y < 3 * tocs[j].size && sameStop(tocs[j], tocs[j + 1])) j++;
+    if (j - k + 1 >= 4) {
+      const top = tocs[k].y, bottom = tocs[j].y, x0 = Math.min(...tocs.slice(k, j + 1).map(l => l.x0)) - 2, right = Math.max(...tocs.slice(k, j + 1).map(l => pageNo(l).right)) + 2;
+      // (and the lines among them without a number: the first lines of entries that wrap)
+      const lines = body.filter(l => !used.has(l) && !l.footnote && l.y <= top + 0.5 && l.y >= bottom - 0.5 && l.x0 >= x0 && l.x1 <= right), its = lines.flatMap(l => l.items.filter(it => it.str.trim()));
+      lines.forEach(l => used.add(l));
+      bands.push({ kind: 'table', toc: true, leaders: lines.some(l => pageNo(l)?.leader), lines,
+        box: [Math.min(...its.map(it => it.x)) - 1, Math.min(...its.map(it => it.y - 0.35 * it.size)), Math.max(...its.map(it => it.x + it.w)) + 1, Math.max(...its.map(it => it.y + 0.95 * it.size))] });
+    }
+    k = j + 1;
   }
   // display equations: lines mostly of mathematics, not at the start of the text's lines, and their neighbours
   // (at least one glyph in a math font: a line of digits, like the year a reference ends with, is text)
@@ -6920,8 +7249,10 @@ function trParagraphs(p, lines, col) {
       const prev = cur.lines.at(-1), d = prev.y - L.y, pitch = cur.lines.length > 1 ? cur.pitch : null;
       const full = prev.x1 >= Math.max(cur.x1 ?? 0, right(i - 1)) - 1.0 * prev.size;
       const centred = cur.lines.length >= 1 && Math.abs((prev.x0 + prev.x1) / 2 - (L.x0 + L.x1) / 2) < 2 && L.x0 > col.x0 + 2 * L.size && prev.x0 > col.x0 + 2 * prev.size;
-      if (Math.abs(L.size - prev.size) > 0.08 * prev.size) join = false;
+      if (Math.abs(L.size - prev.size) > 0.05 * prev.size) join = false;
       else if (d < 0.7 * L.size || d > (pitch ? pitch * 1.15 : 1.6 * L.size)) join = false;
+      // (a line alone, further above than the lines after it are apart, is a heading or a label of its own)
+      else if (!pitch && lines[i + 1] && Math.abs(lines[i + 1].size - L.size) < 0.05 * L.size && L.y - lines[i + 1].y > 0.7 * L.size && d > 1.25 * (L.y - lines[i + 1].y)) join = false;
       else if (startsLabel(L)) join = false;
       else if (wholeLook(prev) && wholeLook(prev) !== wholeLook(L) && cur.lines.length <= 2 && trBold(prev.items[0])) join = false;
       else if (p.gfx.some(g => g.y1 - g.y0 <= 1.6 && g.y0 < prev.y - 0.25 * prev.size && g.y0 > L.y + 0.8 * L.size && g.x0 < L.x1 && g.x1 > L.x0)) join = false;
@@ -7045,7 +7376,9 @@ function trParaParts(q) {
       const it = its[i];
       // (a glyph of no width drawn over the next one, like the stroke of ≠, starts a formula too)
       const overlay = !!it.str.trim() && it.w < 0.5 && !!its[i + 1] && Math.abs(its[i + 1].x - it.x) < 1.5;
-      if (((it.cls === 'math' || it.cls === 'mono') && it.str.trim()) || overlay) {
+      // (and so does small text raised or lowered off the line, such as a citation set as a superscript: it stays as drawn)
+      const raised = !!it.str.trim() && it.cls === 'text' && it.size < 0.85 * line.size && Math.abs(it.y - line.y) > 0.12 * line.size;
+      if (((it.cls === 'math' || it.cls === 'mono') && it.str.trim()) || overlay || raised) {
         // a glyph drawn over the one before (the stroke of ≠, an accent) belongs with it, whatever its font
         const over = o => { const pr = its[its.indexOf(o) - 1]; return !!pr && !!o.str.trim() && (o.x < pr.x + pr.w - 0.2 || (pr.w < 0.5 && Math.abs(o.x - pr.x) < 1.5)); };
         const mono = it.cls === 'mono', part = o => o && (over(o) || (mono ? o.cls === 'mono' || (!o.str.trim() && its[its.indexOf(o) + 1]?.cls === 'mono')
@@ -7552,7 +7885,8 @@ function trSetLines(job, q, W) {
       }
       const last = k === lines.length - 1, start = q.dir === 'rtl' ? 'right' : 'left';
       const align = q.cssAlign === 'fill' ? (last ? start : 'fill') : q.cssAlign;
-      return { offset, w: W - offset, align, spans, atoms, links };
+      const end = Math.max(0, ...ln.frags.map(f => (f.rect.right - box.left) * px));   // where its words end
+      return { offset, w: W - offset, align, spans, atoms, links, end };
     }),
   };
 }
@@ -7761,6 +8095,21 @@ function trCharBoxes(it, chars) {
 // cell needs more lines than the original.
 // A ruled box (an algorithm, pseudocode) with words in it, not only formulas and code.
 const trHasProse = b => b.lines.some(l => l.items.filter(it => it.cls === 'text' && /\p{L}{2}/u.test(it.str)).map(it => it.str).join(' ').split(/\s+/).filter(w => /\p{L}{2}/u.test(w)).length >= 2);
+// A table of contents' dot leaders, drawn again from the end of the translated entry before them to the page number:
+// as many dots as fit, in the leaders' own font and size.
+function trTocLeader(job, q, els) {
+  const row = els.flatMap(b => b.rows || []).find(r => r.cells.includes(q));
+  const entry = row && [...row.cells].filter(c => c !== q && c.span[0] < q.lines[0].x0 && /\p{L}/u.test(c.lines[0].text)).sort((a, b) => b.x0 - a.x0)[0];
+  const from = entry?.set ? entry.x0 + (entry.set.lines[0]?.end ?? 0) + 0.3 * q.size : q.lines[0].x0, to = q.lines[0].x1;
+  const ft = q.fonts.get(q.look), probe = h('span', { text: '.'.repeat(20) });
+  trApplyFont(probe, ft); probe.style.fontSize = q.size + 'pt'; probe.style.whiteSpace = 'pre';
+  job.host.append(probe);
+  const dot = probe.getBoundingClientRect().width * 0.75 / 20;
+  probe.remove();
+  const n = dot > 0 ? Math.max(0, Math.floor((to - from) / dot) - 1) : 0;
+  q.x0 = to - n * dot - 0.5; q.x1 = to; q.align = 'right';
+  q.out = n ? [{ look: null, text: '.'.repeat(n) }] : [{ look: null, text: ' ' }];
+}
 // An algorithm's lines are cells of a table of one column: each keeps its indent and, when its translation is longer
 // than the box, wraps under itself with a hanging indent; the box grows by the lines added.
 function trTableCells(P, b, algo = false) {
@@ -7769,6 +8118,9 @@ function trTableCells(P, b, algo = false) {
   // columns: the chunks of all rows, overlapping ones merged (numbers set to the right start in different places)
   const cols = [];
   for (const c of chunks.flat().sort((x, y) => x.x0 - y.x0)) { const last = cols.at(-1); if (last && c.x0 < last.x1 - 0.5) last.x1 = Math.max(last.x1, c.x1); else cols.push({ x0: c.x0, x1: c.x1 }); }
+  // A wrapped entry in a table of contents: its first line has no page number, and its words go on in the next line,
+  // which has; the two are one cell, in the first line's row (merged below, once the rows are made).
+  const pageOnly = t => /^([0-9]{1,4}|[ivxlcdm]{1,7})$/i.test(t.trim());
   b.rows = lines.map((l, r) => {
     // a row runs from halfway to the row above to halfway to the row below, stopping short of a rule between them (a
     // stroked rule's box has no height: its line's width is allowed for)
@@ -7786,11 +8138,25 @@ function trTableCells(P, b, algo = false) {
       const centre = !right && same.length > 1 && same.every(o => Math.abs((o.x0 + o.x1) / 2 - (col.x0 + col.x1) / 2) < 1.2) && same.some(o => Math.abs(o.x0 - col.x0) > 1.2);
       const line = { y: l.y, size: l.size, items: c.items, x0: c.x0, x1: c.x1, text: c.text };
       if (algo) return { type: 'para', cell: true, algo: true, lines: [line], x0: c.x0, x1: b.box[2] - 1, size: l.size, pitch: lines[r + 1] ? Math.min(1.25 * l.size, l.y - lines[r + 1].y) : 1.2 * l.size, indent: 0, hang: true, hangW: 1.5 * l.size, label: null, align: 'left', base: l.y, col: b.col, span: [c.x0 - 1, b.box[2] - 0.5] };
-      const x0 = right || centre ? col.x0 : c.x0, x1 = right ? col.x1 : centre ? col.x1 : Math.max(col.x1, end);
-      return { type: 'para', cell: true, lines: [line], x0, x1, size: l.size, pitch: 1.2 * l.size, indent: 0, hang: false, label: null, align: right ? 'right' : centre ? 'center' : 'left', base: l.y, col: b.col, span: [Math.min(x0, c.x0) - 1, Math.max(x1, c.x1) + 0.5] };
+      // (a number set to the right has room to its left: in a stand-in font it may come out a little wider)
+      const x0 = right ? Math.min(col.x0, col.x1 - 1.5 * (col.x1 - col.x0) - l.size) : centre ? col.x0 : c.x0, x1 = right ? col.x1 : centre ? col.x1 : Math.max(col.x1, end);
+      // (in a table of contents, a run of dots between an entry and its page number is drawn again to fit: trTocLeader)
+      const leader = !!b.toc && /^[.…·\s]{3,}$/.test(c.text);
+      // (a cell of one word, such as a page number, never wraps: a stand-in font may set it a hair wider)
+      const one = !/\s/.test(c.text.trim());
+      return { type: 'para', cell: true, leader, lines: [line], x0, x1: leader ? c.x1 : x1 + (one && !right ? l.size : 0), size: l.size, pitch: 1.2 * l.size, indent: 0, hang: false, label: null, align: right ? 'right' : centre ? 'center' : 'left', base: l.y, col: b.col, span: [Math.min(x0, c.x0) - 1, Math.max(x1, c.x1) + 0.5] };
     });
     return { y0: down, y1: up, cells, grow: 0 };
   });
+  if (b.toc) for (let r = 0; r + 1 < b.rows.length; r++) {
+    const row = b.rows[r], next = b.rows[r + 1];
+    if (row.cells.some(c => pageOnly(c.lines[0].text))) continue;
+    const words = c => /\p{L}{2}/u.test(c.lines[0].text) && !c.leader;
+    const a = row.cells.filter(words).sort((x, y) => y.x1 - x.x1)[0], nb = next.cells.filter(words).sort((x, y) => x.x0 - y.x0)[0];
+    if (!a || !nb) continue;
+    a.lines.push(nb.lines[0]); a.x0 = Math.min(a.x0, nb.x0);
+    next.cells = next.cells.filter(c => c !== nb);
+  }
 }
 // A flowing page's elements, read once: its paragraphs and bands, its links, its tables' cells. The first column's
 // last paragraph and the second's first are joined when one runs on into the other.
@@ -7889,6 +8255,7 @@ async function trFlowPage(job, P) {
   const rtl = TR_RTL.has(job.to);
   for (const q of all) {
     await trFlowFonts(job, ctx, q);
+    if (q.leader) trTocLeader(job, q, els);
     const translated = words.includes(q);
     q.dir = translated ? (rtl ? 'rtl' : 'ltr') : 'ltr';
     const flip = q.dir === 'rtl';
@@ -8235,7 +8602,9 @@ async function trSaveCopy() {
     const to = tr.to;
     setBusy(true, 'Reading the document…');
     let bytes;
-    try { bytes = await buildPdf(); } finally { setBusy(false); }
+    try { bytes = await buildPdf({ forLib: true, copy: true }); }
+    catch (e) { if (!(e instanceof Declined)) toast(e instanceof UserError ? e.message : `Inkwell could not read this document. ${e?.message || ''}`.trim(), 'error'); return; }
+    finally { setBusy(false); }
     pdf = await pdfjsLib.getDocument({ data: bytes.slice(), isEvalSupported: false, enableXfa: false, ...PDFJS_ASSETS }).promise;
     let from = tr.from;
     if (from === 'auto') {
@@ -8250,7 +8619,7 @@ async function trSaveCopy() {
     if (ready !== 'ok') { if (ready === 'unsupported') toast(`Inkwell has no model to translate ${trName(from)} to ${trName(to)}.`, 'error'); return; }
     let lib;
     try { lib = await PDFDocument.load(bytes, { updateMetadata: false }); }
-    catch (e) { toast(/encrypt/i.test(e?.message || '') ? 'This PDF is encrypted, so Inkwell cannot write a translated copy of it.' : `Inkwell could not read this document. ${e?.message || ''}`.trim(), 'error'); return; }
+    catch (e) { toast(`Inkwell could not read this document. ${e?.message || ''}`.trim(), 'error'); return; }
     const blank = await trBlankFont();
     document.fonts.add(blank);
     job = { from, to, autoFrom: tr.from === 'auto', lib, stop: false, faces: new Map(), installed: new Map(), loaded: [blank], cover: new Map(), g: null, host: trMeasureHost(to),
@@ -8400,6 +8769,8 @@ async function trSetTitle(lib, title) {
 }
 async function trCopySummary(job, r, n) {
   const N = job.notes, notes = [];
+  const od = S.docs[0];
+  if (od?.crypt) notes.push(!(od.crypt.P & 8) ? 'The original’s “no changes” mark is not on the copy: it is a new document, not encrypted, so it can be changed.' : 'Unlike the original, the copy is not encrypted.');
   if (job.pagesOut && job.pagesOut !== n) notes.push(`${n} page${n === 1 ? '' : 's'} became ${job.pagesOut}: the translation takes ${job.pagesOut > n ? 'more' : 'less'} room at the same size.`);
   if (N.scans.length) notes.push(`Kept as they were, because their words are part of a picture (a scan): ${trPageList(N.scans)}.`);
   if (N.empty.length) notes.push(`No text to translate on ${trPageList(N.empty)}.`);

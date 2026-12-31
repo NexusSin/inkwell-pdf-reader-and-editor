@@ -11,7 +11,7 @@ the paid Acrobat Pro tools are out of scope; Inkwell has a few page tools of its
 | Reader | Inkwell | Notes |
 |---|---|---|
 | Open PDFs, drag and drop, "Open with", recent files | ✓ | Home screen with recent files in the desktop app; File > Open Recent |
-| Password-protected PDFs | ✓ | Asks for the password |
+| Password-protected PDFs | ✓ | Asks for the password. A PDF that opens but is marked “no changes” can be edited, saved and translated once you confirm it is yours; saving keeps its protection exactly |
 | Page thumbnails | ✓ | Also used to rotate, delete, reorder and insert pages |
 | Bookmarks pane | ✓ | Nested outline; a bookmark jumps to its page |
 | Attachments pane | ✓ | Document attachments and file-attachment comments; saved where you choose, never opened |

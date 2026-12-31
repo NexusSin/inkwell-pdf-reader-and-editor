@@ -1,6 +1,7 @@
 // Builds the PDFs the tests open (into test/e2e/fixtures, not committed): plain text pages, an outline,
 // an attachment, layers and existing comments, so each reader feature has something real to read.
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { PDFDocument, StandardFonts, rgb, PDFName, PDFString, PDFHexString, PDFArray, PDFNumber, TextRenderingMode,
@@ -168,6 +169,22 @@ export async function buildFixtures() {
   writeFileSync(join(dir, 'report.pdf'), await reportDoc());
   // a paper set with LaTeX (pdflatex's output, committed with its source in test/e2e/latex)
   writeFileSync(join(dir, 'latex-paper.pdf'), readFileSync(join(dir, '..', 'latex', 'paper.pdf')));
+  // encrypted with the standard security handler by qpdf: each revision, most marked "no changes" (as Word's export
+  // can do), one that needs a password to open, one that permits everything, and a French page for translated copies
+  const enc = (src, out, args) => execFileSync('qpdf', ['--allow-weak-crypto', ...args, '--', join(dir, src), join(dir, out)]);
+  enc('basic.pdf', 'enc-r2.pdf', ['--encrypt', '', 'owner-pw', '40', '--print=y', '--modify=n', '--extract=n', '--annotate=y']);
+  enc('basic.pdf', 'enc-r3.pdf', ['--encrypt', '', 'owner-pw', '128', '--use-aes=n', '--modify=none', '--extract=n']);
+  enc('basic.pdf', 'enc-r4.pdf', ['--object-streams=generate', '--encrypt', '', 'owner-pw', '128', '--use-aes=y', '--modify=none', '--extract=n']);
+  enc('basic.pdf', 'enc-r6.pdf', ['--encrypt', '', 'owner-pw', '256', '--modify=none', '--extract=n']);
+  enc('basic.pdf', 'enc-user.pdf', ['--encrypt', 'secret', 'owner-pw', '256', '--modify=none']);
+  enc('basic.pdf', 'enc-open.pdf', ['--encrypt', '', 'owner-pw', '128', '--use-aes=y']);
+  // (and one whose XMP metadata stays in the clear, /EncryptMetadata false)
+  const withXmp = await PDFDocument.load(readFileSync(join(dir, 'basic.pdf')));
+  const xmp = withXmp.context.stream('<?xpacket begin="" id="W5M0MpCehiHzreSzNTczkc9d"?><x:xmpmeta xmlns:x="adobe:ns:meta/"><rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#"><rdf:Description rdf:about="" xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:title>Clear metadata</dc:title></rdf:Description></rdf:RDF></x:xmpmeta><?xpacket end="w"?>', { Type: 'Metadata', Subtype: 'XML' });
+  withXmp.catalog.set(PDFName.of('Metadata'), withXmp.context.register(xmp));
+  writeFileSync(join(dir, 'xmp.pdf'), await withXmp.save({ useObjectStreams: false }));
+  enc('xmp.pdf', 'enc-meta.pdf', ['--encrypt', '', 'owner-pw', '256', '--modify=none', '--cleartext-metadata']);
+  enc('french.pdf', 'enc-french.pdf', ['--object-streams=generate', '--encrypt', '', 'owner-pw', '128', '--use-aes=y', '--modify=none', '--extract=n']);
 }
 
 // A page with one large photo-like picture (soft gradients with grain, stored losslessly), for Reduce file size.
