@@ -17,9 +17,9 @@ jobs:
   test:
     runs-on: ubuntu-latest
     env:
-      # The voice model, the translation engine and the French to English translation model the tests use come from
-      # Hugging Face and Mozilla. They are kept here between runs (npm ci empties node_modules, the default cache), so
-      # a run downloads them only when their pinned versions change. Every file is checked against its SHA-256 anyway.
+      # The translation engine, the translation models and the spelling dictionary the tests use come from Mozilla and
+      # the npm registry. They are kept here between runs (npm ci empties node_modules, the default cache), so a run
+      # downloads them only when their pinned versions change. Every file is checked against its SHA-256 anyway.
       INKWELL_MODEL_CACHE: ${{ github.workspace }}/.model-cache
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
@@ -30,7 +30,7 @@ jobs:
       - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
           path: .model-cache
-          key: models-${{ hashFiles('scripts/kokoro-model.mjs', 'scripts/translation.mjs', 'electron/translation-models.json') }}
+          key: models-${{ hashFiles('scripts/translation.mjs', 'electron/translation-models.json', 'electron/spell-dictionaries.json') }}
           restore-keys: models-
       - run: npm ci
       - name: Install qpdf and pdftotext (the tests check password-protected and translated copies with them)

@@ -1,8 +1,11 @@
 # Third-party notices
 
 Inkwell PDF is released under the MIT License (see `LICENSE`). It includes the software and fonts below, each
-under its own license. In the desktop app, the license texts named here travel inside `resources/app.asar`
-(under `src/vendor/`), and Electron's and Chromium's licenses sit next to the program file.
+under its own license. In the desktop app this file, `LICENSE` and the `licenses/` folder are installed next to the
+program, and the app shows this file under About Inkwell PDF, Open-source licences. The license texts of the
+components also travel inside `resources/app.asar` (under `src/vendor/`, next to the files they cover), and
+Electron's and Chromium's licenses sit next to the program file. License texts that no npm package carries are in
+`licenses/third-party/` (see its `README.md`).
 
 ## In every edition (the page in `src/`)
 
@@ -12,43 +15,51 @@ under its own license. In the desktop app, the license texts named here travel i
 | PDF.js CMaps | (with PDF.js) | BSD-3-Clause | 1990-2009 Adobe Systems Incorporated | `src/vendor/pdfjs/cmaps/LICENSE` |
 | PDF.js standard fonts: Foxit fonts | (with PDF.js) | BSD-3-Clause | 2014 PDFium Authors | `src/vendor/pdfjs/standard_fonts/LICENSE_FOXIT` |
 | PDF.js standard fonts: Liberation Sans | (with PDF.js) | SIL Open Font License 1.1 | 2010 Google Corporation; 2012 Red Hat, Inc. | `src/vendor/pdfjs/standard_fonts/LICENSE_LIBERATION` |
+| [OpenJPEG](https://github.com/uclouvain/openjpeg) (compiled into `pdf.worker.min.mjs`, for JPEG 2000 images) | as built into PDF.js 4.10.38 | BSD-2-Clause | Université catholique de Louvain (UCL), Belgium, and the OpenJPEG contributors | `src/vendor/pdfjs/LICENSE.openjpeg` |
 | [pdf-lib](https://github.com/Hopding/pdf-lib) | 1.17.1 | MIT | 2019 Andrew Dillon | `src/vendor/pdf-lib/LICENSE.md` |
-| pako (bundled in pdf-lib) | 1.0.11 | MIT and Zlib | 2014-2017 Vitaly Puzrin and Andrei Tuputcyn; zlib by Jean-loup Gailly and Mark Adler | [nodeca/pako](https://github.com/nodeca/pako/blob/1.0.11/LICENSE) |
-| @pdf-lib/standard-fonts (bundled in pdf-lib) | 1.0.0 | MIT | 2018 Andrew Dillon | [Hopding/standard-fonts](https://github.com/Hopding/standard-fonts) |
-| @pdf-lib/upng (bundled in pdf-lib) | 1.0.1 | MIT | 2017 Photopea | [Hopding/upng](https://github.com/Hopding/upng) |
-| tslib (bundled in pdf-lib) | 1.14.1 | 0BSD | Microsoft Corporation | [microsoft/tslib](https://github.com/microsoft/tslib) |
+| [pako](https://github.com/nodeca/pako) (bundled in pdf-lib) | 1.0.11 | MIT and Zlib | 2014-2017 Vitaly Puzrin and Andrei Tuputcyn; zlib by Jean-loup Gailly and Mark Adler | `src/vendor/pdf-lib/LICENSE.pako` |
+| [@pdf-lib/upng](https://github.com/Hopding/upng) (bundled in pdf-lib) | 1.0.1 | MIT | 2017 Photopea | `src/vendor/pdf-lib/LICENSE.upng` |
+| [@pdf-lib/standard-fonts](https://github.com/Hopding/standard-fonts) (bundled in pdf-lib), a fork of [chbrown/afm](https://github.com/chbrown/afm) (MIT, Christopher Brown) | 1.0.0 | MIT | 2018 Andrew Dillon; 2015-2018 Christopher Brown | `src/vendor/pdf-lib/LICENSE.standard-fonts.md` |
+| Adobe Core 14 AFM font metrics (the data in @pdf-lib/standard-fonts) | Core 14 AFM files | Adobe's AFM terms (use, copy and distribute for any purpose, notices kept) | 1985-1997 Adobe Systems Incorporated | `src/vendor/pdf-lib/MustRead.adobe-afm.html` (also `licenses/third-party/adobe-core14-afm-MustRead.html`) |
+| [tslib](https://github.com/microsoft/tslib) (its helpers, bundled in pdf-lib, under the banner that gives them the Apache License) | as bundled in pdf-lib 1.17.1 | Apache-2.0 | Microsoft Corporation | `src/vendor/pdf-lib/LICENSE.tslib` (also `licenses/Apache-2.0.txt`) |
 | Instrument Sans (font, via @fontsource) | 5.3.1 | SIL Open Font License 1.1 | 2022 The Instrument Sans Project Authors | `src/vendor/fonts/instrument-sans/LICENSE` |
 | Instrument Serif (font, via @fontsource) | 5.3.1 | SIL Open Font License 1.1 | 2022 The Instrument Serif Project Authors | `src/vendor/fonts/instrument-serif/LICENSE` |
 | Caveat (font, via @fontsource) | 5.3.1 | SIL Open Font License 1.1 | 2014 The Caveat Project Authors | `src/vendor/fonts/caveat/LICENSE` |
 | Homemade Apple (font, via @fontsource) | 5.3.1 | Apache-2.0 | 2010 Font Diner, Inc. | `src/vendor/fonts/homemade-apple/LICENSE` |
 | Mrs Saint Delafield (font, via @fontsource) | 5.3.1 | SIL Open Font License 1.1 | 2004 Alejandro Paul | `src/vendor/fonts/mrs-saint-delafield/LICENSE` |
+| Great Vibes (font, via @fontsource) | 5.3.1 | SIL Open Font License 1.1 | 2010 The Great Vibes Pro Project Authors | `src/vendor/fonts/great-vibes/LICENSE` |
+| Sacramento (font, via @fontsource) | 5.3.1 | SIL Open Font License 1.1 (Reserved Font Name "Sacramento") | 2012 Brian J. Bonislawsky DBA Astigmatic (AOETI) | `src/vendor/fonts/sacramento/LICENSE` |
+| Allura (font, via @fontsource) | 5.3.1 | SIL Open Font License 1.1 | 2010 The Allura Project Authors | `src/vendor/fonts/allura/LICENSE` |
+| Pinyon Script (font, via @fontsource) | 5.3.1 | SIL Open Font License 1.1 | 2022 The PinyonScript Project Authors | `src/vendor/fonts/pinyon-script/LICENSE` |
+| Alex Brush (font, via @fontsource) | 5.3.1 | SIL Open Font License 1.1 | 2011 The Alex Brush Project Authors | `src/vendor/fonts/alex-brush/LICENSE` |
+| Herr Von Muellerhoff (font, via @fontsource) | 5.3.1 | SIL Open Font License 1.1 (Reserved Font Name "Herr Von Mullerhoff") | 2004 Alejandro Paul | `src/vendor/fonts/herr-von-muellerhoff/LICENSE` |
+| La Belle Aurore (font, via @fontsource) | 5.3.1 | SIL Open Font License 1.1 | 2010 Kimberly Geswein | `src/vendor/fonts/la-belle-aurore/LICENSE` |
+| Dancing Script (font, via @fontsource) | 5.3.1 | SIL Open Font License 1.1 (Reserved Font Name "Dancing Script") | 2016 The Dancing Script Project Authors | `src/vendor/fonts/dancing-script/LICENSE` |
+| Cedarville Cursive (font, via @fontsource) | 5.3.1 | SIL Open Font License 1.1 | 2010 Kimberly Geswein | `src/vendor/fonts/cedarville-cursive/LICENSE` |
+| Monsieur La Doulaise (font, via @fontsource) | 5.3.1 | SIL Open Font License 1.1 (Reserved Font Name "MonsieurLaDoulaise") | 2006 Alejandro Paul | `src/vendor/fonts/monsieur-la-doulaise/LICENSE` |
+| [Lucide](https://lucide.dev) icons `undo-2` and `redo-2` (their paths, copied into `src/index.html`) | as published by lucide-icons/lucide | ISC | Lucide Icons and Contributors | `licenses/third-party/lucide-LICENSE.txt` |
 
 `src/vendor/` is generated by `scripts/vendor.mjs` from these packages in `node_modules`, so the license files
-are the ones each package ships.
+are the ones each package ships, and, where a package ships none, the copies in `licenses/`.
 
-## Read aloud and text recognition (the desktop app; not in the web edition)
+## Text recognition (the desktop app; not in the web edition)
 
-These are copied into `src/vendor/kokoro` and `src/vendor/tesseract` by `scripts/vendor.mjs`, next to their license
-texts and a `NOTICE` file.
+These are copied into `src/vendor/tesseract` by `scripts/vendor.mjs`, next to their license texts and a `NOTICE` file.
 
 | Component | Version | License | Copyright | License text |
 |---|---|---|---|---|
-| [Kokoro-82M](https://huggingface.co/hexgrad/Kokoro-82M) v1.0, ONNX export [onnx-community/Kokoro-82M-v1.0-ONNX](https://huggingface.co/onnx-community/Kokoro-82M-v1.0-ONNX) (8-bit model, config, tokenizer, 28 English voices) | revision `1939ad2a8e416c0acfeecc08a694d14ef25f2231` | Apache-2.0 | hexgrad | `src/vendor/kokoro/LICENSE.kokoro-js` |
-| [kokoro-js](https://github.com/hexgrad/kokoro) | 1.2.1 | Apache-2.0 | hexgrad, Xenova | `src/vendor/kokoro/LICENSE.kokoro-js` |
-| [transformers.js](https://github.com/huggingface/transformers.js) (`@huggingface/transformers`) | 3.8.1 | Apache-2.0 | Hugging Face | `src/vendor/kokoro/LICENSE.transformers` |
-| [ONNX Runtime Web](https://github.com/microsoft/onnxruntime) (bundled in transformers.js) | as shipped with transformers.js 3.8.1 | MIT | Microsoft Corporation | `src/vendor/kokoro/NOTICE` |
-| [phonemizer](https://github.com/xenova/phonemizer.js) | 1.2.1 | Apache-2.0 | Xenova | `src/vendor/kokoro/LICENSE.phonemizer` |
-| [eSpeak NG](https://github.com/espeak-ng/espeak-ng) (compiled to WebAssembly inside phonemizer) | as built into phonemizer 1.2.1 | **GPL-3.0-or-later** | the eSpeak NG and eSpeak authors | `src/vendor/kokoro/COPYING.espeak-ng` (also `licenses/GPL-3.0.txt`) |
 | [tesseract.js](https://github.com/naptha/tesseract.js) | 7.0.0 | Apache-2.0 | the tesseract.js authors (naptha, jeromewu) | `src/vendor/tesseract/LICENSE.tesseract.js` |
+| buffer, ieee754, regenerator-runtime, zlib.js, bmp-js, idb-keyval, wasm-feature-detect (bundled in tesseract.js's `worker.min.js` and `tesseract.esm.min.js`) | as bundled in tesseract.js 7.0.0 | MIT (buffer, Feross Aboukhadijeh); BSD-3-Clause (ieee754, Feross Aboukhadijeh); MIT (regenerator-runtime, Facebook, Inc.); MIT (zlib.js, imaya); MIT (bmp-js, shaozilee); Apache-2.0 (idb-keyval, Jake Archibald); Apache-2.0 (wasm-feature-detect, Google) | their authors | `src/vendor/tesseract/worker.min.js.LICENSE.txt`, `src/vendor/tesseract/tesseract.min.js.LICENSE.txt` (the bundles' own notices); `licenses/Apache-2.0.txt` |
 | [tesseract.js-core](https://github.com/naptha/tesseract.js-core) (Tesseract OCR in WebAssembly) | 7.0.0 | Apache-2.0 | antimatter15, jeromewu; Tesseract: Google and the Tesseract contributors | `src/vendor/tesseract/LICENSE.tesseract.js-core` |
+| [Leptonica](http://www.leptonica.org/) (compiled into the core's `.wasm`) | as built into tesseract.js-core 7.0.0 | BSD-2-Clause | 2001-2020 Leptonica | `src/vendor/tesseract/LICENSE.leptonica` |
+| libjpeg, the Independent JPEG Group's JPEG software (compiled into the core's `.wasm`) | as built into tesseract.js-core 7.0.0 | IJG License | 1991-2020 Thomas G. Lane, Guido Vollbeding | `src/vendor/tesseract/README.ijg` |
+| [libtiff](https://libtiff.gitlab.io/libtiff/) (compiled into the core's `.wasm`) | as built into tesseract.js-core 7.0.0 | libtiff License | 1988-1997 Sam Leffler; 1991-1997 Silicon Graphics, Inc. | `src/vendor/tesseract/LICENSE.libtiff` |
+| [libwebp](https://chromium.googlesource.com/webm/libwebp) (compiled into the core's `.wasm`) | as built into tesseract.js-core 7.0.0 | BSD-3-Clause, with Google's patent grant | 2010 Google Inc. | `src/vendor/tesseract/COPYING.libwebp`, `src/vendor/tesseract/PATENTS.libwebp` |
+| [libpng](http://www.libpng.org/pub/png/libpng.html) (compiled into the core's `.wasm`) | as built into tesseract.js-core 7.0.0 | libpng License (PNG Reference Library License version 2) | 1995-2024 the libpng authors and contributors | `src/vendor/tesseract/LICENSE.libpng` |
+| [zlib](https://zlib.net/) (compiled into the core's `.wasm`) | as built into tesseract.js-core 7.0.0 | Zlib | 1995-2024 Jean-loup Gailly and Mark Adler | `src/vendor/tesseract/LICENSE.zlib` |
 | Tesseract language data, [tessdata_best](https://github.com/tesseract-ocr/tessdata_best) integer models (eng, fra, deu, spa, ita, chi_sim, rus) via [@tesseract.js-data](https://github.com/naptha/tessdata) | 1.0.0 (tessdata 4.0.0) | Apache-2.0 (the data); MIT (the packaging) | Google and the Tesseract contributors | `src/vendor/tesseract/NOTICE` |
 
-**eSpeak NG is free software under the GNU General Public License, version 3 or later.** The voice uses it to turn
-text into phonemes. It runs as a separate WebAssembly module inside `phonemizer.js`; Inkwell's own code calls it
-but stays under the MIT License. The GPL's full text ships with the app (`src/vendor/kokoro/COPYING.espeak-ng`) and
-is in this repository as `licenses/GPL-3.0.txt`. The source code of eSpeak NG is at
-<https://github.com/espeak-ng/espeak-ng>, and the source and build scripts of the WebAssembly build used here are
-in the phonemizer repository, <https://github.com/xenova/phonemizer.js> (version 1.2.1).
+**This software is based in part on the work of the Independent JPEG Group.**
 
 ## Translation (the desktop app; not in the web edition)
 
@@ -61,11 +72,16 @@ if the person agrees, and keeps it in its own folder (`translation-models` in th
 | [bergamot-translator](https://github.com/mozilla/translations) (`bergamot-translator.js` and `bergamot-translator.wasm`, the engine of Firefox Translations, as Firefox ships it) | v0.6.0 (Firefox's copy at commit `48d55cf7ec80093903e2ef7f58b61a84a22ef716`; the `.wasm` built from mozilla/translations `1de4a085d3a7afb625c51a60aabb5ad298e4059f`) | MPL-2.0 | Mozilla Foundation and contributors | `src/vendor/bergamot/LICENSE` (also `licenses/MPL-2.0.txt`) |
 | [Marian NMT](https://github.com/marian-nmt/marian-dev) (compiled into the `.wasm`) | as built into bergamot-translator v0.6.0 | MIT | 2016 Marcin Junczys-Dowmunt, the University of Edinburgh, Adam Mickiewicz University | `src/vendor/bergamot/NOTICE` |
 | [SentencePiece](https://github.com/google/sentencepiece), [ssplit-cpp](https://github.com/browsermt/ssplit-cpp) (compiled into the `.wasm`) | as built into bergamot-translator v0.6.0 | Apache-2.0 | Google; the Bergamot project | `src/vendor/bergamot/NOTICE` |
+| [protobuf-lite](https://github.com/protocolbuffers/protobuf) (compiled into the `.wasm`) | as built into bergamot-translator v0.6.0 | BSD-3-Clause | 2008 Google Inc. | `src/vendor/bergamot/LICENSE.protobuf` (also `licenses/third-party/protobuf-LICENSE.txt`) |
+| [abseil](https://github.com/abseil/abseil-cpp) (compiled into the `.wasm`) | as built into bergamot-translator v0.6.0 | Apache-2.0 | The Abseil Authors (Google) | `src/vendor/bergamot/LICENSE.apache-2.0` (also `licenses/Apache-2.0.txt`) |
 | intgemm, yaml-cpp, spdlog, CLI11, zlib, the Emscripten runtime (compiled into the `.wasm`) | as built into bergamot-translator v0.6.0 | MIT; MIT; MIT; BSD-3-Clause; zlib; MIT | their authors | `src/vendor/bergamot/NOTICE` |
 | [Firefox Translations models](https://github.com/mozilla/firefox-translations-models) (downloaded when first needed, never bundled; listed in `electron/translation-models.json`) | Remote Settings `translations-models-v2`, versions 3.0 and 3.1 | MPL-2.0 | Mozilla Foundation and contributors | `licenses/MPL-2.0.txt` |
 
 The engine and the models are covered by the Mozilla Public License 2.0, a file-level copyleft license. Inkwell uses
-them unmodified, and Inkwell's own code stays under the MIT License. Their source code: <https://github.com/mozilla/translations>.
+them unmodified, and Inkwell's own code stays under the MIT License. Their source code: the engine's `.wasm` at
+<https://github.com/mozilla/translations/tree/1de4a085d3a7afb625c51a60aabb5ad298e4059f>, its JavaScript at
+<https://github.com/mozilla-firefox/firefox/tree/48d55cf7ec80093903e2ef7f58b61a84a22ef716>
+(`toolkit/components/translations/bergamot-translator`), the models at <https://github.com/mozilla/firefox-translations-models>.
 
 ## Spelling check of translated copies (the desktop app)
 
@@ -137,8 +153,9 @@ code stays under the MIT License.
 | Component | Used in | License |
 |---|---|---|
 | [electron-builder](https://www.electron.build/) 26.18.0, including its AppImage `AppRun` script and NSIS templates | the AppImage, the .deb, the Windows installer | MIT |
-| AppImage type 2 runtime ([AppImageKit](https://github.com/AppImage/AppImageKit)) | the AppImage | MIT |
-| [NSIS](https://nsis.sourceforge.io/) 3 and the StdUtils and UAC plug-ins | the Windows installer | zlib/libpng license (NSIS); see each plug-in's notice |
+| AppImage type 2 runtime ([AppImageKit](https://github.com/AppImage/AppImageKit)), with [squashfuse](https://github.com/vasi/squashfuse) and liblzma ([XZ Utils](https://tukaani.org/xz/)) compiled in | the AppImage | MIT (the runtime); BSD-2-Clause (squashfuse, `licenses/third-party/squashfuse-LICENSE.txt`); public domain (liblzma, `licenses/third-party/xz-liblzma-COPYING.txt`) |
+| [NSIS](https://nsis.sourceforge.io/) 3 | the Windows installer | zlib/libpng license, with the exceptions NSIS's own `COPYING` lists |
+| NSIS plug-ins: UAC | the Windows installer | zlib/libpng license |
+| NSIS plug-ins: [StdUtils](https://github.com/lordmulder/stdutils), [nsis7z](https://nsis.sourceforge.io/Nsis7z_plug-in) (7-Zip's extraction) | the Windows installer | LGPL-2.1 (`licenses/LGPL-2.1.txt`); nsis7z is built on 7-Zip's LGPL code |
 
-The build tools themselves (electron-builder, the e2e test harness, and the parts of transformers.js that only run in
-Node.js, such as onnxruntime-node and sharp) are not part of what gets installed.
+The build tools themselves (electron-builder and the e2e test harness) are not part of what gets installed.

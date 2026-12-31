@@ -8,19 +8,27 @@ directories:
   output: dist
   buildResources: build
 
-# The app has no runtime dependencies: src/vendor holds the copies of pdf.js, pdf-lib and the fonts it loads, the
-# read-aloud voice (vendor/kokoro: the 88 MB ONNX model, voices, ONNX Runtime's .wasm), text recognition
-# (vendor/tesseract: Tesseract's WebAssembly builds, language data) and the translation engine (vendor/bergamot, 5 MB;
-# its language models are downloaded when first needed), about 155 MB. They stay inside app.asar: the app:// handler
-# reads them with Electron's asar-aware fs and the page compiles the .wasm from those bytes, so nothing needs
-# asarUnpack. The smoke test runs all three from the packaged app. electron/translation-models.json, the list of
-# models the app may download, is part of electron/**.
+# The app has no runtime dependencies: src/vendor holds the copies of pdf.js, pdf-lib and the fonts it loads, text
+# recognition (vendor/tesseract: Tesseract's WebAssembly builds, language data), the spelling checker (vendor/nspell)
+# and the translation engine (vendor/bergamot, 5 MB; its language models and the spelling dictionaries are downloaded
+# when first needed), about 30 MB. They stay inside app.asar: the app:// handler reads them with Electron's asar-aware
+# fs and the page compiles the .wasm from those bytes, so nothing needs asarUnpack. The smoke test runs them from the
+# packaged app. electron/translation-models.json and electron/spell-dictionaries.json, the lists of what the app may
+# download, are part of electron/**.
 files:
   - package.json
   - electron/**
   - src/**
   - build/icon.png
 asar: true
+
+# The licenses outside app.asar too, in the install folder next to the program (Linux and Windows), where anyone can
+# read them; the About box shows THIRD_PARTY_NOTICES.md from there.
+extraFiles:
+  - LICENSE
+  - THIRD_PARTY_NOTICES.md
+  - from: licenses
+    to: licenses
 
 # Electron reads desktopName to set the Wayland app_id / X11 WM_CLASS, so the dock matches windows to the
 # inkwell-pdf.desktop entry. It goes into the packaged package.json only.
@@ -99,7 +107,7 @@ nsis:
   createStartMenuShortcut: true
   shortcutName: Inkwell PDF
   runAfterFinish: true
-  license: LICENSE
+  license: build/license.txt     # LICENSE, then where the third-party licenses are (scripts/license-page.mjs)
   installerIcon: build/icon.ico
   uninstallerIcon: build/icon.ico
   installerSidebar: build/installerSidebar.bmp     # welcome and finish pages; made by build/make-icons.mjs

@@ -33,8 +33,6 @@ const PERMISSIONS = new Set(['fullscreen', 'clipboard-sanitized-write']);
 
 appProtocol.registerSchemes();
 app.enableSandbox();
-// Chromium on Linux only gets speechSynthesis voices through speech-dispatcher, and only with this switch.
-if (process.platform === 'linux') app.commandLine.appendSwitch('enable-speech-dispatcher');
 
 // The smoke test runs against a throwaway profile, so it never touches the person's recent files or signatures.
 // Chromium writes a little more into the profile after the 'quit' event, so each run also removes the folders
@@ -824,6 +822,14 @@ function registerIpc() {
   // The page's own menu bar: the native menu's items as plain data, and running the one picked (by its position) as
   // the native menu would, so both stay one menu (menu.js).
   handle('inkwell:menu-model', () => menuModel(appMenu.buildTemplate(menuOptions())));
+  // The third-party notices, for the About box: the copy installed next to the program (electron-builder.yml,
+  // extraFiles), or the repository's in a development copy.
+  handle('inkwell:notices', async () => {
+    const file = path.join(app.isPackaged ? path.dirname(app.getPath('exe')) : path.join(__dirname, '..'), 'THIRD_PARTY_NOTICES.md');
+    const st = await fs.promises.stat(file).catch(() => null);
+    if (!st?.isFile() || st.size > 4 * 1048576) throw new Error('The list of open-source licences is missing from this installation.');
+    return fs.promises.readFile(file, 'utf8');
+  });
   handle('inkwell:menu-pick', (win, _st, at) => {
     if (typeof at !== 'string' || !/^\d{1,2}(\.\d{1,2}){1,3}$/.test(at)) throw new Error('Bad menu item.');
     let items = Menu.buildFromTemplate(appMenu.buildTemplate(menuOptions())).items, item = null;

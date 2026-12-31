@@ -9,8 +9,8 @@ Inkwell is one web app (`src/`) that runs in three hosts:
 | Plain browser tab | neither | file picker; saving as a browser download | `window.print()` |
 
 ```
-src/            the app: index.html, styles.css, app.js (one ES module), voice-worker.js (the read-aloud voice),
-                translate-worker.js (translation), vendor/ (generated, not committed)
+src/            the app: index.html, styles.css, app.js (one ES module), translate-worker.js (translation),
+                spell-worker.js (spelling), vendor/ (generated, not committed)
 electron/       main.js (main process), preload.js (the bridge below), updater.js (updates from GitHub Releases),
                 translation.js and translation-models.json (the translation models, downloaded when first needed),
                 typeset.js (sets a translated copy's pages in a hidden window), fonts.js (installed fonts by
@@ -19,9 +19,10 @@ build/          icons and installer resources used by electron-builder
 installer/      install wizards: linux/install.sh (with wizard.py, its setup window, and inkwell-pdf.thumbnailer),
                 windows/install.ps1
 native/         windows-thumbnails: the File Explorer thumbnail handler (a COM DLL, built with MSVC)
-scripts/        vendor.mjs (copies pdf.js, pdf-lib, fonts, the voice, text recognition and the translation engine into
-                src/vendor; the voice model comes from kokoro-model.mjs, the engine from translation.mjs, which also
-                rebuilds electron/translation-models.json), build-web.mjs (single-file web edition)
+scripts/        vendor.mjs (copies pdf.js, pdf-lib, fonts, text recognition, nspell and the translation engine into
+                src/vendor, next to their licenses; the engine comes from translation.mjs, which also rebuilds
+                electron/translation-models.json), build-web.mjs (single-file web edition), license-page.mjs (the
+                installers' license page)
 test/e2e/       headless-Chrome tests for the app
 ```
 
@@ -150,7 +151,7 @@ Packaged builds have no Reload or Developer Tools items.
 `find`, `undo`, `redo`, `zoom-in`, `zoom-out`, `actual-size`, `fit-page`, `fit-width`, `rotate-view-cw`,
 `rotate-view-ccw`, `layout-single`, `layout-continuous`, `layout-two`, `layout-two-continuous`, `cover-page`,
 `full-screen`, `read-mode`, `toggle-sidebar`, `comments-panel`, `first-page`, `prev-page`, `next-page`, `last-page`,
-`go-to-page`, `prev-view`, `next-view`, `read-aloud`, `shortcuts`, `about`, `check-updates`.
+`go-to-page`, `prev-view`, `next-view`, `shortcuts`, `about`, `check-updates`.
 The Tools menu (the page's All tools panel runs the same ones): `combine`, `split`, `crop`, `header-footer`, `bates`,
 `watermark`, `link`, `protect`, `redact`, `prepare-form`, `autofill`, `make-searchable`, `export-word`, `compress`,
 `compare`, `accessibility`, `reflow`, `translate`.
@@ -169,7 +170,7 @@ font-src 'self' data:; connect-src 'self' data: blob:; object-src 'none'; base-u
 `src/` therefore has no inline `<style>` or `style="..."` markup; scripts set styles through the CSSOM. The e2e tests
 serve `src/` with the same header.
 
-The read-aloud voice, text recognition and translation need nothing more: their workers are plain `app://` scripts
+Text recognition, spelling and translation need nothing more: their workers are plain `app://` scripts
 (worker-src 'self'; tesseract.js is told not to use `blob:` workers), their WebAssembly is compiled under
 `'wasm-unsafe-eval'` (the only thing WebAssembly needs; there is no `'unsafe-eval'`, and the translation engine is a
 build without `eval` or `new Function`), and their files are fetched from `app://` (connect-src 'self'). Translation's
@@ -185,8 +186,8 @@ Cross-Origin-Opener-Policy: same-origin
 Cross-Origin-Embedder-Policy: require-corp
 ```
 
-so the page and its workers are cross-origin isolated (`crossOriginIsolated`, `SharedArrayBuffer`), which the
-voice's WebAssembly runtime needs to use several threads. Everything the page loads is same-origin, `data:` or
+so the page and its workers are cross-origin isolated (`crossOriginIsolated`, `SharedArrayBuffer` for WebAssembly
+that uses threads). Everything the page loads is same-origin, `data:` or
 `blob:`, so `require-corp` blocks nothing; links to the web open in the system browser, never in a window of the
 app. The e2e tests send the same two headers, and the smoke test checks `crossOriginIsolated`.
 
@@ -235,23 +236,14 @@ step and never touches the network itself, so the CSP stays as it is.
   its origin is then allowed for every request. The smoke test serves a release on 127.0.0.1 with it and installs an
   AppImage over a file in its own folder; the e2e tests use the mock bridge in `test/e2e/mocks.mjs`.
 
-## Read aloud and text recognition
+## Text recognition
 
-Both run on the computer, from files `scripts/vendor.mjs` puts in `src/vendor`, with no network access at run time
+It runs on the computer, from files `scripts/vendor.mjs` puts in `src/vendor`, with no network access at run time
 (the windows' session refuses everything that is not `app://`, `data:` or `blob:` anyway).
 `vendor/models.json` says what a build carries; the page reads it to decide what to offer. The web edition
-(`build-web.mjs`) carries neither and never asks. Translation, below, also runs on the computer but downloads its
+(`build-web.mjs`) carries none and never asks. (Read aloud, with its Kokoro voice and eSpeak NG, was removed in 1.4.0.) Translation, below, also runs on the computer but downloads its
 models when they are first needed.
 
-- **The natural voice** is [Kokoro-82M](https://huggingface.co/onnx-community/Kokoro-82M-v1.0-ONNX) (8-bit ONNX
-  model, the 28 English voices) through kokoro-js and transformers.js, in module workers (`src/voice-worker.js`;
-  transformers.js with `allowRemoteModels = false` and every path in `./vendor`). The page splits a page's text into
-  sentences and sends them to one worker, or two on machines with six or more cores, keeping the next sentences
-  generating while one plays. Each is played through the Web Audio API, queued to start as the one before ends;
-  Pause suspends the AudioContext. Pages that are not in English, and builds without the model, use the system's
-  `speechSynthesis` voices. The model files are downloaded from Hugging Face at a fixed commit by
-  `scripts/kokoro-model.mjs`, checked against SHA-256 hashes and cached in `node_modules/.cache/inkwell` (or
-  `INKWELL_MODEL_CACHE`).
 - **Text recognition** is tesseract.js (Tesseract's LSTM engine in WebAssembly) in its own worker, with the
   language data of `@tesseract.js-data`. Edit text offers it on pages that are pictures of text; see
   "editing the document's own text" and "text recognition" in `src/app.js`.

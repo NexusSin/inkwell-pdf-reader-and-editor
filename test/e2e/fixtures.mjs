@@ -143,7 +143,7 @@ export async function buildFixtures() {
   writeFileSync(join(dir, 'rich.pdf'), await rich.save({ useObjectStreams: false }));
   const land = await textDoc(2, 'Landscape document', [792, 612]);
   writeFileSync(join(dir, 'landscape.pdf'), await land.save());
-  // a page in French, which the natural voice leaves to a system voice
+  // a page in French
   const fr = await PDFDocument.create(), font = await fr.embedFont(StandardFonts.Helvetica), frPage = fr.addPage([612, 792]);
   ['Le rapport annuel est prêt.', 'Nous vous remercions de votre confiance et de votre patience.', 'La réunion aura lieu dans la salle des fêtes.']
     .forEach((l, j) => frPage.drawText(l, { x: 72, y: 700 - j * 22, size: 13, font }));

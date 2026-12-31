@@ -16,7 +16,7 @@ const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.mjs': 'text/ja
 export const sleep = ms => new Promise(r => setTimeout(r, ms));
 // The desktop app's Content-Security-Policy (docs/ARCHITECTURE.md), sent with everything under /app/.
 export const CSP = "default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self'; style-src 'self'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self' data: blob:; object-src 'none'; base-uri 'none'; form-action 'none'; frame-src 'none'";
-// ...and its cross-origin isolation headers (electron/protocol.js), which let the voice model use several threads.
+// ...and its cross-origin isolation headers (electron/protocol.js).
 export const ISOLATION = { 'cross-origin-opener-policy': 'same-origin', 'cross-origin-embedder-policy': 'require-corp' };
 // Every page the tests open counts as having answered the first-run name question, and records CSP violations.
 const WATCH_CSP = "try { localStorage.setItem('inkwell.askedName', 'true'); } catch {} window.__csp = []; document.addEventListener('securitypolicyviolation', e => window.__csp.push(e.violatedDirective + ' ' + (e.blockedURI || '') + ' ' + (e.sourceFile || '') + ':' + (e.lineNumber || '')));";

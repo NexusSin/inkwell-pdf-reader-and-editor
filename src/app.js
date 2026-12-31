@@ -3697,7 +3697,7 @@ const SHORTCUTS = [
   ['Pages panel', 'F4'], ['Go to page', 'Ctrl+Shift+N'], ['Close the window (desktop app)', 'Ctrl+W'],
   ['Edit the document\u2019s text', 'E'], ['Select', 'V'], ['Hand (or hold Space)', 'H'], ['Marquee zoom', 'Z'], ['Sticky note', 'N'], ['Highlight', 'U'], ['Draw', 'D'], ['Shapes', 'R'], ['Text box', 'X'],
   ['Fill-in text', 'T'], ['Form marks', 'K'], ['Whiteout', 'W'], ['Sign', 'S'], ['Initials', 'I'], ['Delete the selected item', 'Delete'], ['Nudge it (10 pt with Shift)', 'Arrow keys'],
-  ['Finish a polygon / undo its last corner', 'Enter / Backspace'], ['Measure', 'M'], ['Read this page / to the end / stop', 'Ctrl+Shift+V / Ctrl+Shift+B / Ctrl+Shift+E'], ['Preferences', 'Ctrl+K'], ['This list', '?'],
+  ['Finish a polygon / undo its last corner', 'Enter / Backspace'], ['Measure', 'M'], ['Preferences', 'Ctrl+K'], ['This list', '?'],
 ];
 function showShortcuts() {
   const kbd = s => s.split(/( \/ |\+)/).map(part => part === '+' || part === ' / ' ? part : h('kbd', { text: part }));
@@ -3705,19 +3705,24 @@ function showShortcuts() {
 }
 function showAbout() {
   const link = h('button', { class: 'linkbtn', type: 'button', text: 'github.com/NexusSin/inkwell-pdf-reader-and-editor', onclick: () => window.open('https://github.com/NexusSin/inkwell-pdf-reader-and-editor', '_blank', 'noopener,noreferrer') });
+  // (the desktop app shows the third-party notices it was installed with; the web edition links to them)
+  const notices = native?.notices ? h('button', { class: 'btn sm outline', type: 'button', text: 'Open-source licences', onclick: showNotices })
+    : h('button', { class: 'linkbtn', type: 'button', text: 'Open-source licences', onclick: () => window.open('https://github.com/NexusSin/inkwell-pdf-reader-and-editor/blob/main/THIRD_PARTY_NOTICES.md', '_blank', 'noopener,noreferrer') });
   dialog({ title: 'Inkwell PDF', body: h('div', { class: 'stack' },
     h('p', { text: `Version ${native?.version || 'web'}${native ? ' for ' + ({ linux: 'Linux', win32: 'Windows', darwin: 'macOS' }[native.platform] || native.platform) : ''}. Read PDFs, fill in forms, comment, mark up and sign them. Your files stay on this computer.` }),
-    h('p', { text: 'Free software under the MIT License. Built with pdf.js (Apache 2.0) and pdf-lib (MIT); typefaces under the SIL Open Font License and Apache 2.0.' }),
-    h('p', { text: 'The desktop app also includes the Kokoro voice (Apache 2.0) with eSpeak NG (GNU GPL 3.0 or later) for read aloud, Tesseract (Apache 2.0) for recognising text on scanned pages, and Mozilla\u2019s Bergamot engine (MPL 2.0) for translation, with the Firefox Translations models (MPL 2.0) it downloads when a language is first needed. Their licences are listed in THIRD_PARTY_NOTICES.md.' }),
-    link), buttons: [{ label: 'Close', value: true, primary: true }] });
+    h('p', { text: 'Made by Fabio Dollaku. \u00a9 2026 Fabio Dollaku. Free software under the MIT License.' }),
+    h('p', { text: 'Built with pdf.js (Apache 2.0) and pdf-lib (MIT); typefaces under the SIL Open Font License and Apache 2.0. The desktop app also includes Tesseract (Apache 2.0) for recognising text on scanned pages.' }),
+    h('p', { text: 'Translation uses Mozilla\u2019s Bergamot engine and Firefox Translations models (MPL 2.0), unmodified.' }),
+    h('p', { class: 'note', text: 'Inkwell PDF is an independent project. It is not affiliated with, endorsed by or sponsored by any other PDF software maker, or by Mozilla. Mozilla and Firefox are trademarks of Mozilla.org in the U.S. and other countries.' }),
+    h('div', { class: 'inline' }, notices, link)), buttons: [{ label: 'Close', value: true, primary: true }] });
+}
+// The third-party notices (THIRD_PARTY_NOTICES.md) as installed with the app, in a scrolling box of their own.
+async function showNotices() {
+  let text;
+  try { text = await native.notices(); } catch (e) { toast(e?.message || 'The list of open-source licences could not be read.', 'error'); return; }
+  dialog({ title: 'Open-source licences', size: '', body: h('pre', { class: 'notices', tabindex: '0', text }), buttons: [{ label: 'Close', value: true, primary: true }] });
 }
 EXTRA_MENU.push(() => [
-  { sep: true }, { head: 'Read aloud' },
-  ...(speechReady() ? [
-    { label: 'Read this page', keys: 'Ctrl+Shift+V', disabled: !S.pages.length, run: () => readAloud(false) },
-    { label: 'Read to the end', keys: 'Ctrl+Shift+B', disabled: !S.pages.length, run: () => readAloud(true) },
-    ...(speech.on ? [{ label: 'Stop reading', keys: 'Ctrl+Shift+E', run: stopReading }] : []),
-  ] : [{ label: 'No voices are installed on this computer', disabled: true, run: () => {} }]),
   { sep: true }, { label: 'Preferences…', keys: 'Ctrl+K', run: showPreferences }, { label: 'Keyboard shortcuts', keys: '?', run: showShortcuts }, { label: 'About Inkwell PDF', run: showAbout },
 ]);
 
@@ -3763,61 +3768,16 @@ function stripComments(doc) {
   }
 }
 
-/* ---------- read aloud ---------- */
-// Two engines read the document out loud. The natural voice is Kokoro-82M, a neural voice that ships with the desktop
-// app (src/voice-worker.js, vendor/kokoro): it reads English, a sentence at a time, generating the next sentences in
-// workers while the one before plays through the Web Audio API, so speech runs on without gaps, and Pause freezes the
-// audio clock mid-word. Pages in other languages, and editions without the model (the web edition, a plain browser),
-// use the system's speechSynthesis voices. Their Pause stops the sentence and says it again on Resume, because
-// speech-dispatcher on Linux ignores speechSynthesis.pause().
-const speech = { on: false, paused: false, token: 0, toEnd: false, end: 0, marks: [], sources: new Set(), shown: -1, tick: null, utter: false, cut: false };
-// vendor/models.json lists what this build carries: the voice model, the text recognition languages and the translation
-// engine (scripts/vendor.mjs).
+/* ---------- local models ---------- */
+// vendor/models.json lists what this build carries: the text recognition languages and the translation engine
+// (scripts/vendor.mjs).
 const LOCAL_MODELS_URL = new URL('./vendor/models.json', import.meta.url).href;   // build-web.mjs: null (no local models)
-const localModels = { voice: null, ocr: null, translate: null };
+const localModels = { ocr: null, translate: null };
 const localModelsP = (LOCAL_MODELS_URL ? fetch(LOCAL_MODELS_URL).then(r => (r.ok ? r.json() : null)) : Promise.resolve(null))
-  .then(m => { if (m && typeof m === 'object') { localModels.voice = Array.isArray(m.voice?.voices) && m.voice.voices.length ? m.voice : null; localModels.ocr = Array.isArray(m.ocr?.langs) && m.ocr.langs.length ? m.ocr : null; localModels.translate = m.translate?.engine === 'bergamot' ? m.translate : null; } })
-  .catch(() => { /* no local models: the system voices only */ });
-const AudioCtx = window.AudioContext || window.webkitAudioContext;
-const naturalVoiceOk = () => !!localModels.voice && typeof Worker === 'function' && typeof AudioCtx === 'function' && typeof WebAssembly === 'object';
-const systemVoicesOk = () => typeof speechSynthesis !== 'undefined' && typeof SpeechSynthesisUtterance === 'function' && speechSynthesis.getVoices().length > 0;
-const speechReady = () => naturalVoiceOk() || systemVoicesOk();
-if (typeof speechSynthesis !== 'undefined') speechSynthesis.addEventListener?.('voiceschanged', () => {});
-const pause = ms => new Promise(r => setTimeout(r, ms));
-async function speechText(p) {
-  if (p.doc === null) return '';
-  const tc = await (await getProxy(p)).getTextContent();
-  return tc.items.map(it => (it.str || '') + (it.hasEOL ? ' ' : '')).join('').replace(/\s+/g, ' ').trim();
-}
-// Speech engines stop on very long utterances, so the text goes out in sentence-sized pieces.
-function speechChunks(text) {
-  const out = []; let cur = '';
-  for (const s of text.match(/[^.!?;:]+[.!?;:]*\s*/g) || []) { if ((cur + s).length > 220 && cur) { out.push(cur.trim()); cur = ''; } cur += s; }
-  if (cur.trim()) out.push(cur.trim());
-  return out;
-}
-// Sentences for the natural voice. Fragments shorter than a few words ("Fig. 2.", "Mr.") join the next sentence, a
-// sentence too long for the model is cut at commas or spaces, and the first piece is kept short so speech starts soon.
-function sentencesOf(text) {
-  const raw = text.match(/[^.!?…]+(?:[.!?…]+["'”’)\]]*|$)\s*/g) || [];
-  const joined = []; let cur = '';
-  for (const s of raw) { cur += s; if (cur.trim().length >= 24) { joined.push(cur.trim()); cur = ''; } }
-  if (cur.trim()) { if (joined.length && cur.trim().length < 24) joined[joined.length - 1] += ' ' + cur.trim(); else joined.push(cur.trim()); }
-  const out = [];
-  const cut = (s, max) => {
-    while (s.length > max) {
-      let at = Math.max(s.lastIndexOf(', ', max), s.lastIndexOf('; ', max), s.lastIndexOf(': ', max));
-      if (at < max * 0.4) at = s.lastIndexOf(' ', max);
-      if (at < max * 0.4) at = max;
-      out.push(s.slice(0, at + 1).trim()); s = s.slice(at + 1).trim();
-    }
-    if (s) out.push(s);
-  };
-  joined.forEach((s, i) => cut(s, i === 0 ? 140 : 280));
-  return out.filter(s => /[\p{L}\p{N}]/u.test(s));
-}
-// Which language a page is in, roughly: the script its letters are written in, then for Latin script the most frequent
-// short words. Only English goes to the natural voice; everything else is read by a system voice for that language.
+  .then(m => { if (m && typeof m === 'object') { localModels.ocr = Array.isArray(m.ocr?.langs) && m.ocr.langs.length ? m.ocr : null; localModels.translate = m.translate?.engine === 'bergamot' ? m.translate : null; } })
+  .catch(() => { /* no local models: no text recognition, no translation */ });
+
+// The most frequent short words of some languages, which tell a text's language (trDetect, with more languages).
 const STOPWORDS = {
   en: 'the and of to is in that it for with as was on are be this by not or have from at which but you were they',
   fr: 'le la les des et est une dans que pour qui pas sur au aux du ce il elle ne se sont avec nous vous être',
@@ -3828,214 +3788,8 @@ const STOPWORDS = {
   nl: 'de het een en van is dat niet op te zijn met voor die er aan ook als bij',
 };
 const STOPSETS = Object.fromEntries(Object.entries(STOPWORDS).map(([k, v]) => [k, new Set(v.split(' '))]));
-function textLanguage(text) {
-  const sample = text.slice(0, 4000), letters = sample.match(/\p{L}/gu) || [];
-  if (letters.length < 3) return 'en';
-  const share = re => (sample.match(re) || []).length / letters.length;
-  for (const [re, lang] of [[/\p{Script=Cyrillic}/gu, 'ru'], [/[\p{Script=Hiragana}\p{Script=Katakana}]/gu, 'ja'], [/\p{Script=Han}/gu, 'zh'], [/\p{Script=Hangul}/gu, 'ko'],
-    [/\p{Script=Greek}/gu, 'el'], [/\p{Script=Arabic}/gu, 'ar'], [/\p{Script=Hebrew}/gu, 'he'], [/\p{Script=Devanagari}/gu, 'hi'], [/\p{Script=Thai}/gu, 'th']]) if (share(re) > 0.3) return lang;
-  if (share(/\p{Script=Latin}/gu) < 0.5) return 'und';
-  const words = sample.toLowerCase().match(/\p{L}+/gu) || [], score = {};
-  for (const w of words) for (const [k, set] of Object.entries(STOPSETS)) if (set.has(w)) score[k] = (score[k] || 0) + 1;
-  const best = Object.entries(score).sort((a, b) => b[1] - a[1])[0];
-  return !best || best[0] === 'en' || (score.en || 0) >= best[1] * 0.8 ? 'en' : best[0];
-}
 
-// The natural voice: Kokoro in one or two module workers. On a CPU two sentences generated side by side come out
-// sooner than one sentence on twice the threads, so machines with six or more cores get two workers.
-const kokoro = { workers: [], ready: null, abort: null, seq: 0, rr: 0, pending: new Map(), ctx: null, idle: null };
-const KOKORO_AHEAD = 12;   // seconds of speech generated ahead of what is playing, at most
-function kokoroPlan() {
-  const cores = navigator.hardwareConcurrency || 2, iso = window.crossOriginIsolated === true;
-  return cores >= 6 ? { workers: 2, threads: iso ? clamp(Math.floor(cores / 4), 1, 4) : 1 } : { workers: 1, threads: iso ? clamp(cores - 1, 1, 4) : 1 };
-}
-function kokoroShutdown(reason = 'The voice stopped.') {
-  clearTimeout(kokoro.idle); kokoro.idle = null;
-  kokoro.abort?.(new Error(reason)); kokoro.abort = null;   // a load still under way fails instead of waiting forever
-  for (const w of kokoro.workers) w.terminate();
-  for (const p of kokoro.pending.values()) p.rej(new Error(reason));
-  kokoro.workers = []; kokoro.pending.clear(); kokoro.ready = null;
-}
-function kokoroStart() {
-  clearTimeout(kokoro.idle); kokoro.idle = null;
-  if (!kokoro.ready) {
-    const plan = kokoroPlan();
-    kokoro.workers = Array.from({ length: plan.workers }, () => new Worker(new URL('./voice-worker.js', import.meta.url), { type: 'module', name: 'voice' }));
-    const aborted = new Promise((_, rej) => { kokoro.abort = rej; });
-    kokoro.ready = Promise.race([aborted, Promise.all(kokoro.workers.map(w => new Promise((res, rej) => {
-      w.onerror = e => { e.preventDefault?.(); rej(new Error(e.message || 'The voice could not start.')); kokoroShutdown(e.message || 'The voice stopped.'); };
-      w.onmessage = ({ data: m }) => {
-        if (m?.type === 'ready') res();
-        else if (m?.type === 'error' && m.id === null) rej(new Error(m.message));
-        else if (m?.type === 'audio' || m?.type === 'error') { const p = kokoro.pending.get(m.id); kokoro.pending.delete(m.id); if (m.type === 'audio') p?.res(m); else p?.rej(new Error(m.message)); }
-      };
-      w.postMessage({ type: 'load', threads: plan.threads });
-    })))]).catch(e => { kokoroShutdown(e.message); throw e; });
-  }
-  return kokoro.ready;
-}
-function kokoroSay(text, voice, speed) {
-  const id = ++kokoro.seq, w = kokoro.workers[kokoro.rr++ % kokoro.workers.length];
-  if (!w) return Promise.reject(new Error('The voice stopped.'));
-  return new Promise((res, rej) => { kokoro.pending.set(id, { res, rej }); w.postMessage({ type: 'speak', id, text, voice, speed }); });
-}
-// The voice picked in Preferences, if this build has it; Heart otherwise.
-function kokoroVoice() { const v = lsGet('inkwell.kokoroVoice'), list = localModels.voice?.voices || []; return list.includes(v) ? v : list.includes('af_heart') ? 'af_heart' : list[0]; }
-const voiceLabel = v => `${v.slice(3, 4).toUpperCase()}${v.slice(4)} (${v[0] === 'b' ? 'British' : 'American'} English, ${v[1] === 'm' ? 'male' : 'female'})`;
-// Plays one generated sentence right after the ones already queued. Each start time is noted with its page, so the
-// view can follow the voice from page to page.
-function playSamples(samples, rate, page) {
-  const ctx = kokoro.ctx, buf = ctx.createBuffer(1, samples.length, rate);
-  buf.copyToChannel(samples, 0);
-  const src = ctx.createBufferSource(); src.buffer = buf; src.connect(ctx.destination);
-  const at = Math.max(ctx.currentTime + 0.05, speech.end);
-  src.start(at); speech.end = at + buf.duration;
-  speech.sources.add(src); src.onended = () => speech.sources.delete(src);
-  speech.marks.push({ at, page });
-}
-// Waits while more than `secs` of speech is queued (the audio clock stands still while paused) or until it has all played.
-async function untilQueued(token, secs) { while (token === speech.token && kokoro.ctx && speech.end - kokoro.ctx.currentTime > secs) await pause(120); }
-// A sentence the model fails on (it happens with bare symbols or numbers) is skipped. If the voice itself stops, the
-// error carries the sentences not yet played, for the system voice to read.
-async function speakNatural(text, token, page) {
-  const list = sentencesOf(text), voice = kokoroVoice(), speed = clamp(+prefs().rate || 1, 0.5, 2), inFlight = [];
-  let next = 0, played = 0;
-  const fill = () => { while (inFlight.length < kokoro.workers.length && next < list.length) { const p = kokoroSay(list[next++], voice, speed); p.catch(() => {}); inFlight.push(p); } };
-  fill();
-  while (inFlight.length) {
-    let m = null;
-    try { m = await inFlight.shift(); }
-    catch (e) {
-      if (token !== speech.token) return;
-      if (!kokoro.workers.length) throw Object.assign(e, { rest: list.slice(played).join(' ') });
-      console.warn('natural voice: skipped a sentence', e);
-    }
-    if (token !== speech.token) return;
-    played++;
-    if (!m) { fill(); continue; }
-    playSamples(m.samples, m.rate, page);
-    await untilQueued(token, KOKORO_AHEAD);
-    if (token !== speech.token) return;
-    fill();
-  }
-}
-// Follows the natural voice: which page is being heard, and (reading to the end) shows it.
-function followVoice() {
-  if (!speech.on || !kokoro.ctx) return;
-  const now = kokoro.ctx.currentTime; let page = -1;
-  for (const m of speech.marks) if (m.at <= now + 0.01) page = m.page;
-  if (page < 0 || page === speech.shown) return;
-  speech.shown = page;
-  $('#readStatus').textContent = `Reading page ${page + 1}`;
-  if (speech.toEnd && page < S.pages.length) goToPage(page, { record: false });
-}
-// The system voice: one piece at a time, in a voice for the page's language. Resolves 'end' when the piece was read.
-function speakSystem(text, token, lang) {
-  return new Promise(res => {
-    if (token !== speech.token) return res('stop');
-    const u = new SpeechSynthesisUtterance(text), p = prefs(), voices = speechSynthesis.getVoices();
-    const picked = voices.find(v => v.voiceURI === p.voice);
-    const voice = picked && (lang === 'en' || picked.lang?.toLowerCase().startsWith(lang)) ? picked
-      : lang === 'en' ? picked : voices.find(v => v.lang?.toLowerCase().startsWith(lang) && v.default) || voices.find(v => v.lang?.toLowerCase().startsWith(lang));
-    if (voice) u.voice = voice;
-    if (lang !== 'und') u.lang = lang;
-    u.rate = p.rate; u.onend = () => { speech.utter = false; res('end'); }; u.onerror = () => { speech.utter = false; res('error'); };
-    speech.utter = true;
-    speechSynthesis.speak(u);
-  });
-}
-async function readSystem(text, token, lang) {
-  for (const c of speechChunks(text)) {
-    for (;;) {
-      while (speech.paused && token === speech.token) await pause(100);
-      if (token !== speech.token) return;
-      speech.cut = false;
-      await speakSystem(c, token, lang);
-      if (token !== speech.token) return;
-      if (!speech.cut) break;   // paused in the middle of it: say it again on Resume
-    }
-  }
-}
-let toldOtherLanguage = false;
-async function readAloud(toEnd) {
-  if (!S.pages.length) return;
-  stopReading();
-  const token = speech.token, natural = naturalVoiceOk();
-  if (!natural && !systemVoicesOk()) { toast('Read aloud needs a speech voice, and none is installed on this computer.', 'error'); return; }
-  if (natural) { try { kokoro.ctx = new AudioCtx(); } catch (e) { console.warn('audio', e); } }   // now, inside the click or key press that asked
-  const start = S.cur, list = toEnd ? S.pages.slice(start) : [S.pages[start]];
-  Object.assign(speech, { on: true, paused: false, toEnd, end: 0, marks: [], shown: -1 });
-  $('#readBar').hidden = false; $('#readPause').textContent = 'Pause'; $('#readStatus').textContent = 'Reading';
-  if (natural) { speech.tick = setInterval(followVoice, 200); kokoroStart().catch(() => {}); }
-  let naturalOk = natural && !!kokoro.ctx;
-  for (const [k, p] of list.entries()) {
-    if (token !== speech.token) return;
-    const i = start + k;
-    let text = '';
-    try { text = await speechText(p); } catch { if (token === speech.token) stopReading(); return; }   // the document was closed
-    if (token !== speech.token) return;
-    if (!text) continue;
-    const lang = textLanguage(text);
-    if (naturalOk && lang === 'en') {
-      try { await kokoroStart(); if (token !== speech.token) return; await speakNatural(text, token, i); continue; }
-      catch (e) {
-        if (token !== speech.token) return;
-        console.warn('natural voice', e); naturalOk = false;
-        if (typeof e?.rest === 'string') text = e.rest;   // what the natural voice had not read yet
-        if (!systemVoicesOk()) { toast(`The natural voice could not start. ${e?.message || ''}`, 'error'); stopReading(); return; }
-        toast('The natural voice could not start, so a system voice reads instead.');
-      }
-    }
-    if (!systemVoicesOk()) {   // a page the natural voice does not read, and no system voice to read it
-      if (!toldOtherLanguage) { toldOtherLanguage = true; toast('This page is not in English, and this computer has no other voice to read it.'); }
-      continue;
-    }
-    if (naturalOk && !toldOtherLanguage) { toldOtherLanguage = true; toast('This page is not in English, so a system voice reads it.'); }
-    await untilQueued(token, 0);   // the natural voice finishes first
-    if (token !== speech.token) return;
-    speech.marks = [];   // and stops leading the view
-    if (toEnd) goToPage(i, { record: false });
-    speech.shown = i; $('#readStatus').textContent = `Reading page ${i + 1}`;
-    await readSystem(text, token, lang);
-  }
-  await untilQueued(token, 0);
-  if (token === speech.token) stopReading();
-}
-function stopReading() {
-  speech.token++; speech.on = false; speech.paused = false; $('#readBar').hidden = true;
-  clearInterval(speech.tick); speech.tick = null;
-  for (const s of speech.sources) { try { s.stop(); } catch { /* not started */ } }
-  speech.sources.clear(); speech.marks = []; speech.end = 0;
-  if (kokoro.ctx) { kokoro.ctx.close().catch(() => {}); kokoro.ctx = null; }
-  if (kokoro.ready) { clearTimeout(kokoro.idle); kokoro.idle = setTimeout(() => kokoroShutdown(), 90000); }   // frees the model's memory after a while
-  try { if (typeof speechSynthesis !== 'undefined') { speechSynthesis.resume(); speechSynthesis.cancel(); } } catch { /* no engine */ }
-}
-function pauseReading() {
-  if (!speech.on || speech.paused) return;
-  speech.paused = true; $('#readPause').textContent = 'Resume';
-  kokoro.ctx?.suspend().catch(() => {});
-  if (speech.utter) { speech.cut = true; try { speechSynthesis.cancel(); } catch { /* no engine */ } }
-}
-function resumeReading() {
-  if (!speech.on || !speech.paused) return;
-  speech.paused = false; $('#readPause').textContent = 'Pause';
-  kokoro.ctx?.resume().catch(() => {});
-}
-$('#readStop').addEventListener('click', stopReading);
-$('#readPause').addEventListener('click', () => (speech.paused ? resumeReading() : pauseReading()));
-// Preferences rows: the natural voice, when this build has it.
-function voicePrefRows() {
-  if (!localModels.voice) return { nodes: [], save() {} };
-  const s = h('select', { 'aria-label': 'Natural voice' }, ...localModels.voice.voices.map(v => h('option', { value: v, text: voiceLabel(v) })));
-  s.value = kokoroVoice();
-  return {
-    nodes: [h('span', { text: 'Natural voice' }), s, h('span', {}), h('span', { class: 'note', text: 'Reads English. Other languages use the system voice below.' })],
-    save: () => lsSet('inkwell.kokoroVoice', s.value),
-  };
-}
-
-/* ---------- preferences ---------- */
-const PREF_DEFAULTS = { theme: 'system', pageColors: 'normal', zoom: 'auto', unit: 'cm', ratio: 1, voice: '', rate: 1 };
+const PREF_DEFAULTS = { theme: 'system', pageColors: 'normal', zoom: 'auto', unit: 'cm', ratio: 1 };
 const PAGE_COLORS = { normal: null, dark: { background: '#1E2028', foreground: '#E3E6ED' }, contrast: { background: '#000000', foreground: '#FFFFFF' }, yellow: { background: '#000000', foreground: '#FFE14D' } };
 function prefs() { const v = lsGet('inkwell.prefs'); return { ...PREF_DEFAULTS, ...(v && typeof v === 'object' ? v : {}) }; }
 function applyPrefs() {
@@ -4060,13 +3814,10 @@ async function showPreferences() {
   const zoom = sel([['auto', 'Automatic'], ['width', 'Fit width'], ['page', 'Fit page'], ['actual', 'Actual size']], p.zoom, 'Zoom');
   const unit = sel([['mm', 'mm'], ['cm', 'cm'], ['in', 'in'], ['pt', 'pt']], p.unit, 'Units');
   const ratio = h('input', { type: 'number', min: '0.0001', step: 'any', value: String(p.ratio), 'aria-label': 'Scale' });
-  const voices = typeof speechSynthesis !== 'undefined' ? speechSynthesis.getVoices() : [];
-  const voice = sel([['', 'The system default'], ...voices.map(v => [v.voiceURI, `${v.name} (${v.lang})`])], p.voice, 'Voice'); voice.disabled = !voices.length;
-  const rate = h('input', { type: 'range', min: '0.5', max: '2', step: '0.1', value: String(p.rate), 'aria-label': 'Speed' });
   const fields = h('input', { type: 'checkbox' }); fields.checked = !viewer.classList.contains('no-field-hl');
   const ask = h('input', { type: 'checkbox' }); ask.checked = !lsGet('inkwell.overwriteOk');
   const row = (label, ctl) => [h('span', { text: label }), ctl];
-  const voiceRows = voicePrefRows(), ocrRows = ocrPrefRows();   // the natural voice and text recognition (their own sections)
+  const ocrRows = ocrPrefRows();   // text recognition (its own section)
   const updateRows = updatePrefRows();   // the desktop app's startup check ("updates")
   const translateRows = translatePrefRows();   // the languages downloaded for translation ("translate")
   const v = await dialog({
@@ -4075,7 +3826,7 @@ async function showPreferences() {
       h('div', { class: 'label', text: 'Appearance' }), ...row('Theme', theme), ...row('Page colours', colors),
       h('div', { class: 'label', text: 'Opening documents' }), ...row('Page layout', layout), ...row('Zoom', zoom),
       h('div', { class: 'label', text: 'Measuring' }), ...row('Units', unit), ...row('Scale', h('div', { class: 'inline' }, h('span', { text: '1 on the page =' }), ratio, h('span', { text: 'in reality' }))),
-      h('div', { class: 'label', text: 'Read aloud' }), ...voiceRows.nodes, ...row('Voice', voice), ...row('Speed', rate), ...ocrRows.nodes, ...translateRows.nodes,
+      ...ocrRows.nodes, ...translateRows.nodes,
       h('div', { class: 'label', text: 'Forms and saving' }),
       h('label', { class: 'check', style: { gridColumn: '1 / -1' } }, fields, 'Highlight form fields'),
       h('label', { class: 'check', style: { gridColumn: '1 / -1' } }, ask, 'Ask before saving over the original file'),
@@ -4083,9 +3834,9 @@ async function showPreferences() {
     buttons: [{ label: 'Cancel', value: null }, { label: 'Save', value: 'ok', primary: true }],
   });
   if (v !== 'ok') return;
-  voiceRows.save(); ocrRows.save(); updateRows.save();
+  ocrRows.save(); updateRows.save();
   const r = parseFloat(ratio.value);
-  lsSet('inkwell.prefs', { theme: theme.value, pageColors: colors.value, zoom: zoom.value, unit: unit.value, ratio: r > 0 && isFinite(r) ? r : 1, voice: voice.value, rate: +rate.value });
+  lsSet('inkwell.prefs', { theme: theme.value, pageColors: colors.value, zoom: zoom.value, unit: unit.value, ratio: r > 0 && isFinite(r) ? r : 1 });
   if (name.value.trim()) { lsSet('inkwell.author', name.value.trim().slice(0, 80)); $('#commentAuthor').textContent = authorName(); }
   lsSet('inkwell.overwriteOk', !ask.checked);
   setFieldHighlight(fields.checked);
@@ -6190,7 +5941,7 @@ async function findToRedact() {
   toast(`Marked ${found.length} match${found.length === 1 ? '' : 'es'}. Check them, then apply the redactions.`);
 }
 // Invisible text (rendering mode 3) along a line, stretched to its width, so a page made a picture can still be
-// searched, selected and read aloud.
+// searched, selected and read out by a screen reader.
 function invisibleText(pg, font, fontKey, text, { x, y, size, width, rot = 0 }) {
   const t = encodable(font, text); if (!t.trim()) return;
   const natural = font.widthOfTextAtSize(t, size), sx = natural > 0 && width > 0 ? clamp(width / natural, 0.2, 5) : 1;
@@ -6376,7 +6127,7 @@ const trChain = (from, to) => from === 'en' || to === 'en' ? [[from, to]] : [[fr
 const trChainKey = (from, to) => trChain(from, to).map(([a, b]) => trKey(a, b)).join('+');
 
 // Which language a page is in. Most scripts belong to one or two languages; text in Latin letters is told by its most
-// frequent short words, as for read aloud (STOPWORDS), with more languages. 'und' when it is too little to tell.
+// frequent short words (STOPWORDS, with more languages). 'und' when it is too little to tell.
 const TR_STOPWORDS = {
   pl: 'w z na do że nie się jest to od jak po co ale są dla przez oraz tak jego',
   tr: 've bir bu için ile olarak çok daha gibi ama kadar sonra olan olduğu değil var',
@@ -10998,8 +10749,6 @@ document.addEventListener('keydown', e => {
   if (mod && k === 'l') { e.preventDefault(); S.present ? exitFullScreen() : enterFullScreen(); return; }
   if (mod && k === 'd' && S.pages.length) { e.preventDefault(); showProperties(); return; }
   if (mod && k === 'k') { e.preventDefault(); showPreferences(); return; }
-  if (mod && e.shiftKey && (k === 'v' || k === 'b') && S.pages.length) { e.preventDefault(); readAloud(k === 'b'); return; }
-  if (mod && e.shiftKey && k === 'e' && speech.on) { e.preventDefault(); stopReading(); return; }
   if (!mod && !e.altKey && e.key === '?') { e.preventDefault(); showShortcuts(); return; }
   if (mod && k === 'h') { e.preventDefault(); toggleReadMode(); return; }
   if (e.altKey && !mod && (e.key === 'ArrowLeft' || e.key === 'ArrowRight')) { e.preventDefault(); e.key === 'ArrowLeft' ? prevView() : nextView(); return; }
@@ -11146,7 +10895,7 @@ const COMMANDS = {
   'prev-page': () => pageStep(-1), 'next-page': () => pageStep(1), 'go-to-page': () => { $('#pageNum').focus(); $('#pageNum').select(); },
   'clear-recent': () => native?.recent.clear().then(() => { if (!S.pages.length) showHome(); }),
   'comments-panel': () => setCommentsOpen(!commentsOpen),
-  preferences: () => showPreferences(), 'read-aloud': () => speech.on ? stopReading() : readAloud(false),
+  preferences: () => showPreferences(),
   properties: () => showProperties(), 'export-text': () => exportText(), 'export-images': () => exportImages(), 'save-flattened': () => saveFlattened(), shortcuts: () => showShortcuts(), about: () => showAbout(),
   'check-updates': () => openUpdates(),
 };

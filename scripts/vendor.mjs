@@ -1,12 +1,13 @@
-// Copies the third-party files the app loads (pdf.js, pdf-lib, fonts, the read-aloud voice, text recognition and the
-// translation engine) from node_modules into src/vendor, so the desktop app works offline. The voice model itself comes
-// from Hugging Face (scripts/kokoro-model.mjs), the translation engine from Mozilla (scripts/translation.mjs); the
-// translation models are not bundled. Runs after `npm install`; src/vendor is not committed.
+// Copies the third-party files the app loads (pdf.js, pdf-lib, fonts, text recognition, the spelling checker and the
+// translation engine) from node_modules into src/vendor, next to their license texts, so the desktop app works
+// offline. The translation engine comes from Mozilla (scripts/translation.mjs); the translation models and spelling
+// dictionaries are not bundled. Runs after `npm install`; src/vendor is not committed.
 import { cpSync, mkdirSync, readFileSync, rmSync, writeFileSync, existsSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { fetchKokoro, KOKORO_REPO, KOKORO_REVISION, KOKORO_VOICES } from './kokoro-model.mjs';
 import { BERGAMOT_VERSION, FIREFOX_REVISION, fetchBergamot } from './translation.mjs';
+// (the mozilla/translations commit the Bergamot .wasm Firefox downloads was built from)
+const BERGAMOT_SOURCE = '1de4a085d3a7afb625c51a60aabb5ad298e4059f';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 const nm = join(root, 'node_modules');
@@ -26,12 +27,22 @@ for (const f of ['pdf.min.mjs', 'pdf.worker.min.mjs']) cpSync(need(join(nm, 'pdf
 cpSync(need(join(nm, 'pdfjs-dist', 'cmaps')), join(pdfjs, 'cmaps'), { recursive: true });
 cpSync(need(join(nm, 'pdfjs-dist', 'standard_fonts')), join(pdfjs, 'standard_fonts'), { recursive: true });
 cpSync(need(join(nm, 'pdfjs-dist', 'LICENSE')), join(pdfjs, 'LICENSE'));
+// (the worker has OpenJPEG compiled in, for JPEG 2000 images: BSD-2-Clause; its npm package has no copy of the text)
+const lic3 = join(root, 'licenses', 'third-party');
+cpSync(need(join(lic3, 'openjpeg-LICENSE.txt')), join(pdfjs, 'LICENSE.openjpeg'));
 
 // pdf-lib: the UMD build, which sets window.PDFLib
 const pdflib = join(out, 'pdf-lib');
 mkdirSync(pdflib, { recursive: true });
 cpSync(need(join(nm, 'pdf-lib', 'dist', 'pdf-lib.min.js')), join(pdflib, 'pdf-lib.min.js'));
 cpSync(need(join(nm, 'pdf-lib', 'LICENSE.md')), join(pdflib, 'LICENSE.md'));
+// (and what its bundle holds: pako, UPNG and the standard fonts' metrics, each MIT, and tslib, whose banner in the
+// bundle gives it under the Apache License 2.0)
+cpSync(need(join(nm, 'pako', 'LICENSE')), join(pdflib, 'LICENSE.pako'));
+cpSync(need(join(nm, '@pdf-lib', 'upng', 'LICENSE')), join(pdflib, 'LICENSE.upng'));
+cpSync(need(join(nm, '@pdf-lib', 'standard-fonts', 'LICENSE.md')), join(pdflib, 'LICENSE.standard-fonts.md'));
+cpSync(need(join(root, 'licenses', 'Apache-2.0.txt')), join(pdflib, 'LICENSE.tslib'));
+cpSync(need(join(root, 'licenses', 'third-party', 'adobe-core14-afm-MustRead.html')), join(pdflib, 'MustRead.adobe-afm.html'));   // (the AFM files' terms travel with their data)
 
 // fonts: the UI faces and the typed-signature faces, from the @fontsource packages
 const FONTS = [
@@ -60,43 +71,7 @@ for (const [pkg, files] of FONTS) {
 }
 writeFileSync(join(fontsDir, 'fonts.css'), css);
 
-// The natural read-aloud voice: Kokoro-82M through kokoro-js, run by transformers.js (ONNX Runtime Web) in a worker
-// (src/voice-worker.js). kokoro-js's own module names its dependencies by package name, which only a bundler can
-// resolve, so those imports are pointed at the copies next to it. Its two Node-only imports (path, fs/promises) become
-// a reader for the voice files in vendor/kokoro/voices, which is where kokoro-js looks for them outside the browser.
 const version = pkg => JSON.parse(readFileSync(need(join(nm, ...pkg.split('/'), 'package.json')), 'utf8')).version;
-const kokoro = join(out, 'kokoro');
-const kjs = join(kokoro, 'js');
-mkdirSync(kjs, { recursive: true });
-let kokoroJs = readFileSync(need(join(nm, 'kokoro-js', 'dist', 'kokoro.js')), 'utf8');
-const swaps = [
-  ['from"@huggingface/transformers"', 'from"./transformers.min.js"'],
-  ['from"phonemizer"', 'from"./phonemizer.js"'],
-  ['import s from"path";import i from"fs/promises";',
-    'const s={resolve:(_,p)=>new URL(p,import.meta.url).href},i={readFile:async u=>{const r=await fetch(u);if(!r.ok)throw new Error(`${u}: HTTP ${r.status}`);return{buffer:await r.arrayBuffer()}}};'],
-];
-for (const [from, to] of swaps) {
-  if (kokoroJs.split(from).length !== 2) throw new Error(`vendor: expected one ${JSON.stringify(from)} in kokoro-js ${version('kokoro-js')}`);
-  kokoroJs = kokoroJs.replace(from, to);
-}
-writeFileSync(join(kjs, 'kokoro.js'), '// kokoro-js ' + version('kokoro-js') + ' (Apache-2.0), dist/kokoro.js with its imports pointed at the files beside it by scripts/vendor.mjs.\n' + kokoroJs);
-const tf = join(nm, '@huggingface', 'transformers', 'dist');
-for (const f of ['transformers.min.js', 'ort-wasm-simd-threaded.jsep.mjs', 'ort-wasm-simd-threaded.jsep.wasm']) cpSync(need(join(tf, f)), join(kjs, f));
-cpSync(need(join(nm, 'phonemizer', 'dist', 'phonemizer.js')), join(kjs, 'phonemizer.js'));
-cpSync(need(join(nm, 'kokoro-js', 'LICENSE')), join(kokoro, 'LICENSE.kokoro-js'));
-cpSync(need(join(nm, '@huggingface', 'transformers', 'LICENSE')), join(kokoro, 'LICENSE.transformers'));
-cpSync(need(join(nm, 'phonemizer', 'LICENSE')), join(kokoro, 'LICENSE.phonemizer'));
-cpSync(need(join(root, 'licenses', 'GPL-3.0.txt')), join(kokoro, 'COPYING.espeak-ng'));
-writeFileSync(join(kokoro, 'NOTICE'), `Kokoro-82M v1.0 (ONNX), ${KOKORO_REPO} at revision ${KOKORO_REVISION}: Apache-2.0, see LICENSE.kokoro-js.
-kokoro-js ${version('kokoro-js')}: Apache-2.0 (LICENSE.kokoro-js). https://github.com/hexgrad/kokoro
-transformers.js ${version('@huggingface/transformers')}: Apache-2.0 (LICENSE.transformers). https://github.com/huggingface/transformers.js
-ONNX Runtime Web (bundled in transformers.min.js and ort-wasm-simd-threaded.jsep.*): MIT License, Copyright (c) Microsoft Corporation. https://github.com/microsoft/onnxruntime
-phonemizer ${version('phonemizer')} (phonemizer.js): Apache-2.0 (LICENSE.phonemizer). https://github.com/xenova/phonemizer.js
-phonemizer.js contains eSpeak NG compiled to WebAssembly, which is licensed under the GNU General Public License,
-version 3 or later (COPYING.espeak-ng). Its source code: https://github.com/espeak-ng/espeak-ng, and the build used
-by phonemizer.js: https://github.com/xenova/phonemizer.js
-`);
-const model = await fetchKokoro(kokoro, process.env.INKWELL_MODEL_CACHE || join(nm, '.cache', 'inkwell'));
 
 // Text recognition: tesseract.js, its worker, the LSTM builds of the Tesseract core (relaxed SIMD and SIMD; the
 // worker picks the one the browser runs) and the language data (tessdata "best_int" models) from the npm packages.
@@ -109,6 +84,12 @@ for (const f of ['tesseract-core-relaxedsimd-lstm.wasm.js', 'tesseract-core-simd
 for (const l of OCR_LANGS) cpSync(need(join(nm, '@tesseract.js-data', l, '4.0.0_best_int', `${l}.traineddata.gz`)), join(tess, 'lang', `${l}.traineddata.gz`));
 cpSync(need(join(nm, 'tesseract.js', 'LICENSE.md')), join(tess, 'LICENSE.tesseract.js'));
 cpSync(need(join(nm, 'tesseract.js-core', 'LICENSE')), join(tess, 'LICENSE.tesseract.js-core'));
+// (the banners of the two bundles point to these files: buffer, ieee754, regenerator-runtime, zlib.js and the rest)
+for (const f of ['tesseract.min.js.LICENSE.txt', 'worker.min.js.LICENSE.txt']) cpSync(need(join(nm, 'tesseract.js', 'dist', f)), join(tess, f));
+// (and the libraries compiled into the core's .wasm with Tesseract: Leptonica, libjpeg (the Independent JPEG Group's
+// terms), libtiff, libwebp, libpng and zlib)
+for (const [f, to] of [['leptonica-LICENSE.txt', 'LICENSE.leptonica'], ['libjpeg-README.ijg.txt', 'README.ijg'], ['libtiff-LICENSE.txt', 'LICENSE.libtiff'], ['libwebp-COPYING.txt', 'COPYING.libwebp'],
+  ['libwebp-PATENTS.txt', 'PATENTS.libwebp'], ['libpng-LICENSE.txt', 'LICENSE.libpng'], ['zlib-LICENSE.txt', 'LICENSE.zlib']]) cpSync(need(join(root, 'licenses', 'third-party', f)), join(tess, to));
 writeFileSync(join(tess, 'NOTICE'), `tesseract.js ${version('tesseract.js')}: Apache-2.0 (LICENSE.tesseract.js). https://github.com/naptha/tesseract.js
 tesseract.js-core ${version('tesseract.js-core')} (Tesseract OCR compiled to WebAssembly): Apache-2.0 (LICENSE.tesseract.js-core). https://github.com/naptha/tesseract.js-core
 Language data (lang/): the tessdata_best models of the Tesseract project, Apache-2.0, https://github.com/tesseract-ocr/tessdata_best,
@@ -120,14 +101,17 @@ as packaged in @tesseract.js-data 1.0.0 (MIT), https://github.com/naptha/tessdat
 const berg = join(out, 'bergamot');
 const engine = await fetchBergamot(berg, process.env.INKWELL_MODEL_CACHE || join(nm, '.cache', 'inkwell'));
 cpSync(need(join(root, 'licenses', 'MPL-2.0.txt')), join(berg, 'LICENSE'));
+cpSync(need(join(root, 'licenses', 'third-party', 'protobuf-LICENSE.txt')), join(berg, 'LICENSE.protobuf'));
+cpSync(need(join(root, 'licenses', 'Apache-2.0.txt')), join(berg, 'LICENSE.apache-2.0'));
 writeFileSync(join(berg, 'NOTICE'), `bergamot-translator ${BERGAMOT_VERSION} (bergamot-translator.js and bergamot-translator.wasm): Mozilla Public License 2.0 (LICENSE).
-The engine of Firefox Translations, built by Mozilla from https://github.com/mozilla/translations (inference/).
-bergamot-translator.js is Firefox's copy, toolkit/components/translations/bergamot-translator at
-https://github.com/mozilla-firefox/firefox/tree/${FIREFOX_REVISION}; the .wasm is the build Firefox downloads from
-Mozilla's Remote Settings (translations-wasm). Their source code: https://github.com/mozilla/translations
+The engine of Firefox Translations, built by Mozilla. The .wasm is built from
+https://github.com/mozilla/translations/tree/${BERGAMOT_SOURCE} (inference/), the build Firefox downloads from
+Mozilla's Remote Settings (translations-wasm). bergamot-translator.js is Firefox's copy,
+toolkit/components/translations/bergamot-translator at https://github.com/mozilla-firefox/firefox/tree/${FIREFOX_REVISION}.
 The WebAssembly includes Marian NMT (MIT License, Copyright (c) 2016 Marcin Junczys-Dowmunt, the University of
-Edinburgh, Adam Mickiewicz University), SentencePiece (Apache-2.0, Google), intgemm (MIT), ssplit-cpp (Apache-2.0),
-yaml-cpp (MIT), CLI11 (BSD-3-Clause), spdlog (MIT) and zlib (zlib License), and Emscripten's runtime (MIT).
+Edinburgh, Adam Mickiewicz University), SentencePiece (Apache-2.0, Google), protobuf-lite (BSD-3-Clause, Google;
+LICENSE.protobuf), abseil (Apache-2.0, Google; LICENSE.apache-2.0), intgemm (MIT), ssplit-cpp (Apache-2.0), yaml-cpp
+(MIT), CLI11 (BSD-3-Clause), spdlog (MIT) and zlib (zlib License), and Emscripten's runtime (MIT).
 The language models are downloaded by the app when first needed, from Mozilla's Remote Settings CDN: the Firefox
 Translations models, Mozilla Public License 2.0, https://github.com/mozilla/firefox-translations-models
 `);
@@ -164,5 +148,5 @@ self.nspell = (function () {
 cpSync(need(join(nm, 'nspell', 'license')), join(nsp, 'LICENSE'));
 
 // What the page may use, so it can tell a full desktop build from the web edition or a partial copy.
-writeFileSync(join(out, 'models.json'), JSON.stringify({ voice: { model: 'kokoro', dtype: 'q8', voices: Object.keys(KOKORO_VOICES) }, ocr: { langs: OCR_LANGS }, translate: { engine: 'bergamot', version: BERGAMOT_VERSION } }, null, 2) + '\n');
-console.log(`vendor: copied pdf.js, pdf-lib, fonts, the Kokoro voice (${model.files} model files, ${model.fetched} downloaded), tesseract.js and the Bergamot translation engine (${engine.fetched} of ${engine.files} files downloaded) into src/vendor`);
+writeFileSync(join(out, 'models.json'), JSON.stringify({ ocr: { langs: OCR_LANGS }, translate: { engine: 'bergamot', version: BERGAMOT_VERSION } }, null, 2) + '\n');
+console.log(`vendor: copied pdf.js, pdf-lib, fonts, tesseract.js, nspell and the Bergamot translation engine (${engine.fetched} of ${engine.files} files downloaded) into src/vendor`);

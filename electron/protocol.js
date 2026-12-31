@@ -12,7 +12,7 @@ const ORIGIN = `${SCHEME}://${HOST}`;
 const SRC_ROOT = path.join(__dirname, '..', 'src');
 
 // docs/ARCHITECTURE.md, "Content Security Policy". Sent on every response, the 404s included. 'wasm-unsafe-eval' lets
-// the page and its workers compile WebAssembly (the read-aloud voice, text recognition and the translation engine) and
+// the page and its workers compile WebAssembly (text recognition and the translation engine) and
 // nothing else: there is no 'unsafe-eval'. Translation's models reach the page through the bridge, not connect-src.
 const CSP = [
   "default-src 'none'",
@@ -92,9 +92,9 @@ function resolveRequestPath(url, root = SRC_ROOT) {
   return isInside(root, file) ? file : null;
 }
 
-// Cross-origin isolation (docs/ARCHITECTURE.md): with these two headers the page and its workers get
-// SharedArrayBuffer, which the read-aloud voice's WebAssembly runtime needs to run on several threads. Everything the
-// page loads is same-origin (app://inkwell), data: or blob:, so require-corp blocks nothing it uses.
+// Cross-origin isolation (docs/ARCHITECTURE.md): with these two headers the page and its workers run in a process of
+// their own origin's, with SharedArrayBuffer available to WebAssembly that uses threads. Everything the page loads is
+// same-origin (app://inkwell), data: or blob:, so require-corp blocks nothing it uses.
 const ISOLATION = { 'Cross-Origin-Opener-Policy': 'same-origin', 'Cross-Origin-Embedder-Policy': 'require-corp' };
 
 function headers(type) {

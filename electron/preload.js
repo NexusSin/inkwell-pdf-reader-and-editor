@@ -56,6 +56,7 @@ const api = {
   close: () => { ipcRenderer.send('inkwell:close'); },
   print: () => call('inkwell:print'),
   printers: () => call('inkwell:printers'),
+  notices: () => call('inkwell:notices'),   // THIRD_PARTY_NOTICES.md, as installed
   // the page's menu bar: the native menu's items, running one, and the title bar's colours (Linux, Windows)
   menuModel: () => call('inkwell:menu-model'),
   menuPick: at => call('inkwell:menu-pick', String(at)),

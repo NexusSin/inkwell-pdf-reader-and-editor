@@ -2,7 +2,7 @@
 // pop-up), the download question with its progress bar and Cancel, the remembered language, Copy and Save as text,
 // a page with no text, following the page being read, Translate all pages with Stop, and Remove in Preferences. The
 // bridge is the mock in mocks.mjs; the model it hands over is the real French-to-English one, from the model cache
-// (fetched once, like the voice model), so the translations here come from the real engine (src/translate-worker.js).
+// (fetched once), so the translations here come from the real engine (src/translate-worker.js).
 // electron/smoke.js tests the main process's side: the downloads, their checks and the cache.
 import { desktopBridge } from '../mocks.mjs';
 import { sleep } from '../harness.mjs';

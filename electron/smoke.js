@@ -1,7 +1,7 @@
 'use strict';
 // Smoke test for the desktop shell (INKWELL_SMOKE_TEST=1 or --smoke-test; `npm run smoke`). It never shows a
 // window: it loads the page hidden, waits for the sample document to render, then checks the app:// protocol,
-// the CSP, the read-aloud voice, text recognition and translation (with translated copies), the bridge, the save path and
+// the CSP, text recognition and translation (with translated copies), the bridge, the save path and
 // updates. main.js points userData at a temp folder first. Exit code 0 or 1.
 const { app, net } = require('electron');
 const { spawnSync } = require('node:child_process');
@@ -60,7 +60,7 @@ const INJECT = `(() => {
 })()`;
 
 const BRIDGE_FUNCTIONS = ['ready', 'onOpenFiles', 'openDialog', 'openInNewWindow', 'setHasDocument', 'fileIdForDrop', 'save', 'exportFile',
-  'setDirty', 'onCloseRequested', 'close', 'print', 'onMenu', 'printers', 'printTo', 'menuModel', 'menuPick', 'titleBar',
+  'setDirty', 'onCloseRequested', 'close', 'print', 'onMenu', 'printers', 'notices', 'printTo', 'menuModel', 'menuPick', 'titleBar',
   'checkUpdate', 'downloadUpdate', 'cancelUpdate', 'installUpdate', 'onUpdateProgress', 'onCloseForUpdate', 'keepOpenForUpdate'];
 const TRANSLATION_FUNCTIONS = ['list', 'download', 'cancel', 'onProgress', 'model', 'dictionary', 'remove', 'typeset'];
 
@@ -125,6 +125,9 @@ async function run({ win, fixtures, internals, timeoutMs = 360000 }) {
     ok("typeof window.inkwellNative.ready === 'function'", shape.exists && shape.ready === 'function', JSON.stringify(shape));
     ok('bridge has every contract method', shape.exists && !shape.fns.length && !shape.recent.length && !shape.translation.length,
       `missing: ${[...(shape.fns || []), ...(shape.recent || []), ...(shape.translation || []).map(k => `translation.${k}`)].join(', ')}`);
+    // (the third-party notices the About box shows: the copy installed next to the program, or the repository's)
+    const notices = await page(`try { const t = await window.inkwellNative.notices(); return { start: t.slice(0, 21), bergamot: /Bergamot/.test(t), gpl: /GNU General Public License/.test(t) }; } catch (e) { return { error: e.message }; }`);
+    ok('the About box\'s open-source licences are read from the installed THIRD_PARTY_NOTICES.md', notices.start === '# Third-party notices' && notices.bergamot, JSON.stringify(notices));
     ok('bridge platform and version', shape.platform === process.platform && shape.version === app.getVersion(), `${shape.platform} ${shape.version}`);
     ok('page has no Node globals', shape.node === 0);
 
@@ -178,25 +181,13 @@ async function run({ win, fixtures, internals, timeoutMs = 360000 }) {
       'app://user:pw@inkwell/index.html', 'file:///etc/passwd'].filter(u => appProtocol.resolveRequestPath(u) !== null);
     ok('resolveRequestPath() rejects crafted URLs', !unit.length, unit.join(' '));
 
-    // 4b. The read-aloud voice and text recognition run from the files inside the app (app.asar when packaged), with
-    // no network: the session refuses anything that is not app://, data: or blob:.
-    const iso = await page(`const r = await fetch('/index.html'); return { isolated: crossOriginIsolated, coop: r.headers.get('cross-origin-opener-policy'), coep: r.headers.get('cross-origin-embedder-policy'),
-      wasm: (await fetch('/vendor/kokoro/js/ort-wasm-simd-threaded.jsep.wasm', { method: 'HEAD' })).headers.get('content-type'), models: await (await fetch('/vendor/models.json')).json() };`);
+    // 4b. Text recognition runs from the files inside the app (app.asar when packaged), with no network: the session
+    // refuses anything that is not app://, data: or blob:. Read aloud is gone, its voice and worker with it.
+    const iso = await page(`const r = await fetch('/index.html'), head = async u => (await fetch(u, { method: 'HEAD' })).status;
+      return { isolated: crossOriginIsolated, coop: r.headers.get('cross-origin-opener-policy'), coep: r.headers.get('cross-origin-embedder-policy'), models: await (await fetch('/vendor/models.json')).json(),
+        gone: [await head('/voice-worker.js'), await head('/vendor/kokoro/NOTICE'), await head('/vendor/kokoro/js/kokoro.js')], menu: !!document.getElementById('readBar') };`);
     ok('the page is cross-origin isolated (COOP and COEP on app://)', iso.isolated === true && iso.coop === 'same-origin' && iso.coep === 'require-corp', JSON.stringify(iso));
-    ok('the voice model and text recognition ship with the app', iso.wasm === 'application/wasm' && iso.models?.voice?.voices?.includes('af_heart') && iso.models?.ocr?.langs?.includes('eng'), JSON.stringify(iso));
-    const voice = await page(`return await new Promise(res => {
-      const w = new Worker('./voice-worker.js', { type: 'module' }), t0 = performance.now();
-      const done = v => { w.terminate(); res(v); };
-      w.onerror = e => done({ error: 'worker: ' + e.message });
-      w.onmessage = ({ data }) => {
-        if (data.type === 'ready') w.postMessage({ type: 'speak', id: 1, text: 'Hello from Inkwell.', voice: 'af_heart', speed: 1 });
-        else if (data.type === 'audio') { let nz = 0; for (const v of data.samples) if (v !== 0) nz++; done({ seconds: data.samples.length / data.rate, nz: nz / data.samples.length, ms: Math.round(performance.now() - t0) }); }
-        else done({ error: data.message });
-      };
-      w.postMessage({ type: 'load', threads: 2 });
-      setTimeout(() => done({ error: 'no audio after 60 s' }), 60000);
-    });`);
-    ok('the natural voice speaks a sentence offline (Kokoro)', !voice.error && voice.seconds > 0.6 && voice.seconds < 4 && voice.nz > 0.9, JSON.stringify(voice));
+    ok('text recognition ships with the app; read aloud and its voice files do not', iso.models?.ocr?.langs?.includes('eng') && !('voice' in (iso.models || {})) && iso.gone.every(s => s === 404) && !iso.menu, JSON.stringify(iso));
     const ocr = await page(`const c = document.createElement('canvas'); c.width = 1200; c.height = 240; const g = c.getContext('2d');
       g.fillStyle = '#fff'; g.fillRect(0, 0, c.width, c.height); g.fillStyle = '#111'; g.font = '56px sans-serif'; g.fillText('Inkwell reads scanned pages', 40, 140);
       const T = (await import('./vendor/tesseract/tesseract.esm.min.js')).default, t0 = performance.now();
@@ -365,7 +356,7 @@ async function translationChecks({ ok, page, iso }) {
   ok('spelling: dictionaries come from the npm registry over HTTPS, only the pinned packages', !dUrls.length && Object.keys(D.langs).length >= 30, JSON.stringify(dUrls));
   if (app.isPackaged) return;
 
-  // the model cache, filled once like the voice model's
+  // the model cache, filled once
   const { fetchModelPair, fetchDictionary, MODEL_CACHE } = await import(require('node:url').pathToFileURL(path.join(__dirname, '..', 'scripts', 'translation.mjs')).href);
   await fetchModelPair({ from: 'fr', to: 'en' }, MODEL_CACHE, () => {});
   await fetchDictionary('en', MODEL_CACHE, () => {});

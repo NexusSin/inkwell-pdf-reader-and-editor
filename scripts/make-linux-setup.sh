@@ -15,7 +15,7 @@ out="$dist/Inkwell-PDF-Setup-x86_64.run"
 [[ -n $version ]] || { echo "make-linux-setup: no version in package.json" >&2; exit 1; }
 for f in "$dist/$appimage" "$dist/$deb" "$root/installer/linux/install.sh" "$root/installer/linux/wizard.py" \
   "$root/installer/linux/inkwell-pdf.thumbnailer" "$root/build/installer-sidebar.png" "$root/build/icons/128x128.png" \
-  "$root/LICENSE"; do
+  "$root/build/license.txt"; do
   [[ -f $f ]] || { echo "make-linux-setup: missing $f (run electron-builder --linux first)" >&2; exit 1; }
 done
 
@@ -27,7 +27,8 @@ install -m 644 -- "$root/installer/linux/wizard.py" "$stage/wizard.py"
 install -m 644 -- "$root/installer/linux/inkwell-pdf.thumbnailer" "$stage/inkwell-pdf.thumbnailer"
 install -m 644 -- "$root/build/installer-sidebar.png" "$stage/installer-sidebar.png"
 install -m 644 -- "$root/build/icons/128x128.png" "$stage/icon.png"
-install -m 644 -- "$root/LICENSE" "$stage/LICENSE"
+# (the license page: LICENSE and the note on third-party licenses, scripts/license-page.mjs)
+install -m 644 -- "$root/build/license.txt" "$stage/LICENSE"
 
 # The stub is plain sh. Everything after the marker line is the tar archive.
 cat >"$stage/stub.sh" <<EOF

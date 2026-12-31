@@ -33,9 +33,6 @@ Linux and Windows apps. Everything runs on your computer; nothing is uploaded.
   - a light, dark or system theme;
   - a high-contrast option that shows pages dark, white on black, or yellow on black.
 - **Reflow view:** the page's text in one readable column, handy on a narrow window.
-- **Read aloud:** reads this page or to the end, with Pause, Resume and Stop.
-  - English uses a natural voice that comes with the app (28 voices); other languages use your system's voices.
-  - Choose the voice and speed in Preferences.
 - **Document properties:** see and edit the title, author, subject and keywords.
 - **Keyboard shortcuts:** press ? for the full list.
 

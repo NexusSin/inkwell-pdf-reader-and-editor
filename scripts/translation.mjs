@@ -3,8 +3,8 @@
 // The engine is Bergamot, Mozilla's port of the Marian translation engine to WebAssembly, exactly as Firefox runs it:
 // the JavaScript glue from Firefox's source tree and the .wasm that Firefox downloads from Mozilla's Remote Settings,
 // both at a fixed version and checked against the SHA-256 below. vendor.mjs copies them into src/vendor/bergamot.
-// Downloads are kept in the same cache as the voice model (node_modules/.cache/inkwell, or INKWELL_MODEL_CACHE), named
-// by their hash, so a second `npm run vendor` reads them from there.
+// Downloads are kept in a cache outside src/ (node_modules/.cache/inkwell, or INKWELL_MODEL_CACHE), named by their
+// hash, so a second `npm run vendor` reads them from there.
 //
 // The language models are never bundled. The desktop app downloads one the first time a language is needed
 // (electron/translation.js), and only the files listed in electron/translation-models.json, with their hashes. That
@@ -15,13 +15,53 @@
 //
 // fetchModelPair() puts one model into the cache for the tests (test/e2e/suites/87-translate.mjs, electron/smoke.js).
 import { createHash } from 'node:crypto';
-import { copyFileSync, existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { copyFileSync, createReadStream, createWriteStream, existsSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
+import { Readable } from 'node:stream';
+import { pipeline } from 'node:stream/promises';
 import { fileURLToPath } from 'node:url';
 import * as zlib from 'node:zlib';
-import { download, sha256Of } from './kokoro-model.mjs';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
+
+// A file's SHA-256, and a download checked against its size and SHA-256 (retried on network errors, never on a
+// mismatch: a pinned file should never come back different), written whole or not at all.
+export async function sha256Of(file) {
+  const h = createHash('sha256');
+  await pipeline(createReadStream(file), h);
+  return h.digest('hex');
+}
+
+export async function download(url, to, size, sha) {
+  const part = `${to}.${process.pid}.part`;
+  let last;
+  for (let attempt = 1; attempt <= 3; attempt++) {
+    try {
+      const res = await fetch(url, { redirect: 'follow', signal: AbortSignal.timeout(20 * 60 * 1000) });
+      if (!res.ok || !res.body) throw new Error(`HTTP ${res.status} ${res.statusText}`);
+      const h = createHash('sha256');
+      let got = 0;
+      const body = Readable.fromWeb(res.body);
+      body.on('data', chunk => { h.update(chunk); got += chunk.length; });
+      await pipeline(body, createWriteStream(part));
+      const digest = h.digest('hex');
+      if (got !== size || digest !== sha) {
+        rmSync(part, { force: true });
+        // A wrong file is not retried: the pinned revision should never serve different bytes.
+        throw Object.assign(new Error(`${url}: expected ${size} bytes with SHA-256 ${sha}, got ${got} bytes with SHA-256 ${digest}`), { fatal: true });
+      }
+      renameSync(part, to);
+      return;
+    } catch (err) {
+      rmSync(part, { force: true });
+      if (err.fatal) throw err;
+      last = err;
+      if (attempt < 3) await new Promise(r => setTimeout(r, 2000 * attempt));
+    }
+  }
+  throw new Error(`Could not download ${url}: ${last?.message ?? last}`);
+}
+
 export const MODEL_CACHE = process.env.INKWELL_MODEL_CACHE || join(root, 'node_modules', '.cache', 'inkwell');
 export const MODELS_FILE = join(root, 'electron', 'translation-models.json');
 
@@ -105,6 +145,11 @@ const SETTINGS = 'https://firefox.settings.services.mozilla.com/v1/buckets/main/
 // The filters a desktop release of Firefox passes. Others hold a record back for Nightly, Beta or Android.
 const DESKTOP_RELEASE = new Set(['', "env.appinfo.OS != 'Android'"]);
 // Model versions this engine reads. A new major version would come with a new engine.
+// (Checked on 31 December 2026 against Mozilla's training registry, db/models.json in the
+// moz-fx-translations-data--303e-prod-translations-data bucket: 113 of the 114 pinned model files are there with the
+// same SHA-256. The one that is not is az_en 3.1's model.azen.intgemm.alphas.bin (raw SHA-256 21d16602...f50c); the
+// registry's az-en entry has a file of the same size with another hash (defaed6e...ef7a). It is kept: it is the record
+// Remote Settings serves to Firefox, and Mozilla distributes it under the MPL 2.0 like the others.)
 const MODEL_MAJOR = 3;
 
 const versionKey = v => { const m = /^(\d+)\.(\d+)(?:\.(\d+))?$/.exec(v); return m ? [+m[1], +m[2], +(m[3] || 0)] : null; };

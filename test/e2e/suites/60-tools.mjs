@@ -1,39 +1,28 @@
-// Read aloud (with a stand-in speech engine), measuring, and preferences (theme, page colours, units).
-// The stand-in plays a build without the natural voice's model files (like the web edition), so reading goes to the
-// system voices; 75-voice tests the natural voice.
+// Measuring and preferences (theme, page colours, units); and read aloud, which is gone: no menu items, no shortcut,
+// no preferences, no worker, no voice files.
 import { desktopBridge } from '../mocks.mjs';
 import { sleep } from '../harness.mjs';
 import { PAGE_HELPERS } from './30-comments.mjs';
 
-export const FAKE_SPEECH = `
-window.__spoken = [];
-Object.defineProperty(window, 'speechSynthesis', { configurable: true, value: {
-  getVoices: () => [{ name: 'Test Voice', lang: 'en-US', voiceURI: 'test-voice', default: true, localService: true }],
-  speak(u) { window.__spoken.push(u.text); setTimeout(() => u.onend && u.onend(), 5); },
-  cancel() {}, pause() { window.__paused = true; }, resume() { window.__paused = false; }, addEventListener() {},
-} });
-window.SpeechSynthesisUtterance = function (text) { this.text = text; };
-const fetch0 = window.fetch.bind(window);
-window.fetch = (u, o) => String(u).includes('vendor/models.json') ? Promise.resolve(new Response('', { status: 404 })) : fetch0(u, o);`;
-
 export async function run(b, t) {
   const { ev, waitFor, open } = b;
   const menuPick = label => ev(`(() => { document.querySelector('#btnMore').click(); [...document.querySelectorAll('.menu .menu-item')].find(x => x.querySelector('.ml').textContent === ${JSON.stringify(label)}).click(); })()`);
-  await open('app/index.html', { before: FAKE_SPEECH + desktopBridge({ ready: ['basic'] }) + PAGE_HELPERS });
+  await open('app/index.html', { before: desktopBridge({ ready: ['basic'] }) + PAGE_HELPERS });
   await waitFor(`document.querySelectorAll('#pages .page').length === 3`);
   await ev(`localStorage.removeItem('inkwell.prefs')`);
   await ev(`T.settle(0)`);
 
-  // read aloud
-  await menuPick('Read this page');
-  await waitFor(`window.__spoken.length > 0 && document.querySelector('#readBar').hidden`);
-  const spoken = await ev(`window.__spoken.join(' ')`);
-  t.ok('tools: read this page speaks its text', /Basic document, page 1/.test(spoken) && /quick brown fox/.test(spoken) && !/page 2/.test(spoken), spoken.slice(0, 120));
-  await ev(`window.__spoken = []`);
-  await menuPick('Read to the end');
-  await waitFor(`/page 3/.test(window.__spoken.join(' ')) && document.querySelector('#readBar').hidden`);
-  t.ok('tools: read to the end goes through every page', /page 1[\s\S]*page 2[\s\S]*page 3/.test(await ev(`window.__spoken.join(' ')`)));
-  await ev(`document.querySelector('#btnPrev').click(); document.querySelector('#btnPrev').click()`); await ev(`T.settle(0)`);
+  // read aloud is gone, with its files
+  const gone = await ev(`(async () => {
+    document.querySelector('#btnMore').click();
+    const items = [...document.querySelectorAll('.menu .menu-item, .menu .menu-head')].map(x => x.textContent);
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'V', ctrlKey: true, shiftKey: true, bubbles: true, cancelable: true }));
+    const head = async u => (await fetch(u, { method: 'HEAD' })).status;
+    return { items: items.filter(x => /read aloud|read this page|read to the end|stop reading|voice|speak/i.test(x)), bar: !!document.getElementById('readBar'), files: [await head('voice-worker.js'), await head('vendor/kokoro/NOTICE')],
+      models: await (await fetch('vendor/models.json')).json() };
+  })()`);
+  t.ok('tools: read aloud is gone: no menu items, no reading bar, no voice worker or voice files', !gone.items.length && !gone.bar && gone.files.every(x => x === 404) && !('voice' in gone.models), JSON.stringify(gone));
 
   // measuring: a distance across half the page width (306 pt = 10.8 cm) and a 4.32 x 2.79 cm area
   await ev(`T.tool('measure')`);
