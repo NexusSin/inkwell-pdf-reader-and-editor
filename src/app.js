@@ -7587,7 +7587,9 @@ async function trCopyPage(job, P) {
       const frame = B.upright && gfx.filter(g => g.x0 <= B.u0 + 1 && g.x1 >= B.u1 - 1 && g.y0 <= B.vBot && g.y1 >= B.vTop + 0.7 * B.size && g.x1 - g.x0 < (r - l) * 1.2)
         .sort((a, b) => (a.x1 - a.x0) * (a.y1 - a.y0) - (b.x1 - b.x0) * (b.y1 - b.y0))[0];   // the innermost: the cell, not its row
       const [fl, fr] = frame ? [frame.x0, frame.x1] : [l, r];
-      B.align = Math.abs(mid - (fl + fr) / 2) < Math.max(B.size, 0.03 * (fr - fl)) && B.u0 - fl > 2 * B.size ? 'center'
+      // (a line that shares its middle with other lines of the page, starting elsewhere, is centred: a title page's)
+      const peers = blocks.filter(o => o !== B && o.upright && Math.abs((o.u0 + o.u1) / 2 - mid) < 1.5 && Math.abs(o.u0 - B.u0) > 3).length;
+      B.align = peers >= 2 || (Math.abs(mid - (fl + fr) / 2) < Math.max(B.size, 0.03 * (fr - fl)) && B.u0 - fl > 2 * B.size) ? 'center'
         : (B.rtl || B.u0 - fl > 0.3 * (fr - fl)) && Math.abs(B.u1 - fr) < 1.5 * B.size ? 'right' : 'left';
     }
     // A paragraph set from the start of its lines (the left in English, the right in Arabic) is set from the start in
@@ -8019,6 +8021,8 @@ function trParaShape(p, q, col) {
         q.label.atom = { items: signs, box: [x0 - 0.2, first.y - 0.32 * first.size, x1 + 0.2, first.y + 0.95 * first.size], base: first.y, w: x1 - x0, P: first.P, text: t0, link: null };
       }
       if (!q.hang) q.labelGap = true;
+      // (a list item of one line that the translation makes longer wraps at its text, not at its label)
+      if (!q.hang && n === 1) { q.hang = true; q.hangW = q.label.w; }
     }
   }
   // (a number followed by an ordinary space, "1.1 Le cadre", is the heading's first word: the piece goes back whole)
@@ -8360,17 +8364,13 @@ function trCanonApply(job, text) {
     const c = trCanon(m, a); if (!c) continue;
     const to = m.to + (/\p{Lu}s$/u.test(a) && !/s$/.test(m.to) ? 's' : ''), ab = to.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
     out = out.replace(new RegExp(`(?<![\\p{L}\\p{N}])(${ab})(\\s*)\\(([\\p{L}][\\p{L}\\s'’,-]{2,80})\\)`, 'gu'), (all, x, sp, inner) => (inner.trim().split(/\s+/).length >= 2 ? `${x}${sp}(${c})` : all));
-    // ("(NVM)" the model set somewhere else in the sentence goes back right after its long form)
-    for (const form of [c, m.long, m.src].filter(Boolean)) {
-      const f = String(form).trim().split(/\s+/).map(w => w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('[\\s-]+');
-      const at = new RegExp(`(?<![\\p{L}])${f}["”’']?`, 'iu').exec(out), mark = new RegExp(`\\s*\\(${ab}\\)`, 'u').exec(out);
-      if (!at) continue;
-      if (mark && mark.index !== at.index + at[0].length && !(mark.index >= at.index && mark.index < at.index + at[0].length)) {
-        const without = out.slice(0, mark.index) + out.slice(mark.index + mark[0].length), at2 = new RegExp(`(?<![\\p{L}])${f}["”’']?`, 'iu').exec(without);
-        if (at2) out = without.slice(0, at2.index + at2[0].length) + ` (${to})` + without.slice(at2.index + at2[0].length);
-      }
-      break;
-    }
+    // (words right before "(ABBR)" whose initials spell it, but not as the one long form has it: "High Band Memory
+    // (HBM)" is "High Bandwidth Memory (HBM)")
+    const letters = trAbbrLetters(a), n = c.split(/\s+/).length;
+    if (letters) out = out.replace(new RegExp(`((?:[\\p{L}][\\p{L}'’-]*\\s+){${letters.length}})(\\(${ab}\\))`, 'gu'), (all, words, tail) => {
+      const ws = words.trim().split(/\s+/), ini = ws.map(w => trFold(w)[0]).join('');
+      return ini === letters.join('') && trFold(words.trim()) !== trFold(c) && n === ws.length ? `${c} ${tail}` : all;
+    });
     const said = String(m.long || '').trim(); if (!said || /\p{N}/u.test(said)) continue;
     const words = said.split(/\s+/).map(w => w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('[\\s-]+');
     out = out.replace(new RegExp(`(?<![\\p{L}])${words}(\\s*\\(${ab}\\))`, 'giu'), (all, tail) => c + tail);
@@ -8462,6 +8462,22 @@ function trProtectNames(q, names) {
   }
   // "Equation (3)", "Table 2" in the middle of an English sentence: the model leaves such a capitalised word as it is,
   // as if it were a name, so it is sent in lower case and translated like any other word
+  // An abbreviation's one long form goes in before translation, where the document spells it out next to it: the
+  // model then translates a sentence that already has it, in its own words and order (no guessed placement after)
+  const abbr0 = q.lines[0]?.P?.abbr;
+  if (abbr0?.size) q.parts.forEach(p => {
+    if (p.k !== 'text' || p.ref || !/\(/.test(p.text)) return;
+    for (const [a, m] of abbr0) {
+      const c = trCanon(m, a); if (!c) continue;
+      const ab = a.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      // (a long form in brackets after the abbreviation is set after translation, trCanonApply: the model may drop
+      // words in brackets it already finds in English)
+      if (m.src && m.src !== c) {
+        const long = m.src.split(/\s+/).map(w => w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('\\s+');
+        p.text = p.text.replace(new RegExp(`${long}(["”’']?\\s*\\(${ab}\\))`, 'giu'), (all, tail) => c + tail);
+      }
+    }
+  });
   q.parts.forEach((p, n) => {
     if (p.k !== 'text' || p.ref) return;
     const refNext = q.parts[n + 1]?.ref;
@@ -9054,6 +9070,11 @@ function trFlushFloats(job) {
     if (placed) { fl.y -= job.pitch; fl.prev = null; }
   } finally { fl.flushing = false; }
 }
+// The first baseline of a new page or column: where the document's pages set their first line of body text (a line
+// of another size, a heading, below the region's top as usual).
+function trFirstBase(job, el, top) {
+  return job.firstBase != null && Math.abs(el.size - job.body) < 0.3 && top >= job.frame.top - 0.5 ? job.firstBase : top - 0.8 * el.size;
+}
 function trRegion(job, el) {
   const F = job.frame, fl = job.flow;
   return el.col === -1 || F.cols.length === 1 ? { x0: F.cols[0].x0, x1: F.cols.at(-1).x1 } : F.cols[fl.colIdx];
@@ -9092,11 +9113,15 @@ function trPlace(job, P, el, next) {
     fl.y = top - hgt;
   } else {
     const set = el.set;
-    let base = top - 0.8 * el.size;
+    let base = fl.fresh ? trFirstBase(job, el, top) : top - 0.8 * el.size;
+    const n = set.lines.length;
     set.lines.forEach((line, k) => {
-      if (k && (base -= el.pitch) - 0.3 * el.size < fl.bottom) { trNextRegion(job, P); base = fl.y - 0.8 * el.size; }
-      if (!k && base - 0.3 * el.size < fl.bottom && !fl.fresh) { trNextRegion(job, P); base = fl.y - 0.8 * el.size; }
-      if (!k && set.lines.length > 1 && base - el.pitch - 0.3 * el.size < fl.bottom && !fl.fresh) { trNextRegion(job, P); base = fl.y - 0.8 * el.size; }   // no single first line at a page's foot
+      if (k) base -= el.pitch;
+      // (no last line alone at a page's top: the line before it goes over with it)
+      if (k && k === n - 2 && n >= 3 && base - 0.3 * el.size >= fl.bottom && base - el.pitch - 0.3 * el.size < fl.bottom) { trNextRegion(job, P); base = trFirstBase(job, el, fl.y); }
+      else if (k && base - 0.3 * el.size < fl.bottom) { trNextRegion(job, P); base = trFirstBase(job, el, fl.y); }
+      if (!k && base - 0.3 * el.size < fl.bottom && !fl.fresh) { trNextRegion(job, P); base = trFirstBase(job, el, fl.y); }
+      if (!k && set.lines.length > 1 && base - el.pitch - 0.3 * el.size < fl.bottom && !fl.fresh) { trNextRegion(job, P); base = trFirstBase(job, el, fl.y); }   // no single first line at a page's foot
       fl.fresh = false;
       const left = R().x0 + (el.x0 - srcLeft);
       trPlaceLine(job, P, el, line, left, base, set.base);
@@ -9117,7 +9142,8 @@ function trPlaceLine(job, P, q, line, left, base, baseOff) {
 // set in their columns.
 function trPlaceBand(job, P, b, dx, dy) {
   const page = job.flow.page;
-  if (!b.rows) { page.draws.push({ P, box: b.box, dx, dy }); for (const l of b.links || []) page.links.push({ P, link: l, rect: P.linkRect(l, dx, dy) }); return; }
+  // (a band's links move with it)
+  if (!b.rows) { page.draws.push({ P, box: b.box, dx, dy }); for (const l of b.links || []) page.links.push({ P, link: l.link, rect: [l.rect[0] + dx, l.rect[1] + dy, l.rect[2] + dx, l.rect[3] + dy] }); return; }
   let shift = 0;
   const shiftAt = y => b.rows.filter(r => r.y0 > y).reduce((s, r) => s + r.grow, 0);   // what the rows above a height grew
   for (const g of b.rules) page.draws.push({ P, box: [g.x0 - 0.8, g.y0 - 0.9, g.x1 + 0.8, g.y1 + 0.9], dx, dy: dy - shiftAt(g.y1) });
@@ -9320,11 +9346,21 @@ function trPrepFlowPage(job, P) {
     if (b.kind === 'table') trTableCells(P, b);
     else if (b.kind === 'ruled' && trHasProse(b)) trTableCells(P, b, true);   // an algorithm: its words are translated
   }
-  // a paragraph already in the new language (an English reference in an Albanian list) is kept as it is drawn
-  for (const q of els) if (q.type === 'para' && !q.footnote && trSameLanguage(job, q.lines.map(l => l.text).join(' '))) {
+  // A references section (after a heading "Bibliografia", "References" and the like, up to the next heading as big) is
+  // kept exactly as it is drawn: entries are names, titles and numbers, which the model would only damage. Its heading
+  // is translated. And a paragraph already in the new language elsewhere is kept as drawn too.
+  for (const q of els) {
+    if (q.type !== 'para' || q.footnote) continue;
+    const text = q.lines.map(l => l.text).join(' ').trim();
+    if (q.heading) { if (TR_REFS.test(text.replace(/^[\d.\s]+/, ''))) job.inRefs = { size: q.size }; else if (job.inRefs && q.size >= job.inRefs.size - 0.3) job.inRefs = null; continue; }
+    if (job.inRefs) q.refEntry = true;
+  }
+  for (const q of els) if (q.type === 'para' && !q.footnote && (q.refEntry || trSameLanguage(job, q.lines.map(l => l.text).join(' ')))) {
     q.type = 'band'; q.kind = 'kept'; q.kept = true;
     q.box = [Math.min(...q.lines.map(l => l.x0)) - 0.5, q.lines.at(-1).y - 0.32 * q.size, Math.max(...q.lines.map(l => l.x1)) + 0.5, q.lines[0].y + 0.95 * q.size];
     q.srcTop = q.box[3]; q.srcBottom = q.box[1];
+    // (its links go with it, as a band's do)
+    q.links = (P.links || []).filter(l => l.rect[0] >= q.box[0] - 2 && l.rect[2] <= q.box[2] + 2 && l.rect[1] >= q.box[1] - 2 && l.rect[3] <= q.box[3] + 2).map(l => { l.used = true; return { link: l.id, rect: l.rect }; });
   }
   for (const q of els) if (q.type === 'para' && !q.footnote && !q.heading && q.lines.length > 1) {
     job.paras.all++;
@@ -9350,7 +9386,9 @@ function trContinues(job, Pa, a, Pb, b) {
   if (!a || !b || a === b || b.merged || [a, b].some(q => q.type !== 'para' || q.heading || q.caption || q.footnote || q.cell || q.furniture) || b.label || b.hang) return false;
   if (Math.abs(a.size - b.size) > 0.15 || ['center', 'right'].includes(b.align)) return false;
   const colB = b.col >= 0 && Pb.cols[b.col] ? Pb.cols[b.col] : Pb.cols[0], colA = a.col >= 0 && Pa.cols[a.col] ? Pa.cols[a.col] : Pa.cols.at(-1);
-  if (Math.abs(b.lines[0].x0 - colB.x0) > 1.5) return false;
+  // (it starts at the margin, or at the text column of the list item it carries on)
+  const textAt = a.hang ? a.x0 + a.hangW : a.label ? a.lines[0].x0 + a.label.w : a.x0;
+  if (Math.abs(b.lines[0].x0 - colB.x0) > 1.5 && Math.abs(b.lines[0].x0 - textAt) > 1.5) return false;
   const last = a.lines.at(-1), end = last.text.trimEnd(), next = b.lines[0].text.trimStart();
   const lower = /^\p{Ll}/u.test(next);
   if (/\p{L}-$/u.test(end) && lower) return true;
@@ -9389,6 +9427,7 @@ function trToRoman(n, kase) {
   for (const [v, r] of [[1000, 'm'], [900, 'cm'], [500, 'd'], [400, 'cd'], [100, 'c'], [90, 'xc'], [50, 'l'], [40, 'xl'], [10, 'x'], [9, 'ix'], [5, 'v'], [4, 'iv'], [1, 'i']]) while (x >= v) { out += r; x -= v; }
   return kase === 'upper' ? out.toUpperCase() : out;
 }
+const TR_REFS = /^(bibliograf(i|ia|ie|ía|y)|references?|referencat|referenzen|références|referencias|riferimenti|literatur(e|a)?|works cited|sources)\s*:?$/i;
 // Whether a text is in the language the copy is made in (and not in the document's own): long enough to tell.
 function trSameLanguage(job, text) {
   const t = String(text || '').replace(/\s+/g, ' ').trim();
@@ -9796,8 +9835,10 @@ function trStructure(job, pages) {
   // (down to the lowest content the pages have above their footers: a caption may sit just above the page number)
   // (with a little grace below it, as the copy's lines may sit a point or two lower than the original's, never into the
   // footer)
-  bottom -= 3;
   if (foots.length) bottom = Math.max(bottom, Math.max(...foots.map(l => l.y + 0.8 * l.size)) + 2);
+  // the first baseline of body text on a page, the most usual
+  const firsts = flow.map(p => p.lines.filter(l => !(p.heads || []).includes(l)).sort((a, b) => b.y - a.y)[0]).filter(l => l && Math.abs(l.size - job.body) < 0.3).map(l => l.y);
+  job.firstBase = firsts.length >= 3 ? trUsual(firsts) : null;
   const counts = new Map(); for (const p of flow) counts.set(p.cols.length, (counts.get(p.cols.length) || 0) + 1);
   const ncol = [...counts].sort((a, b) => b[1] - a[1])[0][0], same = flow.filter(p => p.cols.length === ncol);
   // The text block is where most pages have it; a page whose columns come out a little off (a list of references

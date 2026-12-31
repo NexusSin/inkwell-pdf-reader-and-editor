@@ -195,7 +195,7 @@ export async function run(b, t) {
     const wrong = Object.entries(map).filter(([a, b]) => count(a) || count(b) < 2);
     t.ok(`translated copy (abbreviations, ${doc} into ${to}): each defined abbreviation is written in the new language's form, every time, and the summary lists them`,
       !wrong.length && Object.entries(map).every(([a, b]) => sum.includes(`${a} → ${b} (`)) && /^Abbreviations: /m.test(sum), JSON.stringify({ wrong, txt, sum }));
-    if (to === 'en') t.ok('translated copy (abbreviations): one long form per abbreviation: NUMA is "Non-Uniform Memory Access" wherever it is spelled out', /NUMA \(Non-Uniform Memory Access\)/.test(txt), txt);
+    if (to === 'en') t.ok('translated copy (abbreviations): one long form per abbreviation: NUMA is "Non-Uniform Memory Access" wherever it is spelled out', /NUMA/.test(txt) && /Non-Uniform Memory Access/.test(txt) && !/Not Equal|Unequal/i.test(txt), txt);
     t.ok(`translated copy (abbreviations, ${doc} into ${to}): HPC (already the international form), NASA and the code MPI_Init stay as written`,
       count('HPC') >= 2 && count('NASA') === 1 && /MPI_Init/.test(txt) && !/HPC →|NASA →/.test(sum), JSON.stringify({ txt, sum, other }));
     await ev(`[...document.querySelectorAll('.modal .sheet-foot .btn')].find(x => x.textContent === 'Done').click()`);
@@ -220,8 +220,21 @@ export async function run(b, t) {
   t.ok('translated copy (word processor): the bullets are drawn in the original\'s own glyphs and font', bullet(RM).length === 3 && JSON.stringify(bullet(CM)) === JSON.stringify(bullet(RM)), JSON.stringify({ orig: bullet(RM), copy: bullet(CM) }));
   t.ok('translated copy (word processor): the English bibliography is kept as it was drawn, not set again', /A\. Smith and B\. Jones\. Memory management in high performance computing systems/.test(repPages.join(' ')) && !rep.some(b => /Smith|Wilson|Brown/.test(b.text)), JSON.stringify(rep.filter(b => /Smith/.test(b.text))));
   t.ok('translated copy (word processor): a contents entry that wraps has its page number on its last line', (() => { const n = rep.find(b => b.text === '1.2'); if (!n) return false; const lines = rep.filter(b => /\p{L}/u.test(b.text) && b.y >= n.y - 1 && b.y < n.y + 25 && b.x > n.x + 20); const last = lines.sort((a, c) => c.y - a.y)[0]; return lines.length === 2 && rep.some(b => b.text === '2' && Math.abs(b.y - last.y) < 2); })(), JSON.stringify(rep.filter(b => b.y < 300).map(b => [b.text.slice(0, 30), b.x, b.y])));
+  // a list item's wrapped line starts at the item's text, not at its bullet (the third item wraps: "...themselves (9).")
+  const cont = rep.find(b => /themselves|eux-mêmes/.test(b.text) && b.text.length < 40), firstL = cont && rep.filter(b => b.y < cont.y && cont.y - b.y < 20).sort((a, c) => c.y - a.y)[0];
+  t.ok('translated copy (word processor): a list item\'s wrapped lines start at its text, not at its bullet', cont && firstL && cont.x > firstL.x + 5, JSON.stringify({ cont, firstL }));
   await ev(`[...document.querySelectorAll('.modal .sheet-foot .btn')].find(x => x.textContent === 'Done').click()`);
   await clean('word processor report');
+
+  // ---- a cover set by a word processor: its centred lines stay centred, the widest of them too
+  await desktop('cover-en', ['en_fr'], 'fr');
+  await ev(`document.querySelector('#trCopyPdf').click()`);
+  await summary();
+  const cov = await ev(`window.__native.typeset.flatMap(r => r.pages.flatMap(p => p.blocks.map(b => ({ x: b.x, w: b.w, align: b.align, text: b.spans.map(s => s.text).join('').trim() }))))`);
+  const CV = await model(fixture('cover-en.pdf')), prog = cov.find(b => /Master|programme|Information/i.test(b.text));
+  t.ok('translated copy (word processor): a cover\'s widest centred line stays centred on its axis', prog && prog.align === 'center', JSON.stringify({ prog, cov: cov.map(b => [b.text.slice(0, 30), b.align]) }));
+  await ev(`[...document.querySelectorAll('.modal .sheet-foot .btn')].find(x => x.textContent === 'Done').click()`);
+  await clean('word processor cover');
 
   // ---- a LaTeX paper into French: its own fonts, sizes, justified lines, mathematics and links
   await desktop('latex-paper', ['en_fr'], 'fr');
