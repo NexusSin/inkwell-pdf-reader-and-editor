@@ -883,10 +883,14 @@ function registerIpc() {
   // downloads after the person agreed in its dialog. translation.js checks every file against the list.
   const noExtra = extra => { if (extra.some(a => a !== undefined)) throw new Error('Bad translation request.'); };
   handle('inkwell:translation-list', (_win, _st, ...extra) => { noExtra(extra); return translation.list(); });
-  handle('inkwell:translation-download', (win, _st, pairs, ...extra) => {
+  // (with a language's spelling dictionary when `dict` names one; no models at all when only the dictionary is missing)
+  handle('inkwell:translation-download', (win, _st, pairs, dict, ...extra) => {
     noExtra(extra);
-    return translation.download(translation.checkPairs(pairs), p => sendTranslationProgress(win, p), win.id);
+    const lang = translation.checkDictLang(dict ?? null);
+    const list = lang && Array.isArray(pairs) && pairs.length === 0 ? [] : translation.checkPairs(pairs);
+    return translation.download(list, p => sendTranslationProgress(win, p), win.id, lang);
   });
+  handle('inkwell:translation-dictionary', (_win, _st, lang, ...extra) => { noExtra(extra); return translation.dictionary(translation.checkDictLang(lang)); });
   on('inkwell:translation-cancel', win => translation.cancel(win.id));
   handle('inkwell:translation-model', (_win, _st, pair, ...extra) => { noExtra(extra); return translation.model(translation.checkPair(pair)); });
   handle('inkwell:translation-remove', (_win, _st, lang, ...extra) => { noExtra(extra); return translation.remove(translation.checkLang(lang)); });

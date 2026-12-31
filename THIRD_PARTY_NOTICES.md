@@ -67,6 +67,63 @@ if the person agrees, and keeps it in its own folder (`translation-models` in th
 The engine and the models are covered by the Mozilla Public License 2.0, a file-level copyleft license. Inkwell uses
 them unmodified, and Inkwell's own code stays under the MIT License. Their source code: <https://github.com/mozilla/translations>.
 
+## Spelling check of translated copies (the desktop app)
+
+A translated copy's words are checked against a Hunspell dictionary of its language by
+[nspell](https://github.com/wooorm/nspell), which `scripts/vendor.mjs` puts together into `src/vendor/nspell/nspell.js`
+next to its license.
+
+| Component | Version | License | Copyright | License text |
+|---|---|---|---|---|
+| [nspell](https://github.com/wooorm/nspell) | 2.1.5 | MIT | Titus Wormer | `src/vendor/nspell/LICENSE` |
+
+The dictionaries are not part of Inkwell: the desktop app downloads a language's dictionary from the npm registry with
+that language's translation model (or on its own, when the model is already there), if the person agrees, and keeps it
+with the models (`translation-models/dict-<language>` in the app's user data), together with its own license file
+(`license.txt`, where the package has one). They are the Hunspell dictionaries collected by Titus Wormer in
+<https://github.com/wooorm/dictionaries>, each pinned by version and SHA-256 in `electron/spell-dictionaries.json`, used
+unmodified as data. Each keeps its own license; those under the GPL or AGPL are never bundled with Inkwell, whose own
+code stays under the MIT License.
+
+| Dictionary (npm package) | Version | License | Download | On disk |
+|---|---|---|---|---|
+| Belarusian (`dictionary-be`) | 1.0.0 | CC-BY-SA-3.0 | 0.35 MB | 1.7 MB |
+| Bulgarian (`dictionary-bg`) | 2.0.0 | GPL-2.0 OR LGPL-2.1 OR MPL-1.1 | 0.29 MB | 1.5 MB |
+| Bosnian (`dictionary-bs`) | 1.0.2 | LGPL-3.0 | 0.34 MB | 1.5 MB |
+| Catalan (`dictionary-ca`) | 3.0.0 | GPL-2.0 OR LGPL-2.1 | 0.71 MB | 2.8 MB |
+| Czech (`dictionary-cs`) | 4.0.0 | GPL-2.0 | 0.89 MB | 3.6 MB |
+| Danish (`dictionary-da`) | 6.0.0 | GPL-2.0 OR LGPL-2.1 OR MPL-1.1 | 0.84 MB | 3.6 MB |
+| German (`dictionary-de`) | 3.0.0 | GPL-2.0 OR GPL-3.0 | 0.33 MB | 1.1 MB |
+| Greek (`dictionary-el`) | 4.0.0 | GPL-2.0 OR LGPL-2.1 OR MPL-1.1 | 2.45 MB | 18.5 MB |
+| English (`dictionary-en`) | 4.0.0 | MIT AND BSD | 0.19 MB | 0.5 MB |
+| Spanish (`dictionary-es`) | 4.0.0 | GPL-3.0 OR LGPL-3.0 OR MPL-1.1 | 0.23 MB | 0.8 MB |
+| Estonian (`dictionary-et`) | 2.0.0 | LGPL-2.1 | 0.83 MB | 4.5 MB |
+| Basque (`dictionary-eu`) | 4.0.0 | GPL-2.0 | 0.81 MB | 4.8 MB |
+| Persian (`dictionary-fa`) | 2.0.0 | Apache-2.0 | 0.35 MB | 2.5 MB |
+| French (`dictionary-fr`) | 3.0.0 | MPL-2.0 | 0.33 MB | 1.4 MB |
+| Galician (`dictionary-gl`) | 3.0.0 | GPL-3.0 | 1.67 MB | 9.3 MB |
+| Hebrew (`dictionary-he`) | 2.0.0 | AGPL-3.0 | 0.88 MB | 5.5 MB |
+| Croatian (`dictionary-hr`) | 2.0.0 | LGPL-2.1 OR SISSL | 0.22 MB | 0.8 MB |
+| Hungarian (`dictionary-hu`) | 3.0.0 | GPL-2.0 OR LGPL-2.1 OR MPL-1.1 | 0.60 MB | 3.7 MB |
+| Icelandic (`dictionary-is`) | 2.0.0 | CC-BY-SA-3.0 | 0.67 MB | 2.6 MB |
+| Italian (`dictionary-it`) | 2.0.0 | GPL-3.0 | 0.36 MB | 1.3 MB |
+| Korean (`dictionary-ko`) | 2.0.0 | GPL-2.0 OR LGPL-2.1 OR MPL-1.1 | 0.81 MB | 13.3 MB |
+| Lithuanian (`dictionary-lt`) | 2.0.0 | BSD-3-Clause | 0.32 MB | 1.2 MB |
+| Latvian (`dictionary-lv`) | 2.0.0 | LGPL-2.1 | 0.34 MB | 1.9 MB |
+| Norwegian Bokmål (`dictionary-nb`) | 3.0.0 | GPL-2.0 | 1.33 MB | 5.1 MB |
+| Dutch (`dictionary-nl`) | 2.0.0 | BSD-3-Clause OR CC-BY-3.0 | 0.80 MB | 2.4 MB |
+| Polish (`dictionary-pl`) | 2.0.0 | GPL-3.0 OR LGPL-3.0 OR MPL-2.0 | 1.10 MB | 4.7 MB |
+| Portuguese (`dictionary-pt`) | 4.0.0 | LGPL-3.0 OR MPL-2.0 | 1.32 MB | 5.2 MB |
+| Romanian (`dictionary-ro`) | 3.0.0 | GPL-2.0 OR LGPL-2.1 OR MPL-1.1 | 0.57 MB | 2.2 MB |
+| Russian (`dictionary-ru`) | 3.0.0 | BSD-3-Clause | 0.58 MB | 3.4 MB |
+| Slovak (`dictionary-sk`) | 2.0.0 | GPL-2.0 OR LGPL-2.1 OR MPL-1.1 | 0.84 MB | 3.4 MB |
+| Slovenian (`dictionary-sl`) | 3.0.0 | GPL-3.0 OR LGPL-2.1 | 1.13 MB | 3.0 MB |
+| Serbian (`dictionary-sr`) | 4.0.0 | GPL-2.0 OR LGPL-2.1 OR MPL-1.1 OR CC-BY-SA-3.0 | 0.75 MB | 4.2 MB |
+| Swedish (`dictionary-sv`) | 4.0.0 | LGPL-3.0 | 0.71 MB | 2.3 MB |
+| Turkish (`dictionary-tr`) | 2.0.0 | MIT | 2.18 MB | 8.9 MB |
+| Ukrainian (`dictionary-uk`) | 4.0.0 | GPL-3.0 | 1.43 MB | 8.3 MB |
+| Vietnamese (`dictionary-vi`) | 3.0.0 | GPL-2.0 | 0.02 MB | 0.0 MB |
+
 ## In the desktop app (Linux and Windows)
 
 | Component | Version | License | License text |

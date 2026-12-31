@@ -34,10 +34,12 @@ window.claude = { use: async (n) => {
 // models: the translation models already downloaded ("fr_en"); null leaves translation out. The models' bytes come
 // from the test server's /models/<pair>/<type>, which serves the real ones from the model cache (harness.mjs). A test
 // changes window.__native.tr: hold (a download stops at 40% until tr.release()), fail (a download fails with it).
+// dicts: the languages whose spelling dictionary is on this computer (the test server's /dicts/<lang>/aff and dic,
+// from the cached package); the others have none, so a copy into them is made without the spelling check.
 // translation.typeset stands in for the desktop app's hidden window (electron/typeset.js): it draws each block's words
 // in Helvetica with pdf-lib, on pages of the sizes asked for, and keeps each request in window.__native.typeset.
 // typesetHold makes it wait until tr.releaseTypeset().
-export function desktopBridge({ ready = [], recent = ['basic', 'second'], pick = ['second'], update = 'current', models = [] } = {}) {
+export function desktopBridge({ ready = [], recent = ['basic', 'second'], pick = ['second'], update = 'current', models = [], dicts = ['en'] } = {}) {
   return `
 (() => {
   const N = window.__native = { calls: [], saves: [], handlers: { open: [], menu: [], close: [], progress: [], closeForUpdate: [], trProgress: [] }, dirty: null, hasDoc: null };
@@ -88,12 +90,17 @@ export function desktopBridge({ ready = [], recent = ['basic', 'second'], pick =
     onCloseForUpdate: on('closeForUpdate'),
     keepOpenForUpdate: () => { N.calls.push(['keepOpenForUpdate']); },
   };
-  N.tr = { have: new Set(${JSON.stringify(models || [])}), hold: false, release: null, cancel: null, fail: null, typesetHold: false, releaseTypeset: null };
+  N.tr = { have: new Set(${JSON.stringify(models || [])}), dicts: new Set(${JSON.stringify(dicts || [])}), hold: false, release: null, cancel: null, fail: null, typesetHold: false, releaseTypeset: null };
   N.typeset = [];
   const LIST = ${JSON.stringify(models ? MODEL_LIST : [])};
   const key = p => p.from + '_' + p.to;
   const translation = Object.freeze({
-    list: async () => { N.calls.push(['translation.list']); return LIST.map(p => ({ from: p.from, to: p.to, size: p.size, downloaded: N.tr.have.has(key(p)), onDisk: N.tr.have.has(key(p)) ? p.raw : 0 })); },
+    list: async () => { N.calls.push(['translation.list']); return LIST.map(p => ({ from: p.from, to: p.to, size: p.size, downloaded: N.tr.have.has(key(p)), onDisk: N.tr.have.has(key(p)) ? p.raw : 0, dict: N.tr.dicts.has(p.to) ? { size: 200000, downloaded: true, license: '(MIT AND BSD)' } : null })); },
+    dictionary: async lang => {
+      N.calls.push(['translation.dictionary', lang]);
+      const get = async k => { const r = await fetch('/dicts/' + lang + '/' + k); if (!r.ok) throw new Error('This dictionary is not downloaded.'); return new Uint8Array(await r.arrayBuffer()); };
+      return { aff: await get('aff'), dic: await get('dic') };
+    },
     download: pairs => new Promise(res => {
       N.calls.push(['translation.download', pairs.map(key)]);
       const todo = pairs.filter(p => !N.tr.have.has(key(p))), total = todo.reduce((s, p) => s + LIST.find(x => key(x) === key(p)).size, 0);

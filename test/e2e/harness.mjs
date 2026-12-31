@@ -32,6 +32,16 @@ function modelFile(pair, type) {
   return unpacked.get(file);
 }
 
+// A spelling dictionary's .aff or .dic, from its package in the model cache (scripts/translation.mjs, fetchDictionary),
+// checked as the desktop app checks it (electron/spell-files.js). null when the cache does not hold it.
+const spellFiles = createRequire(import.meta.url)('../../electron/spell-files.js');
+const DICTS = JSON.parse(readFileSync(join(here, '..', '..', 'electron', 'spell-dictionaries.json'), 'utf8'));
+function dictFile(lang, kind) {
+  const d = DICTS.langs[lang], file = d && join(MODEL_CACHE, d.sha256);
+  if (!file || !existsSync(file)) return null;
+  try { return spellFiles.dictionaryFiles(readFileSync(file), d)[kind]; } catch { return null; }
+}
+
 // /app/* is src/, /fixtures/* is test/e2e/fixtures/, /models/<pair>/<type> a translation model's file (modelFile),
 // /sysfonts/<PostScript name> an installed font, as the desktop app finds it (electron/fonts.js). Requests cannot leave
 // those folders.
@@ -43,6 +53,13 @@ function serve(port) {
     if (top === 'sysfonts') {
       let name = ''; try { name = decodeURIComponent(rest.join('/')); } catch { /* a malformed escape: no such font */ }
       installedFonts.find(name, { truetype: url.searchParams.get('tt') === '1' }).then(f => { res.writeHead(f ? 200 : 404, f ? { 'content-type': 'font/otf', 'x-font-name': f.name, 'cache-control': 'no-store' } : {}); res.end(f ? Buffer.from(f.bytes) : undefined); }, () => { res.writeHead(404); res.end(); });
+      return;
+    }
+    // /dicts/<lang>/aff and /dicts/<lang>/dic: a spelling dictionary's files, from its package in the model cache
+    if (top === 'dicts') {
+      const body = rest.length === 2 && /^(aff|dic)$/.test(rest[1]) ? dictFile(decodeURIComponent(rest[0]), rest[1]) : null;
+      res.writeHead(body ? 200 : 404, body ? { 'content-type': 'text/plain; charset=utf-8', 'cache-control': 'no-store' } : {});
+      res.end(body || undefined);
       return;
     }
     if (top === 'models') {

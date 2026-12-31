@@ -91,6 +91,14 @@ export async function fetchModelPair({ from, to }, cacheDir = MODEL_CACHE, log =
   return out;
 }
 
+// A language's spelling dictionary package (electron/spell-dictionaries.json), into the cache like the models: the
+// tests serve it to the app as the npm registry would. Returns the cached tarball's path.
+export async function fetchDictionary(lang, cacheDir = MODEL_CACHE, log = console.log) {
+  const m = JSON.parse(readFileSync(join(root, 'electron', 'spell-dictionaries.json'), 'utf8')), d = m.langs[lang];
+  if (!d) throw new Error(`spelling: no ${lang} dictionary in electron/spell-dictionaries.json`);
+  return (await cached(cacheDir, m.base + d.path, d.size, d.sha256, log, 'spelling')).file;
+}
+
 // ---------- node scripts/translation.mjs --update ----------
 
 const SETTINGS = 'https://firefox.settings.services.mozilla.com/v1/buckets/main/collections/translations-models-v2/changeset?_expected=0';

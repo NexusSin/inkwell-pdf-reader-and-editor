@@ -39,6 +39,7 @@
     "electron": "45.5.0",
     "electron-builder": "26.18.0",
     "kokoro-js": "1.2.1",
+    "nspell": "2.1.5",
     "pdf-lib": "1.17.1",
     "pdfjs-dist": "4.10.38",
     "tesseract.js": "7.0.0",

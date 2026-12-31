@@ -62,7 +62,7 @@ const INJECT = `(() => {
 const BRIDGE_FUNCTIONS = ['ready', 'onOpenFiles', 'openDialog', 'openInNewWindow', 'setHasDocument', 'fileIdForDrop', 'save', 'exportFile',
   'setDirty', 'onCloseRequested', 'close', 'print', 'onMenu', 'printers', 'printTo', 'menuModel', 'menuPick', 'titleBar',
   'checkUpdate', 'downloadUpdate', 'cancelUpdate', 'installUpdate', 'onUpdateProgress', 'onCloseForUpdate', 'keepOpenForUpdate'];
-const TRANSLATION_FUNCTIONS = ['list', 'download', 'cancel', 'onProgress', 'model', 'remove', 'typeset'];
+const TRANSLATION_FUNCTIONS = ['list', 'download', 'cancel', 'onProgress', 'model', 'dictionary', 'remove', 'typeset'];
 
 // Paths that must not get out of src/. Chromium folds plain "..", so these use encoded separators.
 const ESCAPES = ['/..%2fpackage.json', '/vendor/..%2f..%2fpackage.json', '/%2e%2e%2fpackage.json', '/vendor%2f..%2f..%2fpackage.json',
@@ -358,12 +358,18 @@ async function translationChecks({ ok, page, iso }) {
     [`https://${H}/${P}x.zst?a=1`, false], [`https://${H}/main-workspace/translations-wasm/x.wasm`, false], [`https://${H}.evil.example/${P}x.zst`, false],
     [`https://u:p@${H}/${P}x.zst`, false], [`https://${H}/${P}../../x.zst`, false]].filter(([u, want]) => translation.allowedUrl(u, null) !== want);
   ok("translation: downloads go to Mozilla's CDN over HTTPS only, to the models' own folder", !urls.length, JSON.stringify(urls));
+  // (the spelling dictionaries: the npm registry, the pinned packages' own paths only)
+  const D = translation.DICTS, DH = translation.DICT_HOST, dp = D.langs.en.path;
+  const dUrls = [[`https://${DH}/${dp}`, true], [`http://${DH}/${dp}`, false], [`https://${DH}/${dp}?x=1`, false], [`https://${DH}/dictionary-en/-/dictionary-en-9.9.9.tgz`, false],
+    [`https://${DH}/left-pad`, false], [`https://${DH}.evil.example/${dp}`, false], [`https://${H}/${dp}`, false]].filter(([u, want]) => translation.allowedUrl(u, null) !== want);
+  ok('spelling: dictionaries come from the npm registry over HTTPS, only the pinned packages', !dUrls.length && Object.keys(D.langs).length >= 30, JSON.stringify(dUrls));
   if (app.isPackaged) return;
 
   // the model cache, filled once like the voice model's
-  const { fetchModelPair, MODEL_CACHE } = await import(require('node:url').pathToFileURL(path.join(__dirname, '..', 'scripts', 'translation.mjs')).href);
+  const { fetchModelPair, fetchDictionary, MODEL_CACHE } = await import(require('node:url').pathToFileURL(path.join(__dirname, '..', 'scripts', 'translation.mjs')).href);
   await fetchModelPair({ from: 'fr', to: 'en' }, MODEL_CACHE, () => {});
-  const files = new Map(Object.values(M.pairs).flatMap(p => p.files).map(f => [`/${f.path}`, f]));
+  await fetchDictionary('en', MODEL_CACHE, () => {});
+  const files = new Map([...Object.values(M.pairs).flatMap(p => p.files), ...Object.values(translation.DICTS.langs)].map(f => [`/${f.path}`, f]));
   let base = '', held = null;
   const server = http.createServer((req, res) => {
     const f = files.get(req.url);
@@ -393,6 +399,29 @@ async function translationChecks({ ok, page, iso }) {
       && got.last?.received === size && got.last?.total === size, JSON.stringify(got));
     ok('translation: it is kept in userData/translation-models, whole, with nothing left over', fs.existsSync(path.join(root, 'fr_en', 'pair.json'))
       && fs.readdirSync(path.join(root, 'fr_en')).sort().join() === 'lex.bin,model.bin,pair.json,vocab.bin' && !leftovers().length, fs.existsSync(root) ? fs.readdirSync(root).join() : 'no folder');
+
+    // the English spelling dictionary, asked for with the model (here on its own: the model is already there), fetched
+    // from the npm registry's place on 127.0.0.1, checked, unpacked to its .aff and .dic, and used in its worker
+    const dict = await page(`const n = window.inkwellNative.translation, seen = [];
+      const off = n.onProgress(p => seen.push(p));
+      const r = await n.download([], 'en');
+      off();
+      const en = (await n.list()).find(p => p.to === 'en' && p.dict)?.dict, d = await n.dictionary('en');
+      const w = new Worker('/spell-worker.js'), call = m => new Promise(res => { w.onmessage = e => res(e.data); w.postMessage({ id: 1, ...m }); });
+      const loaded = await call({ type: 'load', aff: d.aff, dic: d.dic }), looked = await call({ type: 'look', words: ['latency', 'lattency'] });
+      w.terminate();
+      return { r, en, aff: d.aff.length, dic: d.dic.length, last: seen.at(-1), loaded: loaded.type, looked: looked.res?.map(x => [x.w, x.ok, x.doubled || []]) };`);
+    const DE = translation.DICTS.langs.en;
+    ok('spelling: a dictionary downloads with the model, checked and unpacked, with progress', dict.r?.ok === true && dict.r.dictionary === true && dict.en?.downloaded === true
+      && dict.aff === DE.aff.size && dict.dic === DE.dic.size && dict.last?.received === DE.size && fs.readdirSync(path.join(root, 'dict-en')).sort().join() === 'dict.json,dictionary.aff,dictionary.dic,license.txt' && !leftovers().length, JSON.stringify({ ...dict, looked: undefined }));
+    ok('spelling: the downloaded dictionary checks words in its worker under the CSP', dict.loaded === 'loaded' && JSON.stringify(dict.looked) === JSON.stringify([['latency', true, []], ['lattency', false, ['latency']]]), JSON.stringify(dict.looked));
+    const dictBad = await page(`const n = window.inkwellNative.translation, refused = async f => { try { await f(); return 'resolved'; } catch (e) { return e.message; } };
+      return { fr: await n.download([], 'fr'), bad: [await refused(() => n.download([], 'zz')), await refused(() => n.download([], '../en')), await refused(() => n.dictionary('xx')), await refused(() => n.dictionary('fr'))] };`);
+    ok('spelling: a dictionary whose checksum differs is refused and leaves nothing; other languages are refused', dictBad.fr?.ok === true && dictBad.fr.dictionary === false && /checksum/.test(dictBad.fr.dictReason)
+      && !fs.existsSync(path.join(root, 'dict-fr')) && !leftovers().length && dictBad.bad.slice(0, 3).every(m => m === 'Bad translation request.') && /not downloaded/.test(dictBad.bad[3]), JSON.stringify(dictBad));
+    fs.writeFileSync(path.join(root, 'dict-en', 'dictionary.aff'), 'damaged');
+    const dictDamaged = await page(`try { await window.inkwellNative.translation.dictionary('en'); return 'resolved'; } catch (e) { return e.message; }`);
+    ok('spelling: a damaged dictionary is not handed over, and is removed', /damaged/.test(dictDamaged) && !fs.existsSync(path.join(root, 'dict-en')), dictDamaged);
     const translated = await page(`${WORKER}
       try {
         const m = await window.inkwellNative.translation.model({ from: 'fr', to: 'en' });
@@ -495,7 +524,10 @@ async function translatedCopyChecks({ ok, page, waitFor, fixtures, internals }) 
   const { fetchModelPair, MODEL_CACHE } = await import(require('node:url').pathToFileURL(path.join(__dirname, '..', 'scripts', 'translation.mjs')).href);
   const { reportDoc, REPORT } = await import(require('node:url').pathToFileURL(path.join(__dirname, '..', 'test', 'e2e', 'fixtures.mjs')).href);
   for (const to of ['fr', 'ar']) await fetchModelPair({ from: 'en', to }, MODEL_CACHE, () => {});
-  const files = new Map(Object.values(translation.MANIFEST.pairs).flatMap(p => p.files).map(f => [`/${f.path}`, f]));
+  // (and the French spelling dictionary, which comes with the model; Arabic has none, so its copy is not checked)
+  const { fetchDictionary } = await import(require('node:url').pathToFileURL(path.join(__dirname, '..', 'scripts', 'translation.mjs')).href);
+  await fetchDictionary('fr', MODEL_CACHE, () => {});
+  const files = new Map([...Object.values(translation.MANIFEST.pairs).flatMap(p => p.files), ...Object.values(translation.DICTS.langs)].map(f => [`/${f.path}`, f]));
   const server = http.createServer((req, res) => {
     const f = files.get(req.url), cached = f && path.join(MODEL_CACHE, f.sha256);
     if (!f || !fs.existsSync(cached)) { res.writeHead(404); res.end(); return; }
@@ -506,8 +538,8 @@ async function translatedCopyChecks({ ok, page, waitFor, fixtures, internals }) 
   process.env.INKWELL_TRANSLATION_URL = `http://127.0.0.1:${server.address().port}/`;
   let second = null, secondWin = null;
   try {
-    const got = await page(`return window.inkwellNative.translation.download([{ from: 'en', to: 'fr' }]).then(async a => [a, await window.inkwellNative.translation.download([{ from: 'en', to: 'ar' }])])`);
-    ok('translated copy: the English to French and English to Arabic models download', got.every(r => r?.ok === true), JSON.stringify(got));
+    const got = await page(`return window.inkwellNative.translation.download([{ from: 'en', to: 'fr' }], 'fr').then(async a => [a, await window.inkwellNative.translation.download([{ from: 'en', to: 'ar' }])])`);
+    ok('translated copy: the English to French and English to Arabic models download, French with its spelling dictionary', got.every(r => r?.ok === true) && got[0].dictionary === true, JSON.stringify(got));
     const report = path.join(fixtures.docs, 'report.pdf');
     fs.writeFileSync(report, await reportDoc());
     const ownFonts = POPPLER ? new Set(poppler('pdffonts', [report]).split('\n').slice(2).filter(Boolean).map(l => l.trim().split(/\s+/)[0])) : new Set();
@@ -533,6 +565,9 @@ async function translatedCopyChecks({ ok, page, waitFor, fixtures, internals }) 
       ok(`translated copy (${name}): saved through the save dialog, named after the language`, done >= 0 && copies[to].asked === `report (${name}).pdf` && fs.existsSync(target)
         && summary.text.includes(`Saved report (${name}).pdf, in ${name}.`), JSON.stringify({ ...copies[to], spec: undefined }));
     }
+    // (the French copy is checked against the French dictionary, in its worker in the real app; Arabic has none)
+    ok('translated copy: the French copy is spell-checked, the Arabic one says why it is not', copies.fr?.summary && !/Spelling not checked/.test(copies.fr.summary.text)
+      && /Spelling not checked: there is no spelling dictionary for Arabic\./.test(copies.ar?.summary?.text || ''), JSON.stringify({ fr: copies.fr?.summary?.text, ar: copies.ar?.summary?.text }));
     ok('translated copy: the open document is not changed', fs.readFileSync(report).equals(before) && await js(`return document.title`) === 'report.pdf \u2013 Inkwell PDF', await js(`return document.title`));
     if (!POPPLER) { ok('translated copy: poppler-utils (pdftotext) is installed, to check the copies', false); return; }
     for (const [to, c] of Object.entries(copies)) {

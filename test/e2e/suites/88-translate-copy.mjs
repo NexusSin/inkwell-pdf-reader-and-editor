@@ -13,7 +13,7 @@ import { desktopBridge } from '../mocks.mjs';
 import { ROOT, sleep } from '../harness.mjs';
 import { PAGE_HELPERS } from './30-comments.mjs';
 import { TOC_ROWS, TOC_TITLE_X } from '../fixtures.mjs';
-import { fetchModelPair } from '../../../scripts/translation.mjs';
+import { fetchDictionary, fetchModelPair } from '../../../scripts/translation.mjs';
 
 const q = s => JSON.stringify(s);
 const RESET = (to = 'en') => `localStorage.setItem('inkwell.translateTo', '"${to}"'); localStorage.setItem('inkwell.toolsPanel', 'false');\n`;
@@ -57,6 +57,7 @@ export async function run(b, t) {
   await fetchModelPair({ from: 'fr', to: 'en' });   // the real models, into the model cache (once)
   await fetchModelPair({ from: 'en', to: 'fr' });
   await fetchModelPair({ from: 'sq', to: 'en' });
+  await fetchDictionary('en');   // the English spelling dictionary, which the test server hands to the bridge
   const calls = name => ev(`window.__native.calls.filter(c => c[0] === ${q(name)})`);
   const toasts = () => ev(`[...document.querySelectorAll('#toasts .toast')].map(x => x.textContent).join(' | ')`);
   const exported = async () => Buffer.from(await ev('Array.from(window.__native.exported || [])'));
@@ -258,6 +259,63 @@ export async function run(b, t) {
   ];
   const once = await ev(`import('/app/app.js').then(m => ${q(REPEATS)}.map(([out, src]) => m.trNoRepeats(out, src)))`);
   REPEATS.forEach(([out, , want], k) => t.ok(`translated copy: a word written twice by the model ${want === out ? 'stays twice where the original repeats one too' : 'is written once'} ("${out.slice(0, 50)}…")`, once[k] === want, JSON.stringify({ got: once[k], want })));
+  // ---- the spelling check: the real English dictionary, in its worker. Each misspelling the offline model made in a
+  // thesis is fixed where the fix is plain (one word a letter away); nothing else is touched: a word that is right, one
+  // the original itself writes (English terms in an Albanian thesis), a name, an abbreviation, a code, an address
+  const SPELL = [
+    ['The lattency and scalpability of the tbles in memory alocation matter.', 'The latency and scalability of the tables in memory allocation matter.'],
+    ['Algorithts for the 99th percentil improve appliability across hieraries.', 'Algorithms for the 99th percentile improve applicability across hierarchies.'],
+    ['Its predicability helps. Escalability and Lattency are key.', 'Its predictability helps. Scalability and Latency are key.'],
+    // (left as they are: the original's words throughput, middleware, multithreaded and Helbecque; HPC and OpenMP;
+    // MPI_Init; an address; and stationry, which has two fixes a letter away: stationary and stationery)
+    ['Helbecque measured throughput of multithreaded middleware with HPC and OpenMP, MPI_Init and https://example.org/tbles, using stationry tools.',
+      'Helbecque measured throughput of multithreaded middleware with HPC and OpenMP, MPI_Init and https://example.org/tbles, using stationry tools.'],
+    // (words right that the dictionary lacks: a known word with an ending or a prefix, a British spelling; a phrase it
+    // does not know; and a misspelling one edit from two words, Refining and Refraining, which is listed, not guessed)
+    ['Genomic topologies stay uncontained in neighbouring modelling, avant-garde work. Refrining algorithms helps.',
+      'Genomic topologies stay uncontained in neighbouring modelling, avant-garde work. Refrining algorithms helps.'],
+    // (the document's own words elsewhere, which settle "tbles" and "alocation" between their one-letter neighbours)
+    ['The hash tables are described with the memory allocation.', 'The hash tables are described with the memory allocation.'],
+  ];
+  const spelt = await ev(`(async () => {
+    const m = await import('/app/app.js'), job = { from: 'sq', to: 'en' };
+    const pages = [{ lines: [{ text: 'Ky studim mat throughput në middleware multithreaded (Helbecque).' }], names: new Set(['Helbecque']) }];
+    job.spell = await m.trSpellStart(job, pages);
+    if (!job.spell.ready) return { why: job.spell.why };
+    job.spell.retried = 99;   // (no translating again here: that needs the model)
+    const paras = ${q(SPELL)}.map(([t]) => ({ out: [{ look: null, text: t }], parts: [{ k: 'text', text: t }] }));
+    await m.trSpellParas(job, paras, 7);
+    const sp = job.spell; m.trSpellStop(sp);
+    return { out: paras.map(p => p.out[0].text), fixes: sp.fixes, flagged: sp.flagged };
+  })()`);
+  SPELL.forEach(([src, want], k) => t.ok(`translated copy (spelling): "${src.slice(0, 50)}…" ${src === want ? 'is left as it is' : 'is fixed'}`, spelt.out?.[k] === want, JSON.stringify({ got: spelt.out?.[k], want, why: spelt.why })));
+  t.ok('translated copy (spelling): each fix is listed with its page, and what stays unknown is listed to check',
+    spelt.fixes?.length === 11 && spelt.fixes.every(f => f.page === 7) && JSON.stringify(spelt.flagged) === JSON.stringify(['stationry', 'avant', 'garde', 'Refrining'].map(word => ({ page: 7, word }))), JSON.stringify({ fixes: spelt.fixes, flagged: spelt.flagged }));
+  const choice = await ev(`import('/app/app.js').then(m => [
+    m.trSpellChoice({ w: 'stationry', ok: false, missing: ['stationary', 'stationery'], doubled: [], sugg: ['stationary', 'stationery'], missing2: [] }),
+    m.trSpellChoice({ w: 'paris', ok: false, missing: [], doubled: [], sugg: ['Paris'], missing2: [] }),
+    m.trSpellChoice({ w: 'Lattency', ok: false, missing: [], doubled: ['latency'], sugg: ['Latency'], missing2: [] }),
+    m.trSpellChoice({ w: 'tbles', ok: false, missing: ['tables'], doubled: [], sugg: ['tables', 'tales', 'tiles'], missing2: [] }),
+    m.trSpellChoice({ w: 'tbles', ok: false, missing: ['tables'], doubled: [], sugg: ['tables', 'tales', 'tiles'], missing2: [] }, w => w === 'tables'),
+    m.trSpellSkip('NUMA'), m.trSpellSkip('OpenMP'), m.trSpellSkip('x86'), m.trSpellSkip('throughput', { source: new Set(['throughput']) }), m.trSpellSkip('tbles')])`);
+  t.ok('translated copy (spelling): two fixes a letter away, or a name for a word in lower case, are no fix, unless the document uses one of them only; the case is kept; names, abbreviations and the original\'s words are not checked',
+    JSON.stringify(choice) === JSON.stringify([null, null, 'Latency', null, 'tables', true, true, true, true, false]), JSON.stringify(choice));
+  // a damaged or hostile dictionary: one that is not a Hunspell dictionary is refused; one whose rules make it slow
+  // (a pattern that takes for ever to match) is stopped when its answer is late, worker and all
+  const hostile = await ev(`(async () => {
+    const m = await import('/app/app.js'), out = {};
+    const sp = { worker: new Worker('/app/spell-worker.js') };
+    try { await m.trSpellCall(sp, { type: 'load', aff: 'SET UTF-8\\n', dic: '<html>not a dictionary</html>' }, 5000); out.bad = 'loaded'; } catch (e) { out.bad = e.message; }
+    const sp2 = { worker: new Worker('/app/spell-worker.js') };
+    await m.trSpellCall(sp2, { type: 'load', aff: 'SET UTF-8\\nICONV 1\\nICONV (a+)+b x\\n', dic: '1\\naaaa\\n' }, 5000);
+    const t0 = Date.now();
+    try { await m.trSpellCall(sp2, { type: 'look', words: ['aaaaaaaaaaaaaaaaaaaaaaac'] }, 1500); out.slow = 'answered'; } catch (e) { out.slow = e.message; }
+    out.ms = Date.now() - t0; out.gone = sp2.worker === null;
+    m.trSpellStop(sp);
+    return out;
+  })()`);
+  t.ok('translated copy (spelling): a file that is not a Hunspell dictionary is refused, and a dictionary whose rules hang is stopped in time',
+    /not a Hunspell dictionary/.test(hostile.bad) && /took too long/.test(hostile.slow) && hostile.ms < 4000 && hostile.gone, JSON.stringify(hostile));
   // ...and a sentence the model already wrote right is left as it was
   const kept = 'Memory management in High Performance Computing (HPC) systems, such as those with Non-Volatile Memory (NVM), is essential.';
   t.ok('translated copy (abbreviations): a sentence whose abbreviations are already right is left as it was', await ev(`import('/app/app.js').then(m => m.trAcronymText({ to: 'en', abbr: m.trTableAbbr() }, ${q(kept)}, ''))`) === kept);

@@ -476,6 +476,24 @@ between paragraphs) in the new language; the copy may have more or fewer pages f
   is translated once, as the heading with its number and alone (a third time, as a sentence, only to vote on its
   words), and the one with fewer words that neither the other translations nor the document use, then more word
   pairs they use, is set in both places.
+- **Spelling** (`trSpellStart`, `trSpellParas`, `trSpellChoice`, `src/spell-worker.js`; `electron/spell-files.js`).
+  A copy's words are checked against a Hunspell dictionary of its language: one of wooorm's dictionaries, pinned in
+  `electron/spell-dictionaries.json` by its npm tarball's path, size and SHA-256 and by its `.aff`'s and `.dic`'s,
+  downloaded by `translation.js` from the npm registry (exact paths only, same session, checks and atomic folder as the
+  models) with the language's model and under the same question, or on its own the first time a copy is made in a
+  language whose model is already there. The tarball is unpacked in memory (gzip capped at the pinned sizes, a strict
+  tar reader) and only the `.aff`, `.dic` and licence are kept in `translation-models/dict-<lang>`, read back and
+  checked again on each use. The page hands them to a worker running nspell (bundled by `scripts/vendor.mjs` with no
+  eval), which answers per word: known, a known word with a common prefix or ending or in its British spelling
+  (left alone), or unknown with its suggestions and the words a letter missing, a letter doubled or two letters
+  missing away; each request is ended, worker and all, when its answer is late (a dictionary's patterns, from
+  outside, could hang it). Not checked: words the original has anywhere, names, abbreviations, codes, addresses. An
+  unknown word is fixed only when the fix is plain (one candidate a letter away, the document's own word where there
+  are several, never next to another unknown word); otherwise its sentence is translated again, alone and clause by
+  clause, and a wording with no unknown word and every name kept replaces it; what is left is listed in the summary
+  by page ("Words to check"), found again in the saved copy, and highlighted there with a note if the Translate
+  panel's "Highlight words to check in the copy" is on. A language with no dictionary, a dictionary not downloaded,
+  or one that knows too few of the words (another script) means no check, and the summary says why.
 - **Documents set by a word processor.** Figures float as LaTeX places them only in documents TeX made (the producer
   says so); in others a figure keeps its place in the reading order, and moves to the next page with the heading
   above it when it does not fit. A paragraph's alignment is decided for the whole paragraph, across a page or column

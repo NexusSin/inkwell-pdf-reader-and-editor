@@ -76,7 +76,8 @@ const api = {
   // translation models, downloaded by the main process (translation.js); a pair is { from, to }, as language codes
   translation: {
     list: () => call('inkwell:translation-list'),
-    download: pairs => call('inkwell:translation-download', Array.isArray(pairs) ? pairs.slice(0, 3).map(pairOf) : null),
+    download: (pairs, dict) => call('inkwell:translation-download', Array.isArray(pairs) ? pairs.slice(0, 3).map(pairOf) : null, typeof dict === 'string' ? dict : null),
+    dictionary: lang => call('inkwell:translation-dictionary', String(lang ?? '')),
     cancel: () => { ipcRenderer.send('inkwell:translation-cancel'); },
     onProgress: cb => listen('inkwell:translation-progress', p => cb(p)),
     model: pair => call('inkwell:translation-model', pairOf(pair)),

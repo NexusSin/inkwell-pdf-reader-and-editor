@@ -132,6 +132,37 @@ The language models are downloaded by the app when first needed, from Mozilla's 
 Translations models, Mozilla Public License 2.0, https://github.com/mozilla/firefox-translations-models
 `);
 
+// Spelling: nspell (Hunspell's .aff and .dic read in JavaScript), run by src/spell-worker.js on a translated copy's
+// words. Its CommonJS files are put together into one script that sets self.nspell, with no eval (the page's policy
+// allows none): each file a function, required by its path. Its one dependency, is-buffer, is not needed (the worker
+// hands it strings). The dictionaries themselves are downloaded with a language's model (electron/translation.js).
+const nsp = join(out, 'nspell'), nspLib = need(join(nm, 'nspell', 'lib'));
+mkdirSync(nsp, { recursive: true });
+const nspFiles = ['index.js', 'add.js', 'correct.js', 'dictionary.js', 'personal.js', 'remove.js', 'spell.js', 'suggest.js', 'word-characters.js',
+  'util/add.js', 'util/affix.js', 'util/apply.js', 'util/casing.js', 'util/dictionary.js', 'util/exact.js', 'util/flag.js', 'util/form.js', 'util/normalize.js', 'util/rule-codes.js'];
+const nspBody = nspFiles.map(f => `${JSON.stringify(f)}: function (module, exports, require) {\n${readFileSync(need(join(nspLib, f)), 'utf8')}\n}`).join(',\n');
+writeFileSync(join(nsp, 'nspell.js'), `// nspell ${version('nspell')} (MIT, Titus Wormer), its lib/ files put together by scripts/vendor.mjs.
+self.nspell = (function () {
+  var files = {\n${nspBody}\n};
+  var done = {};
+  function load(name) {
+    if (name === 'is-buffer') return function () { return false; };
+    if (done[name]) return done[name].exports;
+    if (!Object.prototype.hasOwnProperty.call(files, name)) throw new Error('nspell: no ' + name);
+    var module = done[name] = { exports: {} }, dir = name.indexOf('/') < 0 ? '' : name.slice(0, name.lastIndexOf('/') + 1);
+    files[name](module, module.exports, function (to) {
+      if (to.charAt(0) !== '.') return load(to);
+      var parts = (dir + to).split('/'), out = [];
+      for (var i = 0; i < parts.length; i++) { if (parts[i] === '..') out.pop(); else if (parts[i] !== '.' && parts[i]) out.push(parts[i]); }
+      return load(out.join('/'));
+    });
+    return module.exports;
+  }
+  return load('index.js');
+})();
+`);
+cpSync(need(join(nm, 'nspell', 'license')), join(nsp, 'LICENSE'));
+
 // What the page may use, so it can tell a full desktop build from the web edition or a partial copy.
 writeFileSync(join(out, 'models.json'), JSON.stringify({ voice: { model: 'kokoro', dtype: 'q8', voices: Object.keys(KOKORO_VOICES) }, ocr: { langs: OCR_LANGS }, translate: { engine: 'bergamot', version: BERGAMOT_VERSION } }, null, 2) + '\n');
 console.log(`vendor: copied pdf.js, pdf-lib, fonts, the Kokoro voice (${model.files} model files, ${model.fetched} downloaded), tesseract.js and the Bergamot translation engine (${engine.fetched} of ${engine.files} files downloaded) into src/vendor`);

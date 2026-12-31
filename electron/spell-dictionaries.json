@@ -1,0 +1,824 @@
+{
+ "base": "https://registry.npmjs.org/",
+ "source": "https://github.com/wooorm/dictionaries",
+ "langs": {
+  "be": {
+   "package": "dictionary-be",
+   "version": "1.0.0",
+   "license": "CC-BY-SA-3.0",
+   "path": "dictionary-be/-/dictionary-be-1.0.0.tgz",
+   "size": 369461,
+   "sha256": "077d78baf546d2a1f182a31b3b35b53beaf252b8cbd3d51637605e307351678f",
+   "aff": {
+    "name": "index.aff",
+    "size": 23242,
+    "sha256": "301c4e76780ed2e0dd67459e2ba266b60e6adf49e7fcbd59cae1a1f5e4ba156c"
+   },
+   "dic": {
+    "name": "index.dic",
+    "size": 1747153,
+    "sha256": "d8b436fadd97d2faaf41b7aa45679b63db41ab4ec3b284df8e04382b2912e06e"
+   },
+   "licenseFile": {
+    "name": "LICENSE",
+    "size": 19590,
+    "sha256": "05efe73180a9f357c1fdd569d0ed6af1433a9c75e410576fe89ac03eb74bf778"
+   }
+  },
+  "bg": {
+   "package": "dictionary-bg",
+   "version": "2.0.0",
+   "license": "(GPL-2.0 OR LGPL-2.1 OR MPL-1.1)",
+   "path": "dictionary-bg/-/dictionary-bg-2.0.0.tgz",
+   "size": 301492,
+   "sha256": "b62c02b9db8cd8b378ced3ec17d3d90fd989369c1918d28ee37e189c23de8865",
+   "aff": {
+    "name": "index.aff",
+    "size": 58189,
+    "sha256": "cb6bfc56d6b1e70c812061086d7ec5ad6aaf6d35acd927a035f1cee0188ea477"
+   },
+   "dic": {
+    "name": "index.dic",
+    "size": 1566242,
+    "sha256": "44408b1ee50301e8f9a133b0ec92565bb8be49818c444d91821876d447f58906"
+   },
+   "licenseFile": {
+    "name": "license",
+    "size": 3516,
+    "sha256": "04f8571e50b57ddcd93e74416e1949325c899b902af36e83fa669b6205f56b2e"
+   }
+  },
+  "bs": {
+   "package": "dictionary-bs",
+   "version": "1.0.2",
+   "license": "LGPL-3.0",
+   "path": "dictionary-bs/-/dictionary-bs-1.0.2.tgz",
+   "size": 354765,
+   "sha256": "e05d0f1faa75427b1ffbdf7a66f5f4e32300135b803b8aad26ea1a7b53418c9a",
+   "aff": {
+    "name": "index.aff",
+    "size": 61066,
+    "sha256": "822723eb2f9e4556e3e2a4cc9444b936090ae9a1e61857c2fd4aeb2e19e1a1f4"
+   },
+   "dic": {
+    "name": "index.dic",
+    "size": 1537148,
+    "sha256": "1e87f3997c60ca4a66d36d5d80bc5550b28530d81eb2fc43869a5897c50baa76"
+   },
+   "licenseFile": {
+    "name": "LICENSE",
+    "size": 43702,
+    "sha256": "23d426e575567fcc095afb9f26ca3cc3704f1ef4d3656e586d5925c6503d8a0c"
+   }
+  },
+  "ca": {
+   "package": "dictionary-ca",
+   "version": "3.0.0",
+   "license": "(GPL-2.0 OR LGPL-2.1)",
+   "path": "dictionary-ca/-/dictionary-ca-3.0.0.tgz",
+   "size": 748926,
+   "sha256": "55d185099d9c0ddbe5a9297247e844a835fe371bc766d013a6321dd212af6901",
+   "aff": {
+    "name": "index.aff",
+    "size": 49922,
+    "sha256": "bfc7d8412c9450ec63e00d13f2153191a11d04868b14d51cf6c50eace71efdb2"
+   },
+   "dic": {
+    "name": "index.dic",
+    "size": 2876608,
+    "sha256": "e272aeff4b2d1a92b428a22b52c685292d04936e34dfe7786e27539175cbef2e"
+   },
+   "licenseFile": {
+    "name": "license",
+    "size": 219,
+    "sha256": "0287b97b6dc8932f58d8d91dc8364aa0be78d6800517875a76624af7cc92782b"
+   }
+  },
+  "cs": {
+   "package": "dictionary-cs",
+   "version": "4.0.0",
+   "license": "GPL-2.0",
+   "path": "dictionary-cs/-/dictionary-cs-4.0.0.tgz",
+   "size": 935591,
+   "sha256": "119518d93ea373c4976818dc5366e15c28590f85a635f3d1b5a1bc962461e97a",
+   "aff": {
+    "name": "index.aff",
+    "size": 112714,
+    "sha256": "175e02acb4786042a9c87e3cb6d3746e3a5b3079752118c2d4f0bb2c756ce72b"
+   },
+   "dic": {
+    "name": "index.dic",
+    "size": 3648134,
+    "sha256": "bbc0a495671c29337279182799e171c173a21ae8968c89dd0fb7c713b40c7832"
+   },
+   "licenseFile": {
+    "name": "license",
+    "size": 48038,
+    "sha256": "1bd9054040365c2c749565d791dc8fb1659a2566996c57b1f85031f6489c4b84"
+   }
+  },
+  "da": {
+   "package": "dictionary-da",
+   "version": "6.0.0",
+   "license": "(GPL-2.0 OR LGPL-2.1 OR MPL-1.1)",
+   "path": "dictionary-da/-/dictionary-da-6.0.0.tgz",
+   "size": 878411,
+   "sha256": "4fc4c6a355a9fdd6297a9366f7c236b5443aba6a3f5a4d4fc4c90ae73c63db24",
+   "aff": {
+    "name": "index.aff",
+    "size": 81584,
+    "sha256": "cb5ef704de0ab8575c883c97981d5d242260c7ebe47b28c15c205443aca15976"
+   },
+   "dic": {
+    "name": "index.dic",
+    "size": 3719300,
+    "sha256": "9a12345e1881c96f18cc460dbd062e47509571d5f2a2a9bf041da169856dc19e"
+   },
+   "licenseFile": {
+    "name": "license",
+    "size": 787,
+    "sha256": "ef2785b76dbcb1d0b620435158624a9002b995ee4521cf5d41b055e29eb9d1af"
+   }
+  },
+  "de": {
+   "package": "dictionary-de",
+   "version": "3.0.0",
+   "license": "(GPL-2.0 OR GPL-3.0)",
+   "path": "dictionary-de/-/dictionary-de-3.0.0.tgz",
+   "size": 341743,
+   "sha256": "50b5640b33c276a49cc15f426f2d31ee5faf397f4a27e92b1678e77f43f8d14a",
+   "aff": {
+    "name": "index.aff",
+    "size": 19199,
+    "sha256": "57fdd1b16aac2131003c91e0cf2a488becb970382a402a9ce089307301cb3ef0"
+   },
+   "dic": {
+    "name": "index.dic",
+    "size": 1118194,
+    "sha256": "b5c781a0cf6f285fb6b9b8ab02fbea104b987104a1efdda8a835837e89e3ec77"
+   },
+   "licenseFile": {
+    "name": "license",
+    "size": 760,
+    "sha256": "03abf202c6e207d41f054083cafccbb174a30f6b330ea8dba3aeef0a279cb83e"
+   }
+  },
+  "el": {
+   "package": "dictionary-el",
+   "version": "4.0.0",
+   "license": "(GPL-2.0 OR LGPL-2.1 OR MPL-1.1)",
+   "path": "dictionary-el/-/dictionary-el-4.0.0.tgz",
+   "size": 2568269,
+   "sha256": "e219711ef6dbcbe85eb17001b95b49323c27c773de438125bf29968807527297",
+   "aff": {
+    "name": "index.aff",
+    "size": 20058,
+    "sha256": "5d2e3580af6d3523ac4470335a4b05968e59dddc58e1a7f2b260c81342e80063"
+   },
+   "dic": {
+    "name": "index.dic",
+    "size": 19421967,
+    "sha256": "f08daefb302600beb1b345e4fd77f4ecf6617aa080a72efe6ae7eec0ad5b2ac7"
+   },
+   "licenseFile": {
+    "name": "license",
+    "size": 2238,
+    "sha256": "53970cbce0276c3cc4ba4fff842789e95fb167458d257568faa0ff5f68ffe61a"
+   }
+  },
+  "en": {
+   "package": "dictionary-en",
+   "version": "4.0.0",
+   "license": "(MIT AND BSD)",
+   "path": "dictionary-en/-/dictionary-en-4.0.0.tgz",
+   "size": 203064,
+   "sha256": "160cba5e6c0230d43d70b0c929e498566ff2c3c4bcf840318d98ce28e31ee756",
+   "aff": {
+    "name": "index.aff",
+    "size": 3086,
+    "sha256": "8ae1f19d4840d957728ad90555d5a8dff6cc5c046279c95ff0c00fc0a0136c7b"
+   },
+   "dic": {
+    "name": "index.dic",
+    "size": 551762,
+    "sha256": "f0b1a234bd178bdd01875b2a392a9647f888b8fe879f79c52aae62c2759b3647"
+   },
+   "licenseFile": {
+    "name": "license",
+    "size": 15731,
+    "sha256": "2a7e8d8ae9e8facc84818546ae2a8d83aec5e9c80a675ff789acd1c338b53b3d"
+   }
+  },
+  "es": {
+   "package": "dictionary-es",
+   "version": "4.0.0",
+   "license": "(GPL-3.0 OR LGPL-3.0 OR MPL-1.1)",
+   "path": "dictionary-es/-/dictionary-es-4.0.0.tgz",
+   "size": 236981,
+   "sha256": "b46986527b23ff1a578d601db7f1e6dc80cc36b728fdcb6044b5212e12e202d5",
+   "aff": {
+    "name": "index.aff",
+    "size": 167135,
+    "sha256": "892039d59db11d747061b81c3a92a52d48ba0e055b5835af1943cbd3c2fba85b"
+   },
+   "dic": {
+    "name": "index.dic",
+    "size": 706202,
+    "sha256": "907f786a8ceb3456722b20ad91dd4dbe99c5c16e45015ea63155e36f26b06d2c"
+   },
+   "licenseFile": {
+    "name": "license",
+    "size": 2596,
+    "sha256": "a21581497f07b5e550e438d26890ea2b1704492357de67740613bd589b1c652a"
+   }
+  },
+  "et": {
+   "package": "dictionary-et",
+   "version": "2.0.0",
+   "license": "LGPL-2.1",
+   "path": "dictionary-et/-/dictionary-et-2.0.0.tgz",
+   "size": 868038,
+   "sha256": "783f912ea6afe2505fae3a45b34baf6f6987156af44217fb4f3a9169632da569",
+   "aff": {
+    "name": "index.aff",
+    "size": 240016,
+    "sha256": "f568a1003d9d49d377e87e35a4b712a243b4490ef0647992c85169d46ed948e3"
+   },
+   "dic": {
+    "name": "index.dic",
+    "size": 4457441,
+    "sha256": "237ff31093ec03c7f992919b8e7c9a4d3df90cdef9859edab571ebff42c9f5e8"
+   }
+  },
+  "eu": {
+   "package": "dictionary-eu",
+   "version": "4.0.0",
+   "license": "GPL-2.0",
+   "path": "dictionary-eu/-/dictionary-eu-4.0.0.tgz",
+   "size": 848389,
+   "sha256": "15a893aa16df5dc2d356e306255631fbc0288d56c2d5527b3e62a2128c1f1667",
+   "aff": {
+    "name": "index.aff",
+    "size": 2729393,
+    "sha256": "ba68948c642828c80e5b5fc7ea19876bd38ce6f874f4453c662395adca8fef2a"
+   },
+   "dic": {
+    "name": "index.dic",
+    "size": 2303418,
+    "sha256": "2f046ed070c11f9dc6f502577462bdc11a0966be50e0d9750823922a22d9e948"
+   }
+  },
+  "fa": {
+   "package": "dictionary-fa",
+   "version": "2.0.0",
+   "license": "Apache-2.0",
+   "path": "dictionary-fa/-/dictionary-fa-2.0.0.tgz",
+   "size": 370114,
+   "sha256": "55a77ef8cf69e89faff627b72ec94f78bed72cca9a0f5ab216bf4d1e90d89b75",
+   "aff": {
+    "name": "index.aff",
+    "size": 5440,
+    "sha256": "dba0980816354ad969aa46dda0c040eeebda4a9381be331e17eae8647a2a1e1c"
+   },
+   "dic": {
+    "name": "index.dic",
+    "size": 2575990,
+    "sha256": "314f31e059994f26e8016c834b14dfd10f74834b3f623a6040265b8f2a9dddab"
+   },
+   "licenseFile": {
+    "name": "license",
+    "size": 582,
+    "sha256": "7429736f069a84049bcfbee436e5cea3a3fd9b98348d880d9e43ebcf39721989"
+   }
+  },
+  "fr": {
+   "package": "dictionary-fr",
+   "version": "3.0.0",
+   "license": "MPL-2.0",
+   "path": "dictionary-fr/-/dictionary-fr-3.0.0.tgz",
+   "size": 342850,
+   "sha256": "b20ab69249881bc36b1dcdfbfd2df226660a7cecc95f2cf122714008b491c78e",
+   "aff": {
+    "name": "index.aff",
+    "size": 199870,
+    "sha256": "05a735d34c912e4e381ff08ee7c747923ccf5cf9dca81d8467982fa1ca51c2b7"
+   },
+   "dic": {
+    "name": "index.dic",
+    "size": 1229133,
+    "sha256": "984e933237bc1224a48f42828233be9b03228260ef67aa8e2bdddcd03a26230d"
+   },
+   "licenseFile": {
+    "name": "license",
+    "size": 2758,
+    "sha256": "0c785aebc7aae8aa00b8163e9b3219a8785a9900b71e85475204e48a5651ced4"
+   }
+  },
+  "gl": {
+   "package": "dictionary-gl",
+   "version": "3.0.0",
+   "license": "GPL-3.0",
+   "path": "dictionary-gl/-/dictionary-gl-3.0.0.tgz",
+   "size": 1755071,
+   "sha256": "ab3e460c86ba11fb33265f7d0c758efce7467bae76126a4625714cd68d8e28dd",
+   "aff": {
+    "name": "index.aff",
+    "size": 1159910,
+    "sha256": "e2abc4122548c5f9e914fbbbcbebad3486b1492ac352fef72b95be93e32a0617"
+   },
+   "dic": {
+    "name": "index.dic",
+    "size": 8636406,
+    "sha256": "ca5f8d735a13225c1dabab042ddac8c58fd5e820ffba807ba8024d0fa0a68170"
+   },
+   "licenseFile": {
+    "name": "license",
+    "size": 35147,
+    "sha256": "8ceb4b9ee5adedde47b31e975c1d90c73ad27b6b165a1dcd80c7c545eb65b903"
+   }
+  },
+  "he": {
+   "package": "dictionary-he",
+   "version": "2.0.0",
+   "license": "AGPL-3.0",
+   "path": "dictionary-he/-/dictionary-he-2.0.0.tgz",
+   "size": 926129,
+   "sha256": "1b83a31a03e818880486114d3cb2e8bd76a8dfbfff09fe22c4b828f92078e6e9",
+   "aff": {
+    "name": "index.aff",
+    "size": 78883,
+    "sha256": "e115a0a5014d17a8e904f9d4a67d7992039b396c5fa031eb036a13bf63dfb037"
+   },
+   "dic": {
+    "name": "index.dic",
+    "size": 5688111,
+    "sha256": "9bd95042a927e13ab422231e355caa8a7018456e7c49b889f2e6c62ddb5a0552"
+   },
+   "licenseFile": {
+    "name": "license",
+    "size": 461,
+    "sha256": "bb0a75c473e49224e0428b95c17ad90f1774a7f6cb97be921f9d6a93a3af80d7"
+   }
+  },
+  "hr": {
+   "package": "dictionary-hr",
+   "version": "2.0.0",
+   "license": "(LGPL-2.1 OR SISSL)",
+   "path": "dictionary-hr/-/dictionary-hr-2.0.0.tgz",
+   "size": 229340,
+   "sha256": "5053f80171ce2e2fd3813b3c183d80bb966afd3d3e6572d4c7812b3ab20720d2",
+   "aff": {
+    "name": "index.aff",
+    "size": 96099,
+    "sha256": "230a7f0ca65159ecf8f3eea4afd79f7436415e83129b1d6b2424892074d8194d"
+   },
+   "dic": {
+    "name": "index.dic",
+    "size": 732589,
+    "sha256": "fb436f3a758cd4faf9ef4cd5c2e6e2a1e3abe535ee183095a2f59fd18dad0731"
+   },
+   "licenseFile": {
+    "name": "license",
+    "size": 153,
+    "sha256": "4edabc6989973eea67423ff9dedd133b33d032a09d821c70acaa43f49184e96c"
+   }
+  },
+  "hu": {
+   "package": "dictionary-hu",
+   "version": "3.0.0",
+   "license": "(GPL-2.0 OR LGPL-2.1 OR MPL-1.1)",
+   "path": "dictionary-hu/-/dictionary-hu-3.0.0.tgz",
+   "size": 625239,
+   "sha256": "6a98ce9777d63787fa224728a72e8b4e8f05355d0747eac404e0ebd229ec1a3b",
+   "aff": {
+    "name": "index.aff",
+    "size": 807730,
+    "sha256": "625a5fb8bf77cf1a4d73288883b8abeff4753f736579a35ec285088fb9098d2c"
+   },
+   "dic": {
+    "name": "index.dic",
+    "size": 3114250,
+    "sha256": "b6bda85603bb293de53b6deed5043771b1a61958f76e09aa8058c26e563f63e1"
+   },
+   "licenseFile": {
+    "name": "license",
+    "size": 6859,
+    "sha256": "4ec41032bbc61fe4554d4db7bd71c3edea449a85ff5bf14419b13867d8b46be9"
+   }
+  },
+  "is": {
+   "package": "dictionary-is",
+   "version": "2.0.0",
+   "license": "CC-BY-SA-3.0",
+   "path": "dictionary-is/-/dictionary-is-2.0.0.tgz",
+   "size": 704914,
+   "sha256": "31a2035a7bdfa414e230a3b023c9a0dbced317140bd35054f19b84b3bcd5cfb2",
+   "aff": {
+    "name": "index.aff",
+    "size": 309734,
+    "sha256": "0168050c64a369c55b5aeb61f9dfe484d2aa7512d78bb3fa36779ea24b467c50"
+   },
+   "dic": {
+    "name": "index.dic",
+    "size": 2454138,
+    "sha256": "8447594fd7eb1d6d43725c4ca49b00d3f00c4c4f3ac2f2b6dfe3f56eb211d280"
+   },
+   "licenseFile": {
+    "name": "license",
+    "size": 34801,
+    "sha256": "a953a7bd6a7e45caf78dfff9ccce6a9f1e3ea2c2808ad88af28cce3890fad875"
+   }
+  },
+  "it": {
+   "package": "dictionary-it",
+   "version": "2.0.0",
+   "license": "GPL-3.0",
+   "path": "dictionary-it/-/dictionary-it-2.0.0.tgz",
+   "size": 374529,
+   "sha256": "d004e1a9b9f41c262590164ba957bd75d376db8b9457e449b5dae60b4d020387",
+   "aff": {
+    "name": "index.aff",
+    "size": 70020,
+    "sha256": "5770cd3e16d494c045b4a9a4a9fcd7962577e642d0384a7129c020a12cdd2c79"
+   },
+   "dic": {
+    "name": "index.dic",
+    "size": 1295754,
+    "sha256": "b1348fbdb6f441ea9dd7e33b2cfcb96ead39ccd5e48bf894972774cd5aa86abb"
+   },
+   "licenseFile": {
+    "name": "license",
+    "size": 38596,
+    "sha256": "e48a7f7b3ec37ebb2c0d625528a7a677818de039bbae43e8f2c1dce6fd2a13e6"
+   }
+  },
+  "ko": {
+   "package": "dictionary-ko",
+   "version": "2.0.0",
+   "license": "(GPL-2.0 OR LGPL-2.1 OR MPL-1.1)",
+   "path": "dictionary-ko/-/dictionary-ko-2.0.0.tgz",
+   "size": 853631,
+   "sha256": "0a5c8dabf84860dccc28109bbbb06535ceaeb1733ca61a6062e6bcc532349796",
+   "aff": {
+    "name": "index.aff",
+    "size": 11094418,
+    "sha256": "7b8930ce1357691591a3c38afc9cba787ec6dce0e30d0438bd156c4b4c94dbdf"
+   },
+   "dic": {
+    "name": "index.dic",
+    "size": 2864525,
+    "sha256": "ea275b5fe256925a95f9192a173f7c3d3c2480fa748371c64b89d7e0cc531b1d"
+   },
+   "licenseFile": {
+    "name": "license",
+    "size": 2598,
+    "sha256": "3e81dd90f6d8877ccb2ed2b262ce72ee8a6ccf3a21179a8949abf0d85ac7fda0"
+   }
+  },
+  "lt": {
+   "package": "dictionary-lt",
+   "version": "2.0.0",
+   "license": "BSD-3-Clause",
+   "path": "dictionary-lt/-/dictionary-lt-2.0.0.tgz",
+   "size": 335299,
+   "sha256": "716802a271e00b274fc8ab0faa954462b35b35d12b4265c533b4eb9d659c050e",
+   "aff": {
+    "name": "index.aff",
+    "size": 99714,
+    "sha256": "79c6f8304490d1c8b27ec93e509b2f635d9bb21d45a2d41c15162b18c8ff897c"
+   },
+   "dic": {
+    "name": "index.dic",
+    "size": 1181184,
+    "sha256": "a751750b040623cf408cf1a3b6f6336141b55ac9519e54068dbeaa52eb395ccd"
+   },
+   "licenseFile": {
+    "name": "license",
+    "size": 1520,
+    "sha256": "c5c73b4e3743ed2b959c70e886c4acee20d8654002ccdabac0a51af977ee2a17"
+   }
+  },
+  "lv": {
+   "package": "dictionary-lv",
+   "version": "2.0.0",
+   "license": "LGPL-2.1",
+   "path": "dictionary-lv/-/dictionary-lv-2.0.0.tgz",
+   "size": 358017,
+   "sha256": "9b5d24c80f24be8b98026657b2963ae92a9662bcb62b2e1ef0367f75aee48c6a",
+   "aff": {
+    "name": "index.aff",
+    "size": 130475,
+    "sha256": "a11f646c6905d6c96f3218ada4a6cf84129c9e6169720ac1a17f1707940a2890"
+   },
+   "dic": {
+    "name": "index.dic",
+    "size": 1844831,
+    "sha256": "bf7d054e28bc5e44df19410f3ed9d5fd8d6a4d8c051676650388c4e8d65c3148"
+   },
+   "licenseFile": {
+    "name": "license",
+    "size": 4887,
+    "sha256": "9bfd51d5240995d95fe159be73bd34369dd9b97efc501118fd675e46c6089bdb"
+   }
+  },
+  "nb": {
+   "package": "dictionary-nb",
+   "version": "3.0.0",
+   "license": "GPL-2.0",
+   "path": "dictionary-nb/-/dictionary-nb-3.0.0.tgz",
+   "size": 1395426,
+   "sha256": "48f8f690e286edb6f7e55170aedc5a944d64d4b374cbc10bc454c3ea9e73d6f0",
+   "aff": {
+    "name": "index.aff",
+    "size": 17381,
+    "sha256": "515a1e5f32ffa555d253c827830420dc5bb1d9a59ea9f720729acb0874c6a8c3"
+   },
+   "dic": {
+    "name": "index.dic",
+    "size": 5349724,
+    "sha256": "e97fdf7f441b3c46e1d0761a8ad25fa1883d0977d70ea8cb04751cb1c47fa10e"
+   },
+   "licenseFile": {
+    "name": "license",
+    "size": 284,
+    "sha256": "583b1f60fd05cd7dec21293ebfb1f9f1d5b50d217521ef4f76287b50f2824770"
+   }
+  },
+  "nl": {
+   "package": "dictionary-nl",
+   "version": "2.0.0",
+   "license": "(BSD-3-Clause OR CC-BY-3.0)",
+   "path": "dictionary-nl/-/dictionary-nl-2.0.0.tgz",
+   "size": 837651,
+   "sha256": "4e041c4622e51aa4dc1fd3a2cc2816c43808b26edc0c51511d4f716cf022d936",
+   "aff": {
+    "name": "index.aff",
+    "size": 46732,
+    "sha256": "b430d9cf5f4170d9e5072397927e1402b34aa877d1f4c8fbc00dab6370d87312"
+   },
+   "dic": {
+    "name": "index.dic",
+    "size": 2489166,
+    "sha256": "be192fdc36efd39dde0fb9a5a113143e0a906782e81ed68a74a710edced378d0"
+   },
+   "licenseFile": {
+    "name": "license",
+    "size": 25817,
+    "sha256": "fd9e95c360245eab3c388885062820754785faa4123964994cfdecb950b71948"
+   }
+  },
+  "pl": {
+   "package": "dictionary-pl",
+   "version": "2.0.0",
+   "license": "(GPL-3.0 OR LGPL-3.0 OR MPL-2.0)",
+   "path": "dictionary-pl/-/dictionary-pl-2.0.0.tgz",
+   "size": 1148537,
+   "sha256": "03a119f53a76960dce47a7b8c801cc33c62aa9de0d9c9137c5fa77cc4f18325d",
+   "aff": {
+    "name": "index.aff",
+    "size": 268824,
+    "sha256": "de7b54a8fa37562d58b481cf3d87a63e3dcc2d74021f6403eb0e4f5df9ecc225"
+   },
+   "dic": {
+    "name": "index.dic",
+    "size": 4683579,
+    "sha256": "74b6155391025419967c26913541b55b36d58e80b1028037d4a0b8ddcb18d0b7"
+   },
+   "licenseFile": {
+    "name": "license",
+    "size": 2138,
+    "sha256": "8bb92c291eb431ffe32f7c42a719a0b54acf2851690fe12ca292e248a12a37e6"
+   }
+  },
+  "pt": {
+   "package": "dictionary-pt",
+   "version": "4.0.0",
+   "license": "(LGPL-3.0 OR MPL-2.0)",
+   "path": "dictionary-pt/-/dictionary-pt-4.0.0.tgz",
+   "size": 1386541,
+   "sha256": "644a05af5c6d2c16eea1093c7ac4c14b45637170cf5b3dd1c07ae0f13256b54d",
+   "aff": {
+    "name": "index.aff",
+    "size": 979789,
+    "sha256": "a9f3621b94eb4d6838474bf9982027758e77dcb248815f49409b1a4a477dbd27"
+   },
+   "dic": {
+    "name": "index.dic",
+    "size": 4477692,
+    "sha256": "32e2edd83541d58613bcc83ef731a79aadf85ed57e977a16c6b5f711a7a36cee"
+   },
+   "licenseFile": {
+    "name": "license",
+    "size": 1461,
+    "sha256": "bb064f3db7ba5f5536da7d079773f692c5f928822e8aebc3d78259ff6cceb9e5"
+   }
+  },
+  "ro": {
+   "package": "dictionary-ro",
+   "version": "3.0.0",
+   "license": "(GPL-2.0 OR LGPL-2.1 OR MPL-1.1)",
+   "path": "dictionary-ro/-/dictionary-ro-3.0.0.tgz",
+   "size": 602139,
+   "sha256": "8ba62190dd452deecb25357873d4c69d17731a6bd17adfe8577023c2029047e0",
+   "aff": {
+    "name": "index.aff",
+    "size": 55040,
+    "sha256": "3ee127a667bdec829faee546ae32033e8f10f7c63117f9b572ef03ad9df2b76b"
+   },
+   "dic": {
+    "name": "index.dic",
+    "size": 2202394,
+    "sha256": "c26a9356f598a0ae89e7be650f6bdd9ba70acce66b41d7ab14c0c68639b6ed33"
+   },
+   "licenseFile": {
+    "name": "license",
+    "size": 1633,
+    "sha256": "854c3b7e6575da37d066d5a09945af336a8ecc62c5e3c1049e97504dc67cbd81"
+   }
+  },
+  "ru": {
+   "package": "dictionary-ru",
+   "version": "3.0.0",
+   "license": "BSD-3-Clause",
+   "path": "dictionary-ru/-/dictionary-ru-3.0.0.tgz",
+   "size": 606522,
+   "sha256": "53fe1b0ff870c35b61dbc957116a15590458d145dbf89126ebf85a13adce0416",
+   "aff": {
+    "name": "index.aff",
+    "size": 71236,
+    "sha256": "38ce7d4af78e211e9bafe4bf7e3d6a2c420591136cb738ec6648f8fdf6524cd7"
+   },
+   "dic": {
+    "name": "index.dic",
+    "size": 3473191,
+    "sha256": "f6047416a0204adbecf3a451b874ec8a97ee37e2cbc714466ef04d8dbcc0d6fc"
+   },
+   "licenseFile": {
+    "name": "license",
+    "size": 1886,
+    "sha256": "262af2f6ad70a61e5ee1332ff44fa8ee50edca819cf33207d8ad6ba6a0c9be52"
+   }
+  },
+  "sk": {
+   "package": "dictionary-sk",
+   "version": "2.0.0",
+   "license": "(GPL-2.0 OR LGPL-2.1 OR MPL-1.1)",
+   "path": "dictionary-sk/-/dictionary-sk-2.0.0.tgz",
+   "size": 877485,
+   "sha256": "675e9dbbe9aec28c3f625790050389ef9ac27a35671efa5861536cf1074c347b",
+   "aff": {
+    "name": "index.aff",
+    "size": 99298,
+    "sha256": "a79dc992b849aa2355db38eea9c4722239993639d77bc81c9c1aa79f213e723c"
+   },
+   "dic": {
+    "name": "index.dic",
+    "size": 3502147,
+    "sha256": "b6cdb6fb512c44881cc91329aea0b179840f5f9a3e6cb024c2ab8547f96f5d94"
+   },
+   "licenseFile": {
+    "name": "license",
+    "size": 822,
+    "sha256": "04903300e57a64a9967f85cdc65038470165b56bd34843e161f89d1fb9bcc0cd"
+   }
+  },
+  "sl": {
+   "package": "dictionary-sl",
+   "version": "3.0.0",
+   "license": "(GPL-3.0 OR LGPL-2.1)",
+   "path": "dictionary-sl/-/dictionary-sl-3.0.0.tgz",
+   "size": 1188627,
+   "sha256": "669c377e36c21967d9c44a81bd4db6861a0c0320588c3c57e890f77a93abbc2f",
+   "aff": {
+    "name": "index.aff",
+    "size": 15054,
+    "sha256": "511043a4f9c64a966599e3d53fa1f4e9a172a87de4a7a0c2cf327098a3a605d1"
+   },
+   "dic": {
+    "name": "index.dic",
+    "size": 3084448,
+    "sha256": "5bac615dbd301ddbefbdaafdae242a89e46605916d77958df22778e770a95b9e"
+   },
+   "licenseFile": {
+    "name": "license",
+    "size": 2076,
+    "sha256": "80e3fb8a78bf7c3cf1c76679ff1f11d4cb100440c9362553636b02edca005eb8"
+   }
+  },
+  "sr": {
+   "package": "dictionary-sr",
+   "version": "4.0.0",
+   "license": "(GPL-2.0 OR LGPL-2.1 OR MPL-1.1 OR CC-BY-SA-3.0)",
+   "path": "dictionary-sr/-/dictionary-sr-4.0.0.tgz",
+   "size": 786016,
+   "sha256": "25c506a46b984227bdc1a64bfb2e8afd918fa9f84bfe1b28cc9619cc772ed53b",
+   "aff": {
+    "name": "index.aff",
+    "size": 1296,
+    "sha256": "10e11edbd55742975f0720b26a2b6669187e9b91fabc5063ee81f0db2f73279f"
+   },
+   "dic": {
+    "name": "index.dic",
+    "size": 4447970,
+    "sha256": "8bdbbe464f20a5a600ccad1ff0257883c42bb6170a55440d45b4b39e002f433a"
+   },
+   "licenseFile": {
+    "name": "license",
+    "size": 1412,
+    "sha256": "272cfe7e4b339cbad1750806139576f062f9dbb8a966a55acd3d8700c51daeca"
+   }
+  },
+  "sv": {
+   "package": "dictionary-sv",
+   "version": "4.0.0",
+   "license": "LGPL-3.0",
+   "path": "dictionary-sv/-/dictionary-sv-4.0.0.tgz",
+   "size": 741419,
+   "sha256": "bbecca87cf98c9902d0cd1b0f9b373ac6d1410a78ade851ea453a7b922e7164f",
+   "aff": {
+    "name": "index.aff",
+    "size": 18581,
+    "sha256": "ff8ddb979daa9f128e7489ece5edd666ada7af787933221543b7cecb2b3ed478"
+   },
+   "dic": {
+    "name": "index.dic",
+    "size": 2344199,
+    "sha256": "540ff8d0d9b05aae66dd919625d3a0bd25026d1e157027e6602e5dd11a07b645"
+   },
+   "licenseFile": {
+    "name": "license",
+    "size": 378,
+    "sha256": "1314b6004bff32053ca25aca5fc419e905d75a6d49f9f9825baf4f02298af6d9"
+   }
+  },
+  "tr": {
+   "package": "dictionary-tr",
+   "version": "2.0.0",
+   "license": "MIT",
+   "path": "dictionary-tr/-/dictionary-tr-2.0.0.tgz",
+   "size": 2290787,
+   "sha256": "b6d5a806dccccad937f7373809deef117ca8594a1f95eab4fe5be6c37b5d6ef1",
+   "aff": {
+    "name": "index.aff",
+    "size": 240814,
+    "sha256": "6a390c79b054ad427cf9a6bf6de43463953cc1918e7f727e9dd4ebd4f9702f42"
+   },
+   "dic": {
+    "name": "index.dic",
+    "size": 9117192,
+    "sha256": "dc1d8f7724f4aefd117274678de431e4ea1765f2e02e6983b6ca48cbf5a7fc7c"
+   },
+   "licenseFile": {
+    "name": "license",
+    "size": 1086,
+    "sha256": "c18fd6425a62f50a0f1d4ec1dd45611e2051a66c56c44349a5f9045325549c0c"
+   }
+  },
+  "uk": {
+   "package": "dictionary-uk",
+   "version": "4.0.0",
+   "license": "GPL-3.0",
+   "path": "dictionary-uk/-/dictionary-uk-4.0.0.tgz",
+   "size": 1500464,
+   "sha256": "f499681a55b1b0e6c046a902964c1044b28d519bc243bd69ff21d548cfa95e79",
+   "aff": {
+    "name": "index.aff",
+    "size": 203526,
+    "sha256": "cd22837ffdbf96d57f3f7c5702f37f9069eb480cb3078668b32e1c69b0549fc1"
+   },
+   "dic": {
+    "name": "index.dic",
+    "size": 8448957,
+    "sha256": "38fc49e64b54f7154a045edfd6e51f47ed4cb1e33c013a0e6de942713a82e199"
+   },
+   "licenseFile": {
+    "name": "license",
+    "size": 35142,
+    "sha256": "d62f065830aa3739cc031156b9690805c7b2e811b4a178c8b4acd8725d561c94"
+   }
+  },
+  "vi": {
+   "package": "dictionary-vi",
+   "version": "3.0.0",
+   "license": "GPL-2.0",
+   "path": "dictionary-vi/-/dictionary-vi-3.0.0.tgz",
+   "size": 19297,
+   "sha256": "fa55870c5f1f710d1f32e7adcae919f69a3c578aee98274564e93174b2e7fa2f",
+   "aff": {
+    "name": "index.aff",
+    "size": 1081,
+    "sha256": "0d836ebf1d4f1e9964d931fbb76464b24037b71995c73784166a07c43e2a7ae5"
+   },
+   "dic": {
+    "name": "index.dic",
+    "size": 39858,
+    "sha256": "9c56725b43e66de33d28aac8e58124e38247c8b2be34a8469b3113169110256c"
+   },
+   "licenseFile": {
+    "name": "license",
+    "size": 456,
+    "sha256": "4765f3b113b57fec3fff1d790128b4dca78069bebb156bf0e241a29cf4fe3984"
+   }
+  }
+ }
+}
