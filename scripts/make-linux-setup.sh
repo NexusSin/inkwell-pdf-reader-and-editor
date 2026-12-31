@@ -37,23 +37,23 @@ cat >"$stage/stub.sh" <<EOF
 # Run it with:  sh Morax-Setup-x86_64.run      (add --help to see the installer's options)
 # It unpacks the installer and the app into a private temporary folder and starts the install wizard there.
 set -eu
-skip=\$(awk '/^__INKWELL_PAYLOAD__\$/ { print NR + 1; exit }' "\$0")
+skip=\$(awk '/^__MORAX_PAYLOAD__\$/ { print NR + 1; exit }' "\$0")
 # \$TMPDIR only if it is yours and nobody else can write to it; otherwise /var/tmp (sticky, on disk).
 base=/var/tmp
 if [ -n "\${TMPDIR:-}" ] && [ -d "\$TMPDIR" ] && [ ! -L "\$TMPDIR" ] && [ "\$(stat -c %u "\$TMPDIR" 2>/dev/null)" = "\$(id -u)" ]; then
   case "\$(stat -c %a "\$TMPDIR")" in *[2367]?|*[2367]) ;; *) base=\$TMPDIR ;; esac
 fi
-tmp=\$(mktemp -d "\$base/inkwell-setup.XXXXXX")
+tmp=\$(mktemp -d "\$base/morax-setup.XXXXXX")
 trap 'rm -rf "\$tmp"' EXIT
 trap 'rm -rf "\$tmp"; exit 130' INT TERM HUP
 echo "Unpacking Morax ${version}..."
 tail -n +"\$skip" "\$0" | tar -xf - -C "\$tmp"
 chmod 700 "\$tmp"
-: >"\$tmp/.inkwell-payload"   # install.sh only takes a payload folder that has this marker
+: >"\$tmp/.morax-payload"   # install.sh only takes a payload folder that has this marker
 status=0
 bash "\$tmp/install.sh" --payload-dir "\$tmp" "\$@" || status=\$?
 exit "\$status"
-__INKWELL_PAYLOAD__
+__MORAX_PAYLOAD__
 EOF
 
 {

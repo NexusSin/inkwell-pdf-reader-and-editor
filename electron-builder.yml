@@ -85,15 +85,16 @@ deb:
   recommends: [libappindicator3-1, poppler-utils]
   # Morax was called Inkwell PDF (package inkwell-pdf) up to 1.4.0: installing morax removes that package, and the
   # old command keeps working (installer/linux/inkwell-compat.sh) for that version's updater, which restarts it.
+  # (fpm takes its flags before the files it packs)
   fpm:
-    - installer/linux/morax.thumbnailer=/usr/share/thumbnailers/morax.thumbnailer
-    - installer/linux/inkwell-compat.sh=/opt/Inkwell PDF/inkwell-pdf
     - --conflicts
     - inkwell-pdf
     - --replaces
     - inkwell-pdf
     - --provides
     - inkwell-pdf
+    - installer/linux/morax.thumbnailer=/usr/share/thumbnailers/morax.thumbnailer
+    - installer/linux/inkwell-compat.sh=/opt/Inkwell PDF/inkwell-pdf
 
 win:
   target:

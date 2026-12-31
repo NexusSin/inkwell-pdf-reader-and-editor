@@ -321,9 +321,9 @@ op_root_stage() {  # source name sha256
 }
 
 op_root_text() {  # name content: written by root from text inside the script
-  op_raw root "cat >\"\$R/$1\" <<'INKWELL_TEXT_END'
+  op_raw root "cat >\"\$R/$1\" <<'MORAX_TEXT_END'
 $2
-INKWELL_TEXT_END"
+MORAX_TEXT_END"
 }
 
 # pkexec shows a password dialog; sudo asks in the terminal. Called before the progress dialog opens, so a
@@ -354,7 +354,7 @@ run_steps() {
   if (( ${#USER_OPS[@]} )); then write_steps "$WORK/steps-user.sh" "${USER_OPS[@]}"; fi
   local root_script=""
   if (( ${#ROOT_OPS[@]} )); then
-    root_script=$(printf '%s\n' 'set -eu' 'umask 022' 'R=$(mktemp -d /var/tmp/inkwell-root.XXXXXX)' 'chmod 755 "$R"' "trap 'rm -rf \"\$R\"' EXIT" "${ROOT_OPS[@]}")
+    root_script=$(printf '%s\n' 'set -eu' 'umask 022' 'R=$(mktemp -d /var/tmp/morax-root.XXXXXX)' 'chmod 755 "$R"' "trap 'rm -rf \"\$R\"' EXIT" "${ROOT_OPS[@]}")
   fi
   if (( OPT_DRY_RUN )); then
     if (( ${#USER_OPS[@]} )); then
@@ -907,7 +907,7 @@ has_shortcut() { our_shortcut >/dev/null; }
 uninstall() {
   local sc
   ui_init
-  WORK=$(mktemp -d "$(tmp_base)/inkwell-uninstall.XXXXXX")
+  WORK=$(mktemp -d "$(tmp_base)/morax-uninstall.XXXXXX")
   LOG="$WORK/uninstall.log"
   plan_remove_all ""
   if sc=$(our_shortcut); then FOUND+=("the shortcut on your desktop"); op user rm -f -- "$sc"; fi
@@ -944,7 +944,7 @@ install_app() {
   ui_init
   arch=$(uname -m)
   [[ $arch == x86_64 ]] || die "${APP_NAME} is built for 64-bit Intel and AMD processors (x86_64); this computer is $arch."
-  WORK=$(mktemp -d "$(tmp_base)/inkwell-install.XXXXXX")
+  WORK=$(mktemp -d "$(tmp_base)/morax-install.XXXXXX")
   chmod 755 -- "$WORK"
   LOG="$WORK/install.log"
   if (( EUID == 0 )); then OPT_SYSTEM=1; fi   # root has no home-folder install to make
@@ -1028,6 +1028,8 @@ The app comes ${origin}."
 
   # The default PDF app, asked once (the answer offered first is the one given last time).
   prev=$(default_pdf_app)
+  # (Inkwell PDF as the default is Morax's own place, not an app to give it back to on uninstall)
+  if [[ $prev == "$OLD_DESKTOP" ]]; then prev=$(awk -F= '$1 == "previous_default" { sub(/^[^=]*=/, ""); print; exit }' "$DATA_HOME/$OLD_ID-installer/state" 2>/dev/null || true); OPT_DEFAULT=yes; fi
   if [[ $prev == "$DESKTOP_ID" ]]; then
     make_default=1 prev=$(state_get previous_default)
   elif (( EUID != 0 )) && have xdg-mime; then
@@ -1123,7 +1125,7 @@ while (( $# )); do
     --probe) OPT_PROBE=1 ;;                          # internal: wizard.py's questions
     --payload-dir)   # internal: the folder the .run unpacked itself into
       [[ $# -ge 2 ]] || { printf -- '--payload-dir needs a folder\n' >&2; exit 2; }
-      if ! private_dir "$2" || [[ ! -f "$2/.inkwell-payload" ]]; then
+      if ! private_dir "$2" || [[ ! -f "$2/.morax-payload" ]]; then
         printf 'Refusing the payload folder %s: it must be yours, not writable by others, and made by the setup file.\n' "$2" >&2
         exit 2
       fi

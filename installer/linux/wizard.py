@@ -6,7 +6,7 @@
 # what this system allows (--probe), then runs install.sh again with no questions (--machine-progress) and the
 # choices made, and shows the progress lines it prints. Steps that need root still go through install.sh and pkexec,
 # so this window never sees a password. Exit status 3 means no window could be opened; install.sh then uses its
-# zenity, whiptail or plain wizard instead. INKWELL_WIZARD_GTK=3 forces GTK 3, for testing.
+# zenity, whiptail or plain wizard instead. MORAX_WIZARD_GTK=3 forces GTK 3, for testing.
 import os
 import shutil
 import subprocess
@@ -69,7 +69,7 @@ def probe(forwarded):
 
 def load_gtk():
     import gi
-    forced = os.environ.get('INKWELL_WIZARD_GTK', '')
+    forced = os.environ.get('MORAX_WIZARD_GTK', '')
     for version in ([forced] if forced in ('3', '4') else ['4', '3']):
         try:
             gi.require_version('Gtk', version + '.0')
