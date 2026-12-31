@@ -56,6 +56,7 @@ export async function run(b, t) {
   const { ev, waitFor, open } = b;
   await fetchModelPair({ from: 'fr', to: 'en' });   // the real models, into the model cache (once)
   await fetchModelPair({ from: 'en', to: 'fr' });
+  await fetchModelPair({ from: 'sq', to: 'en' });
   const calls = name => ev(`window.__native.calls.filter(c => c[0] === ${q(name)})`);
   const toasts = () => ev(`[...document.querySelectorAll('#toasts .toast')].map(x => x.textContent).join(' | ')`);
   const exported = async () => Buffer.from(await ev('Array.from(window.__native.exported || [])'));
@@ -173,6 +174,22 @@ export async function run(b, t) {
     carlito ? /Calibri → Carlito \(Carlito-Regular\), same metrics/.test(tocSum) : /Calibri → Carlito, same metrics \(on Linux, the fonts-crosextra-carlito package\)/.test(tocSum), tocSum);
   await ev(`[...document.querySelectorAll('.modal .sheet-foot .btn')].find(x => x.textContent === 'Done').click()`);
   await clean('table of contents');
+
+  // ---- abbreviations the document defines take the new language's form everywhere; HPC, NASA and a code do not
+  for (const [doc, model, to, map, other] of [['abbr-sq', 'sq_en', 'en', { IA: 'AI', BE: 'EU', OBSH: 'WHO' }, 'en'], ['abbr-en', 'en_fr', 'fr', { AI: 'IA', EU: 'UE', WHO: 'OMS' }, 'fr']]) {
+    await desktop(doc, [model], to);
+    await ev(`document.querySelector('#trCopyPdf').click()`);
+    await summary();
+    const sum = (await dialogOf('.tr-summary'))?.text || '', [txt] = await pagesText(await exported());
+    const count = w => (txt.match(new RegExp(`(?<![\\p{L}\\p{N}])${w}(?![\\p{L}\\p{N}])`, 'gu')) || []).length;
+    const wrong = Object.entries(map).filter(([a, b]) => count(a) || count(b) < 2);
+    t.ok(`translated copy (abbreviations, ${doc} into ${to}): each defined abbreviation is written in the new language's form, every time, and the summary lists them`,
+      !wrong.length && Object.entries(map).every(([a, b]) => sum.includes(`${a} → ${b} (`)) && /^Abbreviations: /m.test(sum), JSON.stringify({ wrong, txt, sum }));
+    t.ok(`translated copy (abbreviations, ${doc} into ${to}): HPC (already the international form), NASA and the code MPI_Init stay as written`,
+      count('HPC') >= 2 && count('NASA') === 1 && /MPI_Init/.test(txt) && !/HPC →|NASA →/.test(sum), JSON.stringify({ txt, sum, other }));
+    await ev(`[...document.querySelectorAll('.modal .sheet-foot .btn')].find(x => x.textContent === 'Done').click()`);
+    await clean(`abbreviations ${doc}`);
+  }
 
   // ---- a LaTeX paper into French: its own fonts, sizes, justified lines, mathematics and links
   await desktop('latex-paper', ['en_fr'], 'fr');

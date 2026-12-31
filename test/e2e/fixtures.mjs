@@ -165,6 +165,8 @@ export async function buildFixtures() {
   sparse.addPage([612, 792]).drawText('Chapter 3', { x: 240, y: 420, size: 28, font: await sparse.embedFont(StandardFonts.Helvetica) });
   writeFileSync(join(dir, 'sparse.pdf'), await sparse.save());
   writeFileSync(join(dir, 'toc-fr.pdf'), await tocDoc());
+  writeFileSync(join(dir, 'abbr-sq.pdf'), await proseDoc(ABBR_SQ));
+  writeFileSync(join(dir, 'abbr-en.pdf'), await proseDoc(ABBR_EN));
   writeFileSync(join(dir, 'forms.pdf'), await (await formsDoc()).save());
   writeFileSync(join(dir, 'photo.pdf'), await photoDoc());
   writeFileSync(join(dir, 'report.pdf'), await reportDoc());
@@ -218,6 +220,37 @@ async function tocDoc() {
   const again = await PDFDocument.load(await doc.save());
   again.context.enumerateIndirectObjects().forEach(([, o]) => { if (o instanceof PDFDict && o.get(PDFName.of('BaseFont'))?.toString() === '/Helvetica') o.set(PDFName.of('BaseFont'), PDFName.of('Calibri')); });
   return await again.save();
+}
+
+// Paragraphs that define abbreviations and use them again, for a translated copy to write them in the new language's
+// form: in Albanian (IA, BE, OBSH; HPC is already English) and in English (AI, EU, WHO; HPC stays HPC in French). NASA
+// and MPI_Init are a name and a code, never changed.
+export const ABBR_SQ = [
+  'Inteligjenca artificiale (IA) po ndryshon mënyrën se si punojmë dhe mësojmë. Shumë kompani të mëdha përdorin IA çdo ditë në punën e tyre.',
+  'Bashkimi Europian (BE) ka miratuar rregulla të reja për IA në vitin e kaluar. Të gjitha vendet e BE duhet t’i zbatojnë këto rregulla brenda dy viteve.',
+  'Organizata Botërore e Shëndetësisë (OBSH) publikon raporte të rëndësishme çdo vit. Sipas OBSH, shëndeti publik në Europë po përmirësohet ngadalë.',
+  'Sistemet High Performance Computing (HPC) përdoren gjerësisht në kërkimin shkencor. Qendrat HPC janë të shtrenjta, por ato kursejnë shumë kohë.',
+  'Agjencia NASA dhe funksioni MPI_Init përmenden këtu vetëm si emra, që nuk duhet të ndryshojnë kurrë në asnjë gjuhë.',
+];
+export const ABBR_EN = [
+  'Artificial intelligence (AI) is changing how we work and learn every day. Many large companies now use AI in their daily work and in their products.',
+  'The European Union (EU) adopted new rules for AI last year. All the countries of the EU must apply these rules within two years of their adoption.',
+  'The World Health Organization (WHO) publishes important reports every year. According to the WHO, public health in Europe is slowly improving.',
+  'High Performance Computing (HPC) systems are widely used in scientific research. HPC centres are expensive, but they save researchers a lot of time.',
+  'The NASA agency and the MPI_Init function are mentioned here only as names, which must never change in any language.',
+];
+async function proseDoc(paras) {
+  const doc = await PDFDocument.create(), font = await doc.embedFont(StandardFonts.Helvetica), pg = doc.addPage([612, 792]);
+  let y = 700;
+  for (const para of paras) {
+    let line = '';
+    for (const w of para.split(' ')) {
+      const t = line ? line + ' ' + w : w;
+      if (font.widthOfTextAtSize(t, 11) > 468) { pg.drawText(line, { x: 72, y, size: 11, font }); y -= 14; line = w; } else line = t;
+    }
+    pg.drawText(line, { x: 72, y, size: 11, font }); y -= 24;
+  }
+  return await doc.save();
 }
 
 // A page with one large photo-like picture (soft gradients with grain, stored losslessly), for Reduce file size.

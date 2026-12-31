@@ -130,16 +130,24 @@ function faceOf(buf, i) {
 // or null. The last few answers are kept, since a document asks for the same fonts page after page (a miss is not
 // kept: the font may be installed in the meantime).
 const recent = new Map();
-async function find(name) {
+async function find(name, { truetype = false } = {}) {
   if (typeof name !== 'string' || !NAME.test(name)) throw new Error('Bad font request.');
   // (kept under the loose form of the name, so that other spellings of one font share an answer)
-  const key = `~${norm(name)}`;
+  const key = `${truetype ? 'tt' : ''}~${norm(name)}`;
   if (!recent.has(key)) {
-    const p = lookUp(name).catch(() => null).then(v => { if (!v && recent.get(key) === p) recent.delete(key); return v; });
+    const p = lookUp(name).catch(() => null).then(v => (truetype && v ? asTrueType(v) : v)).then(v => { if (!v && recent.get(key) === p) recent.delete(key); return v; });
     recent.set(key, p);
     if (recent.size > 16) recent.delete(recent.keys().next().value);
   }
   return recent.get(key);
+}
+// A font with CFF outlines ("OTTO") as TrueType (cff2ttf.js), for a PDF font Inkwell writes itself; null if it cannot be.
+function asTrueType(f) {
+  if (Buffer.from(f.bytes.buffer, f.bytes.byteOffset, 4).toString('latin1') !== 'OTTO') return f;
+  try {
+    const tt = require('./cff2ttf').toTrueType(Buffer.from(f.bytes.buffer, f.bytes.byteOffset, f.bytes.length));
+    return tt ? { name: f.name, bytes: new Uint8Array(tt.buffer, tt.byteOffset, tt.length) } : null;
+  } catch { return null; }
 }
 async function lookUp(name) {
   const get = idx => idx.get(name) || idx.get(`~${norm(name)}`);

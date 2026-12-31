@@ -42,7 +42,7 @@ function serve(port) {
     const [, top, ...rest] = url.pathname.split('/');
     if (top === 'sysfonts') {
       let name = ''; try { name = decodeURIComponent(rest.join('/')); } catch { /* a malformed escape: no such font */ }
-      installedFonts.find(name).then(f => { res.writeHead(f ? 200 : 404, f ? { 'content-type': 'font/otf', 'x-font-name': f.name, 'cache-control': 'no-store' } : {}); res.end(f ? Buffer.from(f.bytes) : undefined); }, () => { res.writeHead(404); res.end(); });
+      installedFonts.find(name, { truetype: url.searchParams.get('tt') === '1' }).then(f => { res.writeHead(f ? 200 : 404, f ? { 'content-type': 'font/otf', 'x-font-name': f.name, 'cache-control': 'no-store' } : {}); res.end(f ? Buffer.from(f.bytes) : undefined); }, () => { res.writeHead(404); res.end(); });
       return;
     }
     if (top === 'models') {

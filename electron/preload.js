@@ -83,7 +83,7 @@ const api = {
     remove: lang => call('inkwell:translation-remove', String(lang ?? '')),
     // an installed font by PostScript name ({ name, bytes } or null), and a translated copy's pages, as data (where each
     // line goes, its size, font and words), which main prints to PDF
-    font: name => call('inkwell:translation-font', String(name ?? '')),
+    font: (name, opts) => call('inkwell:translation-font', String(name ?? ''), { truetype: opts?.truetype === true }),
     typeset: req => call('inkwell:translation-typeset', req && typeof req === 'object' ? { lang: req.lang, pages: req.pages, fonts: req.fonts } : null),
   },
 };

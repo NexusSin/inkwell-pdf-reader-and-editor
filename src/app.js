@@ -657,6 +657,8 @@ function renderOverlays(p) {
     } else if (a.type === 'text') {
       const [x, y] = vp.toView(a.x, a.y);
       v.ann.append(h('div', { class: 't-annot', 'data-aid': a.id, text: a.text, style: { left: x + 'px', top: y + 'px', fontSize: a.size * sc + 'px', color: a.color, fontFamily: FONT_CSS[a.font] || FONT_CSS.helv, transform: `rotate(${rotDelta(vp, a)}deg)` } }));
+    } else if (a.type === 'textedit' && a.v === 2) {
+      teRender2(v, p, vp, a);
     } else if (a.type === 'textedit') {
       const [l, t, r, b] = boxView({ x0: a.box[0], y0: a.box[1], x1: a.box[2], y1: a.box[3] }, vp);
       v.ann.append(h('div', { class: 'te-mask', style: { left: l + 'px', top: t + 'px', width: r - l + 'px', height: b - t + 'px', background: a.bg } }));
@@ -688,6 +690,7 @@ function annotBounds(a, vp, v) {
   if (a.type === 'ink' || a.type === 'line' || a.type === 'poly') { const b = boundsOf(a.pts.map(p => vp.toView(p[0], p[1]))); const pad = a.width * sc / 2 + (a.arrow ? Math.max(7, a.width * sc * 4.5) : 0) + (a.cloud ? 10 * sc : 0); return [b[0] - pad, b[1] - pad, b[2] + pad, b[3] + pad]; }
   if (a.type === 'markup') return boundsOf(a.quads.flatMap(q => quadPts(q).map(([x, y]) => vp.toView(x, y))));
   if (a.type === 'textbox') { const pts = textboxPoly(a, vp, v); if (a.callout) pts.push(vp.toView(a.callout.x, a.callout.y)); return boundsOf(pts); }
+  if (a.type === 'textedit' && a.v === 2) { const el = v.ann.querySelector(`[data-aid="${a.id}"]`); if (el) return [el.offsetLeft, el.offsetTop, el.offsetLeft + el.offsetWidth, el.offsetTop + el.offsetHeight]; }
   const [ax, ay] = vp.toView(a.x, a.y);
   if (a.type === 'note') return [ax, ay, ax + 26, ay + 26];
   let w, hh;
@@ -725,6 +728,7 @@ function drawSelection(p, v, vp) {
   if (a.type === 'text' || a.type === 'textbox' || a.type === 'textedit') bar.append(h('button', { class: 'btn sm', type: 'button', text: 'Edit text', onclick: () => editText(p.key, a.id) }));
   if (a.type === 'note') bar.append(h('button', { class: 'btn sm', type: 'button', text: 'Open', onclick: () => openNote(p.key, a.id) }));
   else if (isComment(a)) bar.append(h('button', { class: 'btn sm', type: 'button', text: a.comment ? 'Comment \u2022' : 'Comment', title: 'Add or edit a comment on this item', onclick: () => openNote(p.key, a.id) }));
+  if (a.type === 'textedit' && a.v === 2 && teLayout2(a, p).over) bar.append(h('button', { class: 'btn sm', type: 'button', text: 'Shrink to fit', title: 'Make the text smaller so that it fits above what is below it', onclick: () => teShrink(p.key, a.id) }));
   if (a.type === 'textedit') bar.append(h('button', { class: 'btn sm', type: 'button', text: 'Restore original', title: 'Put the original text back', onclick: () => deleteAnnot(p.key, a.id) }));
   else bar.append(h('button', { class: 'btn sm danger', type: 'button', 'aria-label': 'Delete', title: 'Delete (Del)', onclick: () => deleteAnnot(p.key, a.id) }, icon('trash')));
   v.pop.append(bar);   // the bar and the handles sit above the tools' drawing layer
@@ -827,7 +831,17 @@ function editText(key, id, opts = {}) {
   el.contentEditable = 'plaintext-only';
   if (el.contentEditable !== 'plaintext-only') el.contentEditable = 'true';
   el.setAttribute('role', 'textbox'); el.setAttribute('aria-multiline', 'true'); el.setAttribute('aria-label', 'Text box');
-  if (a.type === 'textedit') {   // the typed text, not the line breaks it was shown with; it is fitted as it changes
+  if (a.type === 'textedit' && a.v === 2) {   // the paragraph's words with their looks, set as it will be
+    el.contentEditable = 'true';
+    teEditor2(el, a, p);
+    const badge = h('div', { class: 'te-align', 'aria-hidden': 'true', text: TE_ALIGN_NAME[a.para.align] + (a.fit < 1 ? `, ${Math.round(a.fit * 100)}%` : ''), style: { left: el.style.left, top: `calc(${el.style.top} - 22px)` } });
+    v.pop.append(badge);
+    el.setAttribute('aria-description', `${TE_ALIGN_NAME[a.para.align]}. Press Enter to finish.`);
+    const over = () => { const r = teReadEditor(el, a), L = teLayout2({ ...a, ...r }, p); el.classList.toggle('te-over', L.over); badge.classList.toggle('te-over', L.over); badge.textContent = TE_ALIGN_NAME[a.para.align] + (L.over ? ': runs over what is below' : ''); };
+    el.addEventListener('input', over); over();
+    el.addEventListener('drop', ev => ev.preventDefault());
+    el.addEventListener('blur', () => badge.remove(), { once: true });
+  } else if (a.type === 'textedit') {   // the typed text, not the line breaks it was shown with; it is fitted as it changes
     el.textContent = a.text; teFit(el, a, p);
     el.addEventListener('input', () => teFit(el, { ...a, text: el.innerText.replace(/\r/g, '').replace(/\n$/, '') }, p));
   }
@@ -837,6 +851,8 @@ function editText(key, id, opts = {}) {
   el.addEventListener('keydown', ev => {
     ev.stopPropagation();
     if (ev.key === 'Escape' || (ev.key === 'Enter' && (ev.metaKey || ev.ctrlKey || a.type === 'textedit'))) { ev.preventDefault(); el.blur(); }
+    // (the words keep the looks they have: no bold, italic or underline from the keyboard in an edited paragraph)
+    else if (a.v === 2 && (ev.ctrlKey || ev.metaKey) && /^[biu]$/i.test(ev.key)) ev.preventDefault();
   });
   el.addEventListener('paste', ev => {
     if (el.contentEditable === 'true') { ev.preventDefault(); document.execCommand('insertText', false, ev.clipboardData.getData('text/plain')); }
@@ -847,10 +863,11 @@ function editText(key, id, opts = {}) {
 function finishEdit(el) {
   const ed = S.editing; if (!ed || ed.el !== el) return;
   S.editing = null; delete viewer.dataset.editing;
-  const text = el.innerText.replace(/\r/g, '').replace(/\n$/, '');
   const p = pageByKey(ed.key); if (!p) return;
   const a = p.annots.find(x => x.id === ed.id);
   if (!a) { renderOverlays(p); return; }
+  if (a.type === 'textedit' && a.v === 2) { teFinish2(p, a, ed, el); return; }
+  const text = el.innerText.replace(/\r/g, '').replace(/\n$/, '');
   if (a.type === 'textedit' && ed.isNew && text === a.orig) {   // opened, but nothing changed
     p.annots = p.annots.filter(x => x !== a); S.selected = null;
   } else if (!text.trim() && a.type !== 'textedit') {
@@ -865,6 +882,30 @@ function finishEdit(el) {
     }
   }
   renderOverlays(p); updateOptions();
+}
+// The end of a paragraph's edit: its new words and looks kept (or the edit dropped, if nothing changed), and, when the
+// text now runs over what is below it, the question: Shrink to fit, or keep it at its size.
+async function teFinish2(p, a, ed, el) {
+  const { text, spans } = teReadEditor(el, a);
+  if (ed.isNew && text === a.orig) { p.annots = p.annots.filter(x => x !== a); S.selected = null; renderOverlays(p); updateOptions(); return; }
+  if (!ed.isNew && text === a.text && JSON.stringify(spans) === JSON.stringify(a.spans)) { renderOverlays(p); updateOptions(); return; }
+  const na = touched({ ...a, text, spans: spans.length ? spans : [[0, 0, teLookAt(a.spans, 0)]] });
+  p.annots = p.annots.map(x => (x === a ? na : x)); pushHistory(ed.before); markDirty();
+  renderOverlays(p); updateOptions();
+  await teLoadFaces(p, na);
+  renderOverlays(p);
+  if (!p.annots.includes(na) || !teLayout2(na, p).over) return;
+  const v = await dialog({ title: 'The text runs over', body: h('p', { text: 'The new text is longer than its paragraph’s room and covers what is below it. Inkwell keeps its size unless you shrink it.' }),
+    buttons: [{ label: 'Keep its size', value: false }, { label: 'Shrink to fit', value: true, primary: true }] });
+  if (v === true) teShrink(p.key, na.id);
+}
+// Makes an edited paragraph just small enough to fit above what is below it, as one step that Undo takes back.
+function teShrink(key, id) {
+  const p = pageByKey(key), a = p?.annots.find(x => x.id === id); if (!a) return;
+  const fit = teShrinkFit({ ...a, fit: 1 }, p); if (fit >= (a.fit || 1)) return;
+  pushHistory(snapshot());
+  p.annots = p.annots.map(x => (x === a ? touched({ ...a, fit }) : x)); markDirty(); renderOverlays(p);
+  toast(`The text is set at ${Math.round(fit * 100)}% of its size, to fit.`);
 }
 function createText(key, [x, y], preset) {
   const p = pageByKey(key); const vp = pageVP(p); const st = preset || S.style.text;
@@ -1522,7 +1563,7 @@ async function lineSources(p) {
     try { lib = await libDocOf(p.doc); } catch (e) { throw e instanceof UserError ? e : new UserError('Inkwell could not read this page’s content.'); }
     const pg = lib.getPage(p.index), bytes = pageContentBytes(lib.context, pg.node);
     if (!bytes) throw new UserError('This page’s content is stored in a way Inkwell cannot edit.');
-    return { items, runs: textRuns(lib.context, pg.node, bytes, await stdFonts()) };
+    return { items, tc, runs: textRuns(lib.context, pg.node, bytes, await stdFonts(), { gfx: true }) };
   })());
   const pr = teCache.get(k); pr.catch(() => teCache.delete(k));
   return pr;
@@ -1611,11 +1652,27 @@ function teFit(el, a, p) {
   Object.assign(el.style, { left: x + 'px', top: y + 'px', fontSize: L.size * vp.scale + 'px', maxWidth: L.room * vp.scale + 1 + 'px' });
   return L;
 }
+// Opens a paragraph (or a line) the page model found, as an edit: its words with their looks, its shape, the runs
+// that draw it (taken out when saving), and a mask of each of its lines in the page's background colour.
+async function openParagraph(p, g, before) {
+  const P = g.para, boxes = g.lines.map(l => [r2(l.x0 - 1), r2(l.y - l.size * 0.3), r2(l.x1 + 1), r2(l.y + l.size * 0.95)]);
+  const box = [Math.min(...boxes.map(b => b[0])), Math.min(...boxes.map(b => b[1])), Math.max(...boxes.map(b => b[2])), Math.max(...boxes.map(b => b[3]))];
+  const main = g.looks[teLookAt(g.spans, 0)] || g.looks[0];
+  const a = { id: nid(), type: 'textedit', v: 2, x: box[0], y: box[3], rot: 0, text: g.text, orig: g.text, spans: g.spans, looks: g.looks, para: P, fit: 1,
+    size: main.size, color: main.color, font: main.family, bold: main.bold, italic: main.italic, box, boxes, bg: sampleBackground(p, box),
+    runs: g.runs.map(r => [r2(r.x0), r2(r.y0), r2(r.size), r.start, r2(r.adv), r.sk]) };
+  await teLoadFaces(p, a);
+  $$('.te-hover').forEach(x => x.remove());
+  p.annots = [...p.annots, a];
+  renderOverlays(p);
+  editText(p.key, a.id, { isNew: true, before });
+}
 async function beginTextEdit(key, pt) {
   if (!stdFontsNow) await stdFonts().catch(() => {});   // the edited line is laid out by their metrics (else by the screen's)
   const p = pageByKey(key); if (!p) return;
   const vp = pageVP(p), [px, py] = vp.toPdf(pt[0], pt[1]);
-  const prev = p.annots.find(a => a.type === 'textedit' && px >= a.box[0] && px <= a.box[2] && py >= a.box[1] && py <= a.box[3]);
+  const inside = (a, b) => px >= b[0] && px <= b[2] && py >= b[1] && py <= b[3];
+  const prev = p.annots.find(a => a.type === 'textedit' && (inside(a, a.box) || (a.v === 2 && (() => { const L = teLayout2(a, p); return inside(a, [Math.min(...L.lines.map(l => l.x)), L.bottom, Math.max(...L.lines.map(l => l.x + l.w)), L.top]); })())));
   if (prev) { editText(key, prev.id); return; }   // a line already changed: change it again
   if (p.doc === null) { toast('This page has no text of its own. Use Text to add some.'); return; }
   const read = ocrResult(p);   // a scanned page whose text was recognised (text recognition, below)
@@ -1629,6 +1686,8 @@ async function beginTextEdit(key, pt) {
   if (!line.chosen.length || line.mixed) { toast('This text is part of a graphic, so it cannot be edited here. Whiteout and Text can cover and replace it.', 'error'); return; }
   if (line.chosen.some(r => r.Tr === 3 || r.Tr === 7)) { toast('This is the hidden text layer of a scanned page. The words you see are an image, so they cannot be edited.', 'error'); return; }
   if (line.chosen.some(r => !r.ok)) { toast('This line uses a kind of font Inkwell cannot edit. Whiteout and Text can cover and replace it.', 'error'); return; }
+  const before0 = snapshot(), para = teParagraphAt(p, src, line, [px, py]);
+  if (para && para.runs.every(r => r.ok && r.Tr !== 3 && r.Tr !== 7 && r.flat)) { await openParagraph(p, para, before0); return; }
   const r0 = line.chosen.reduce((a, b) => (a.x0 <= b.x0 ? a : b)), size = r2(r0.size), st = r0.style;
   const box = [r2(line.x0 - 1), r2(line.base - size * 0.3), r2(line.x1 + 1), r2(line.base + size * 0.95)];
   const color = '#' + r0.fill.map(c => Math.round(clamp(c, 0, 1) * 255).toString(16).padStart(2, '0')).join('');
@@ -1677,6 +1736,8 @@ async function removeEditedText(doc, pg, all) {
         const same = q => sk === undefined || q.sk === sk, sized = q => q.adv !== 0 && Math.abs(q.adv - adv) < 0.5;
         const r = runs.find(q => near(q) && same(q) && q.start === at) || runs.find(q => near(q) && same(q) && sized(q)) || runs.find(q => near(q) && sized(q));
         if (r) { take.add(r); found++; }
+        // (an edited paragraph's looks are drawn in their own fonts, found again here through the runs they came from)
+        if (r && e.v === 2) e.looks.forEach((lk, k) => { if (lk.ref && Math.abs(lk.ref[0] - x) < 0.01 && Math.abs(lk.ref[1] - y) < 0.01 && lk.ref[3] === at && r.font?.fd) { if (!teSaveFonts.has(e)) teSaveFonts.set(e, new Map()); teSaveFonts.get(e).set(k, r.font.fd); } });
       }
       if (found < e.runs.length) missing.push(e);
     }
@@ -1723,6 +1784,540 @@ function rewriteStreams(ctx, pg, pageBytes, runs, take) {
   const content = applyEdits(pageBytes, edits.get(''));
   pg.node.set(PDFName.of('Contents'), ctx.register(ctx.flateStream(content)));
   if (added.has('')) pg.node.set(PDFName.of('Resources'), withAdded(pg.node.Resources(), added.get(''), content));
+}
+
+/* ---------- Edit text as a word processor does it: paragraphs, their alignment and their own fonts ---------- */
+// Edit text opens the paragraph that was clicked, read with the translated copy's engine (trLines, trElements): its
+// lines, its left and right edges, first-line or hanging indent, line pitch and alignment (left, centred, right or
+// justified), and the look of each of its words (font, size, colour, character spacing). The new text is set again as
+// a word processor would set it: centred on the same axis, ending at the same right edge, justified to the same width
+// with a ragged last line, or from the same left edge with the same indents; at the same size and pitch, from the first
+// line's baseline down, wrapped at the paragraph's width (teLayout2). Each look keeps its font: the PDF's own when it
+// holds every character typed (its glyphs are the ones the page already draws), else the same font installed on this
+// computer, by PostScript or full name, else one of the same design or metrics (trStandIns), and a standard PDF font
+// only when none of those can draw the text (teFaceFor). Text never gets smaller by itself: text that no longer fits
+// above whatever is below the paragraph is shown as running over, and Shrink to fit makes it smaller on request.
+// A paragraph with formulas, or one whose words are drawn together with other text, is edited a line at a time, as
+// before, but still keeps its alignment and fonts.
+
+const teFaces = new Map();   // face key -> face, or null when it cannot be had (see teFace*)
+const TE_ALIGN_NAME = { left: 'Aligned left', center: 'Centred', right: 'Aligned right', justify: 'Justified' };
+
+// The page as the translated copy reads it: lines, columns and paragraphs with their shapes. Kept with the page's text.
+function tePage(p, src) {
+  if (src.model !== undefined) return src.model;
+  try {
+    const P = { i: p.index, crop: { x0: p.view[0], y0: p.view[1], x1: p.view[2], y1: p.view[3] }, decor: [], annots: [] };
+    const big = (P.crop.x1 - P.crop.x0) * (P.crop.y1 - P.crop.y0) * 0.85;
+    P.gfx = (src.runs.gfx || []).filter(g => (g.x1 - g.x0) * (g.y1 - g.y0) < big);
+    P.items = trItems(src.tc, src.runs);
+    for (const it of P.items) { it.size = it.main?.size || it.s; it.cls = trClass(it); }
+    P.upright = P.items.filter(it => it.main && it.main.Tr < 3 && Math.abs(it.uy) < 0.02 && it.ux > 0);
+    P.gutter = trGutter(P.upright, P.crop);
+    P.lines = trLines(P.upright, P.gutter);
+    const n = new Map(); for (const l of P.lines) { const k = Math.round(l.size * 10) / 10; n.set(k, (n.get(k) || 0) + l.text.length); }
+    P.body = [...n].sort((a, b) => b[1] - a[1])[0]?.[0] || 10;
+    P.pitchFor = s => 1.2 * s;
+    P.cols = trColumns(P);
+    P.els = P.lines.length ? trElements(P) : [];
+    src.model = P;
+  } catch (e) { console.warn('edit text: the page could not be read as paragraphs', e); src.model = null; }
+  return src.model;
+}
+
+// The words of some lines with their looks: one character after another, each with its look (an index in `looks`):
+// a space where pieces stand apart, the lines joined by a space, a word broken by a hyphen at a line's end joined.
+function teWords(lines, lookOf) {
+  const chars = [], tabs = [];
+  const push = (t, k) => { for (const c of t) chars.push([c, k]); };
+  const space = k => { if (chars.length && !/\s/.test(chars.at(-1)[0])) chars.push([' ', chars.at(-1)?.[1] ?? k]); };
+  lines.forEach((l, li) => {
+    const ink = l.items.filter(it => it.str.trim());
+    if (li && ink.length) {
+      const nextWord = ink[0].str.trimStart();
+      if (chars.length >= 2 && chars.at(-1)[0] === '-' && /\p{Ll}/u.test(chars.at(-2)[0]) && /^\p{Ll}/u.test(nextWord)) chars.pop();
+      else space(lookOf(ink[0]));
+    }
+    let prevEnd = null;
+    for (const it of l.items) {
+      if (!it.str.trim()) { if (prevEnd !== null) space(chars.at(-1)?.[1] ?? 0); continue; }
+      const k = lookOf(it);
+      // (a gap much wider than a space is a tab: the words after it keep their place, as at a tab stop)
+      if (prevEnd !== null && li === 0 && it.x - prevEnd > 0.9 * l.size && chars.length) { tabs.push(r2(it.x)); chars.push(['\t', k]); prevEnd = it.x + it.w; push(it.str.trimStart(), k); continue; }
+      if (prevEnd !== null && it.x - prevEnd > 0.15 * l.size) space(k);
+      push(/\s$/.test(chars.at(-1)?.[0] || ' ') ? it.str.trimStart() : it.str, k);
+      prevEnd = it.x + it.w;
+    }
+  });
+  while (chars.length && /\s/.test(chars.at(-1)[0])) chars.pop();
+  // whitespace as one space (a tab stays a tab)
+  const out = []; for (const ch of chars) { if (ch[0] === '\t') { if (out.at(-1)?.[0] === ' ') out.pop(); out.push(ch); } else if (/\s/.test(ch[0])) { if (out.length && /\s/.test(out.at(-1)[0])) continue; out.push([' ', ch[1]]); } else out.push(ch); }
+  return { ...teSpansOf(out), tabs };
+}
+// [[char, look]...] as { text, spans: [[from, to, look]...] }
+function teSpansOf(chars) {
+  let text = ''; const spans = [];
+  for (const [c, k] of chars) { const last = spans.at(-1); if (last && last[2] === k) last[1] += c.length; else spans.push([text.length, text.length + c.length, k]); text += c; }
+  return { text, spans };
+}
+const teLookAt = (spans, i) => { for (const s of spans) if (i >= s[0] && i < s[1]) return s[2]; return spans.at(-1)?.[2] ?? 0; };
+
+// What Edit text opens at a point of a page: a paragraph, or a line of one ({ lines, runs, text, spans, looks, para }),
+// or a reason it cannot. `line` is the line found the old way (lineAt), for what the page model does not cover.
+function teParagraphAt(p, src, line, [px, py]) {
+  const P = tePage(p, src);
+  const looks = [], lookIdx = new Map();
+  const lookOf = it => {
+    const r = it.main, key = trLook(it) + '|' + (Math.round((r?.size || it.size) * 100) / 100) + '|' + (r?.Tc || 0) + '|' + (r?.sc && r?.tfs ? r.sc / r.tfs : 1);
+    if (!lookIdx.has(key)) {
+      const f = r?.font, st = f?.style || fontStyleOf('');
+      lookIdx.set(key, looks.length);
+      looks.push({ size: r2(r?.size || it.size), color: trHex(r?.fill || [0, 0, 0]), ps: trBase(f) || '', family: st.family, bold: !!st.bold, italic: !!st.italic,
+        Tc: r?.Tc || 0, Th: r?.sc && r?.tfs ? r2(r.sc / r.tfs) : 1, ref: r ? [r2(r.x0), r2(r.y0), r2(r.size), r.start, r2(r.adv), r.sk] : null, own: !!f?.fd });
+    }
+    return lookIdx.get(key);
+  };
+  const within = (l, x, y) => y >= l.y - 0.35 * l.size && y <= l.y + 1.0 * l.size && x >= l.x0 - 1 && x <= l.x1 + 1;
+  let q = P?.els.find(e => e.type === 'para' && e.lines.some(l => within(l, px, py)));
+  // a paragraph whose words take in formulas, a label drawn with its text, or pieces drawn by runs that also draw
+  // words outside it, is edited a line at a time
+  const itemsOf = ls => ls.flatMap(l => l.items);
+  const clean = qq => {
+    const its = itemsOf(qq.lines), set = new Set(its);
+    if (its.some(it => it.str.trim() && (!it.main || it.cls !== 'text'))) return false;
+    const runs = new Set(its.flatMap(it => it.runs));
+    return P.items.every(it => set.has(it) || !it.str.trim() || !it.runs.some(r => runs.has(r)));
+  };
+  // (a line with words far apart on it, two names on a cover page, is edited a piece at a time)
+  const apart = l => { const ink = l.items.filter(it => it.str.trim()); return ink.some((it, k) => k && it.x - (ink[k - 1].x + ink[k - 1].w) > 2.2 * l.size); };
+  let lines;
+  if (q && clean(q) && !q.lines.some(apart)) lines = q.lines;
+  else {
+    // the clicked line alone: the pieces of the page model's line that the old way took (lineAt), as a paragraph of one
+    const L = P?.lines.find(l => within(l, px, py));
+    if (!P || !L) return null;
+    const pick = L.items.filter(it => { const mid = it.x + it.w / 2; return mid > line.x0 - 0.5 && mid < line.x1 + 0.5; });
+    if (!pick.length || pick.some(it => it.str.trim() && (!it.main || it.cls !== 'text'))) return null;
+    const one = { ...L, items: pick, x0: Math.min(...pick.filter(it => it.str.trim()).map(it => it.x)), x1: Math.max(...pick.filter(it => it.str.trim()).map(it => it.x + it.w)) };
+    const col = P.cols.find(c => one.x0 >= c.x0 - 4 && one.x0 <= c.x1) || P.cols[0];
+    q = trParaShape(P, { lines: [one], x1: one.x1, left: one.x0, pitch: null, col }, col);
+    q.label = null; q.alone = true;
+    lines = [one];
+  }
+  const runs = [...new Set(itemsOf(lines).flatMap(it => it.runs))];
+  const { text, spans, tabs } = teWords(lines, lookOf);
+  // the room: the column the paragraph is in, and on its own line, up to the next words beside it
+  const col = q.col >= 0 && P.cols[q.col] ? P.cols[q.col] : { x0: P.cols[0].x0, x1: P.cols.at(-1).x1 };
+  let colL = Math.min(col.x0, q.x0), colR = Math.max(col.x1, q.x1);
+  // (on a page of one column, the right margin is at least the left one mirrored: a page of a few short lines does not
+  // show where its margin is)
+  if (P.cols.length === 1) colR = Math.max(colR, p.view[2] - (P.cols[0].x0 - p.view[0]));
+  if (colR - colL < 40) { colL = Math.min(colL, p.view[0] + 36); colR = Math.max(colR, p.view[2] - 36); }
+  const mine = new Set(itemsOf(lines));
+  for (const l of lines) for (const it of P.lines.find(o => Math.abs(o.y - l.y) < 0.3 * l.size)?.items || []) {
+    if (mine.has(it) || !it.str.trim()) continue;
+    if (it.x >= l.x1 - 0.5) colR = Math.min(colR, it.x - 0.6 * l.size);
+    else if (it.x + it.w <= l.x0 + 0.5) colL = Math.max(colL, it.x + it.w + 0.6 * l.size);
+  }
+  // A line alone is centred or set to the right when other lines of the page share its middle or its end and start
+  // elsewhere (a title page's lines, centred between margins the page does not show).
+  let align = q.align;
+  if (lines.length === 1 && align === 'left') {
+    const l = lines[0], mid = (l.x0 + l.x1) / 2, others = P.lines.filter(o => o !== l && !o.items.some(it => mine.has(it)) && o.text.trim().length > 1);
+    if (others.some(o => Math.abs((o.x0 + o.x1) / 2 - mid) < 1.5 && Math.abs(o.x0 - l.x0) > 3)) align = 'center';
+    else if (l.x0 > colL + 0.25 * (colR - colL) && others.some(o => Math.abs(o.x1 - l.x1) < 1.5 && Math.abs(o.x0 - l.x0) > 3)) align = 'right';
+  }
+  // the first thing below the paragraph, across its width: the new text may come down to it
+  const last = lines.at(-1), x0 = Math.min(colL, q.x0), x1 = Math.max(colR, q.x1);
+  let floor = p.view[1] + 0.5 * last.size;
+  for (const o of P.lines) if (o.y < last.y - 0.3 * last.size && !o.items.some(it => mine.has(it)) && o.x1 > x0 && o.x0 < x1) floor = Math.max(floor, o.y + 0.8 * o.size);
+  for (const g of P.gfx) if (g.y1 < last.y - 0.3 * last.size && g.x1 > x0 && g.x0 < x1 && g.y1 - g.y0 < 0.9 * (p.view[3] - p.view[1])) floor = Math.max(floor, g.y1);
+  const n = lines.length, firstX = lines[0].x0;
+  const para = {
+    align, n, base: r2(lines[0].y), pitch: r2(n > 1 ? q.pitch : 1.2 * q.size), size: r2(q.size),
+    left: r2(q.hang ? q.x0 + q.hangW : q.x0), first: r2(firstX), right: r2(align === 'justify' ? q.x1 : Math.max(q.x1, colR)),
+    axis: r2(n > 1 ? median(lines.map(l => (l.x0 + l.x1) / 2)) : (lines[0].x0 + lines[0].x1) / 2), end: r2(q.x1),
+    colL: r2(colL), colR: r2(colR), widest: r2(Math.max(...lines.map(l => l.x1 - l.x0))), floor: r2(floor), tabs,
+  };
+  if (align === 'right') para.right = r2(q.x1);
+  return { lines, runs, text, spans, looks, para, q };
+}
+
+// ---- fonts for edited text
+
+// The Unicode characters a PDF font can be asked to draw, each with its character code: from its ToUnicode map, or
+// for a simple font with no such map, from the WinAnsi encoding it names.
+function teCodeMap(ctx, fd, f) {
+  const map = new Map();
+  try {
+    const tu = fd.lookup(PDFName.of('ToUnicode'));
+    if (tu instanceof PDFLib.PDFRawStream) {
+      const s = new TextDecoder('latin1').decode(PDFLib.decodePDFRawStream(tu).decode()).slice(0, 2_000_000);
+      const hex = h => parseInt(h, 16), uni = h => { let out = ''; for (let i = 0; i + 4 <= h.length; i += 4) out += String.fromCharCode(hex(h.slice(i, i + 4))); return out; };
+      for (const blk of s.matchAll(/beginbfchar([\s\S]*?)endbfchar/g)) for (const m of blk[1].matchAll(/<([0-9a-fA-F]+)>\s*<([0-9a-fA-F]+)>/g)) { const u = uni(m[2]); if ([...u].length === 1 && !map.has(u)) map.set(u, hex(m[1])); }
+      for (const blk of s.matchAll(/beginbfrange([\s\S]*?)endbfrange/g)) {
+        for (const m of blk[1].matchAll(/<([0-9a-fA-F]+)>\s*<([0-9a-fA-F]+)>\s*(?:<([0-9a-fA-F]+)>|\[([^\]]*)\])/g)) {
+          const lo = hex(m[1]), hi = Math.min(hex(m[2]), lo + 0xffff);
+          if (m[3]) { const base = uni(m[3]); if ([...base].length !== 1) continue; const b0 = base.codePointAt(0); for (let c = lo; c <= hi; c++) { const u = String.fromCodePoint(b0 + c - lo); if (!map.has(u)) map.set(u, c); } }
+          else [...m[4].matchAll(/<([0-9a-fA-F]+)>/g)].forEach((x, k) => { const u = uni(x[1]); if ([...u].length === 1 && !map.has(u)) map.set(u, lo + k); });
+        }
+      }
+      return map;
+    }
+  } catch { /* an unreadable map: as if there were none */ }
+  if (f.two) return map;
+  const enc = fd.lookup(PDFName.of('Encoding'));
+  if (enc instanceof PDFName && enc.toString() === '/WinAnsiEncoding') {
+    const win = stdFontsNow?.Helvetica?.embedder?.encoding;
+    for (let c = 32; c < 256 && win; c++) { try { const ch = String.fromCharCode(c); const e = win.encodeUnicodeCodePoint(c); if (e?.code === c) map.set(ch, c); } catch { /* not in WinAnsi */ } }
+    for (const [u, c] of [['€', 128], ['‚', 130], ['ƒ', 131], ['„', 132], ['…', 133], ['†', 134], ['‡', 135], ['ˆ', 136], ['‰', 137], ['Š', 138], ['‹', 139], ['Œ', 140], ['Ž', 142], ['‘', 145], ['’', 146], ['“', 147], ['”', 148], ['•', 149], ['–', 150], ['—', 151], ['˜', 152], ['™', 153], ['š', 154], ['›', 155], ['œ', 156], ['ž', 158], ['Ÿ', 159]]) map.set(u, c);
+  }
+  return map;
+}
+// The codes a page draws with a font (so the PDF's copy of the font has their glyphs, whatever it left out).
+function teUsedCodes(runs, f) {
+  const used = new Set();
+  for (const r of runs) {
+    if (r.font !== f) continue;
+    const parts = r.op === 'TJ' ? (Array.isArray(r.args[0]) ? r.args[0] : []) : [r.args[r.args.length - 1]];
+    for (const part of parts) if (part?.str) for (let i = 0; i < part.str.length; i += f.two ? 2 : 1) used.add(f.two ? (part.str[i] << 8) | (part.str[i + 1] ?? 0) : part.str[i]);
+  }
+  return used;
+}
+// The PDF's own font for a look: { kind: 'own', has(ch), adv(ch) in 1/1000 em, codes(text), css }.
+async function teOwnFace(p, look, src) {
+  const key = `own:${p.doc}:${look.ref?.join(',')}`;
+  if (teFaces.has(key)) return teFaces.get(key);
+  let face = null;
+  try {
+    const run = look.ref && src.runs.find(r => Math.abs(r.x0 - look.ref[0]) < 0.6 && Math.abs(r.y0 - look.ref[1]) < 0.6 && r.start === look.ref[3] && r.sk === look.ref[5]);
+    const f = run?.font;
+    if (f?.fd && f.ok) {
+      const lib = await libDocOf(p.doc), map = teCodeMap(lib.context, f.fd, f), used = teUsedCodes(src.runs, f);
+      const codeOf = ch => (map.has(ch) && used.has(map.get(ch)) ? map.get(ch) : null);
+      face = { kind: 'own', ps: trBase(f), two: f.two, has: ch => codeOf(ch) !== null, adv: ch => f.width(codeOf(ch) ?? 32), codes: t => [...t].map(codeOf), fontKey: trFontId(f.fd), css: '' };
+      // on screen, in the PDF's own program where the browser can draw it from Unicode
+      const own = await trEmbedded({ faces: new Map(), loaded: [] }, lib.context, f).catch(() => null);
+      if (own && [...'abcdefghijklmnopqrstuvwxyz'].some(ch => own.chars.has(ch.codePointAt(0)))) face.css = `"${own.name}"`;
+    }
+  } catch (e) { console.warn('edit text: own font', e); face = null; }
+  teFaces.set(key, face);
+  return face;
+}
+// The glyph table of an sfnt font: character -> glyph, advance widths, units per em, and whether it may be embedded.
+function teSfnt(bytes) {
+  const sf = sfntRead(bytes); if (!sf) return null;
+  const t = sf.tables, head = t.get('head'), hhea = t.get('hhea'), hmtx = t.get('hmtx'), maxp = t.get('maxp'), os2 = t.get('OS/2');
+  if (!head || !hhea || !hmtx || !maxp || !t.get('glyf') || !t.get('loca')) return null;   // TrueType outlines only (see teInstalledFace)
+  const upm = dvOf(head).getUint16(18) || 1000, nh = dvOf(hhea).getUint16(34), ng = dvOf(maxp).getUint16(4), hv = dvOf(hmtx);
+  const adv = g => (2 * Math.min(g, nh - 1) + 2 <= hmtx.length ? hv.getUint16(4 * Math.min(g, nh - 1)) : upm / 2);
+  const cmap = sfntCmap(t); if (!cmap) return null;
+  const fsType = os2 && os2.length >= 10 ? dvOf(os2).getUint16(8) : 0;
+  const hd = dvOf(head), hh = dvOf(hhea);
+  return { sf, cmap, adv, upm, ng, restricted: (fsType & 0x000f) === 0x0002,
+    bbox: [hd.getInt16(36), hd.getInt16(38), hd.getInt16(40), hd.getInt16(42)].map(v => Math.round(v * 1000 / upm)),
+    ascent: Math.round(hh.getInt16(4) * 1000 / upm), descent: Math.round(hh.getInt16(6) * 1000 / upm),
+    italicAngle: (() => { const post = t.get('post'); return post && post.length >= 8 ? dvOf(post).getInt32(4) / 65536 : 0; })() };
+}
+// An installed font, by PostScript or full name, with TrueType outlines (a CFF font is converted by the desktop app):
+// { kind: 'installed', ps, has, adv, gid(ch), sfnt, bytes, css }. Only the desktop app can look fonts up.
+async function teInstalledFace(ps) {
+  const key = `inst:${ps}`;
+  if (teFaces.has(key)) return teFaces.get(key);
+  let face = null;
+  try {
+    if (ps && /^[A-Za-z0-9][A-Za-z0-9._+, -]{0,126}$/.test(ps) && typeof native?.translation?.font === 'function') {
+      const r = await native.translation.font(ps, { truetype: true });
+      const s = r?.bytes && teSfnt(r.bytes);
+      if (s && !s.restricted) {
+        const name = `inkwell-te-${teFaces.size}`, ff = new FontFace(name, r.bytes);
+        await ff.load(); document.fonts.add(ff);
+        const gid = ch => s.cmap.get(ch.codePointAt(0)) ?? null;
+        face = { kind: 'installed', ps: r.name, has: ch => /\s/.test(ch) || gid(ch) !== null, adv: ch => Math.round(s.adv(gid(ch) ?? 0) * 1000 / s.upm), gid, sfnt: s, bytes: r.bytes, css: `"${name}"` };
+      }
+    }
+  } catch (e) { console.warn('edit text: installed font', ps, e?.message); face = null; }
+  teFaces.set(key, face);
+  return face;
+}
+// A standard PDF font in the look's family, weight and slant: the last resort.
+function teStdFace(look) {
+  const name = stdName({ family: look.family, bold: look.bold, italic: look.italic }), f = stdFontsNow?.[name];
+  if (!f) return null;
+  const key = `std:${name}`;
+  if (!teFaces.has(key)) teFaces.set(key, { kind: 'std', ps: name, std: f, has: ch => { try { f.encodeText(ch); return true; } catch { return false; } }, adv: ch => { try { return f.widthOfTextAtSize(ch, 1000); } catch { return 500; } }, css: FONT_CSS[look.family] || FONT_CSS.helv, weight: look.bold ? 700 : 400, italic: look.italic });
+  return teFaces.get(key);
+}
+// The faces a look may be drawn in, best first, as far as they are known now (teLoadFaces fetches the rest).
+function teCandidates(p, look) {
+  const out = [];
+  if (look.own && look.ref) out.push(`own:${p.doc}:${look.ref.join(',')}`);
+  if (look.ps) { out.push(`inst:${look.ps}`); for (const c of trStandIns(look.ps, { bold: look.bold, italic: look.italic })) out.push(`inst:${c.ps}`); }
+  return out;
+}
+// The face that draws a look's text: the first that can draw every character of it.
+function teFaceFor(p, look, text) {
+  for (const k of teCandidates(p, look)) { const f = teFaces.get(k); if (f && [...text].every(ch => /\s/.test(ch) || f.has(ch))) return f; }
+  const std = teStdFace(look);
+  return std && [...text].every(ch => /\s/.test(ch) || std.has(ch)) ? std : null;
+}
+// Fetches the faces a look's text needs, best first, stopping at the first that draws all of it.
+async function teLoadFaces(p, a) {
+  if (!stdFontsNow) await stdFonts().catch(() => {});
+  let src = null; try { src = await lineSources(p); } catch { /* the page's text cannot be read: standard fonts */ }
+  for (const [k, look] of a.looks.entries()) {
+    const text = a.spans.filter(s => s[2] === k).map(s => a.text.slice(s[0], s[1])).join('') || 'a';
+    for (const key of teCandidates(p, look)) {
+      if (!teFaces.has(key)) {
+        if (key.startsWith('own:')) { if (src) await teOwnFace(p, look, src); else teFaces.set(key, null); }
+        else await teInstalledFace(key.slice(5));
+      }
+      const f = teFaces.get(key); if (f && [...text].every(ch => /\s/.test(ch) || f.has(ch))) break;
+    }
+  }
+}
+
+// ---- laying out an edited paragraph
+
+// The paragraph's new lines: [{ x, y (baseline), w, words: [{ x, pieces: [{ text, look, face }] }] }], every position in
+// page space; `size` the factor Shrink to fit set (1: the original sizes); `over` whether it runs past the room below.
+function teLayout2(a, p) {
+  const P = a.para, fit = a.fit || 1, text = String(a.text || '');
+  const faceOf = new Map(a.looks.map((lk, k) => [k, null]));
+  for (const k of faceOf.keys()) {
+    const t = a.spans.filter(s => s[2] === k).map(s => text.slice(s[0], s[1])).join('');
+    faceOf.set(k, teFaceFor(p, a.looks[k], t) || teStdFace(a.looks[k]));
+  }
+  const W = (ch, k) => { const lk = a.looks[k], f = faceOf.get(k); return ((f ? f.adv(ch) : 500) / 1000 * lk.size * fit + (lk.Tc || 0) * fit) * (lk.Th || 1); };
+  // words: runs of characters between spaces (or line breaks), each a list of pieces of one look
+  const words = []; let cur = null;
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i], k = teLookAt(a.spans, i);
+    if (ch === '\n') { cur = null; words.push({ br: true }); continue; }
+    if (ch === '\t') { cur = null; words.push({ tab: true, w: W(' ', k), k }); continue; }
+    if (ch === ' ') { cur = null; words.push({ sp: true, w: W(' ', k), k }); continue; }
+    if (!cur) words.push(cur = { pieces: [], w: 0 });
+    const last = cur.pieces.at(-1);
+    if (last && last.look === k) last.text += ch; else cur.pieces.push({ text: ch, look: k, face: faceOf.get(k) });
+    cur.w += W(ch, k);
+  }
+  const room = i => {
+    if (P.align === 'center') return Math.max(P.widest, 2 * Math.min(P.axis - P.colL, P.colR - P.axis));
+    if (P.align === 'right') return Math.max(P.widest, P.right - P.colL);
+    return P.right - (i ? P.left : P.first);
+  };
+  const lines = []; let line = { words: [], w: 0, hard: false }, pend = 0;
+  const flush = hard => { line.hard = hard; lines.push(line); line = { words: [], w: 0, hard: false }; pend = 0; };
+  let tabN = 0;
+  const startOf = i => (P.align === 'center' || P.align === 'right' ? null : i ? P.left : P.first);
+  for (const w of words) {
+    if (w.br) { flush(true); continue; }
+    // a tab goes on to the stop the original had (on the line it was on), or is a space
+    if (w.tab) { const stop = P.tabs?.[tabN++], x0 = startOf(lines.length); if (line.words.length) pend += stop != null && x0 != null && x0 + line.w + pend < stop - 0.5 ? stop - (x0 + line.w) : w.w; continue; }
+    if (w.sp) { if (line.words.length) pend += w.w; continue; }
+    if (line.words.length && line.w + pend + w.w > room(lines.length) + 0.01) flush(false);
+    if (line.words.length) { line.w += pend; }
+    line.words.push({ ...w, gap: line.words.length ? pend : 0 }); line.w += w.w; pend = 0;
+  }
+  lines.push(line); line.hard = true;
+  const size = P.size * fit, pitch = P.pitch * fit;
+  const out = lines.map((l, i) => {
+    const y = P.base - i * pitch, avail = room(i);
+    let x = P.align === 'center' ? P.axis - l.w / 2 : P.align === 'right' ? P.right - l.w : i ? P.left : P.first;
+    // justified: the room left over goes into the spaces, but for the paragraph's last line and lines ended by hand
+    const extra = P.align === 'justify' && !l.hard && l.words.length > 1 ? (avail - l.w) / (l.words.length - 1) : 0;
+    const placed = []; let at = x;
+    l.words.forEach((w, j) => { if (j) at += w.gap + extra; placed.push({ x: at, pieces: w.pieces }); at += w.w; });
+    return { x, y, w: l.w + extra * Math.max(0, l.words.length - 1), words: placed };
+  });
+  const bottom = out.at(-1).y - 0.28 * size;
+  return { lines: out, size: fit, pitch, over: bottom < P.floor - 0.3, extra: out.length - P.n, top: P.base + 0.95 * size, bottom };
+}
+// The largest size factor, in hundredths, at which the text fits above what is below it (for Shrink to fit).
+function teShrinkFit(a, p) {
+  let lo = 0.3, hi = 1;
+  if (!teLayout2({ ...a, fit: 1 }, p).over) return 1;
+  for (let k = 0; k < 12; k++) { const mid = (lo + hi) / 2; if (teLayout2({ ...a, fit: mid }, p).over) hi = mid; else lo = mid; }
+  return Math.floor(lo * 100) / 100;
+}
+
+// ---- on screen
+
+// An edited paragraph on the page: its old lines covered in their background, the new lines drawn word by word where
+// they will be saved (an SVG text per line: its baseline is exact), and a frame of the new text for selecting it.
+function teRender2(v, p, vp, a) {
+  for (const b of a.boxes) {
+    const [l, t, r, bb] = boxView({ x0: b[0], y0: b[1], x1: b[2], y1: b[3] }, vp);
+    v.ann.append(h('div', { class: 'te-mask', style: { left: l + 'px', top: t + 'px', width: r - l + 'px', height: bb - t + 'px', background: a.bg } }));
+  }
+  const L = teLayout2(a, p), sc = vp.scale, dg = rotDelta(vp, { rot: 0 });
+  const svg = sv('svg', { class: 'te-svg', width: vp.width, height: vp.height, 'aria-hidden': 'true' });
+  for (const ln of L.lines) {
+    if (!ln.words.length) continue;
+    const [ox, oy] = vp.toView(ln.x, ln.y);
+    const txt = sv('text', { x: ox, y: oy, transform: dg ? `rotate(${dg} ${ox} ${oy})` : null, 'xml:space': 'preserve' });
+    for (const w of ln.words) {
+      let first = true;
+      for (const pc of w.pieces) {
+        const lk = a.looks[pc.look], f = pc.face;
+        const sp = sv('tspan', { ...(first ? { x: ox + (w.x - ln.x) * sc } : {}), fill: lk.color, 'font-size': lk.size * (L.size) * sc, 'font-family': f?.css || FONT_CSS[lk.family] || FONT_CSS.helv,
+          'font-weight': f?.kind === 'std' || !f?.css?.includes('inkwell') ? (lk.bold ? 700 : 400) : 400, 'font-style': (f?.kind === 'std' || !f?.css?.includes('inkwell')) && lk.italic ? 'italic' : 'normal' });
+        sp.textContent = pc.text; txt.append(sp); first = false;
+      }
+    }
+    svg.append(txt);
+  }
+  v.ann.append(svg);
+  // the frame: the new text's box, which selects and opens it
+  const x0 = Math.min(...L.lines.map(l => l.x)), x1 = Math.max(...L.lines.map(l => l.x + l.w), x0 + 4);
+  const [l, t, r, b] = boxView({ x0, y0: L.bottom, x1, y1: L.top }, vp);
+  v.ann.append(h('div', { class: 't-annot te-annot te2' + (L.over ? ' te-over' : ''), 'data-aid': a.id, title: L.over ? 'This text runs over what is below it. Select it for Shrink to fit.' : '', style: { left: l + 'px', top: t + 'px', width: r - l + 'px', height: b - t + 'px' } }));
+}
+// The editor of a paragraph: its words with their looks, set as the paragraph will be (alignment, width, indent, line
+// pitch, size), with a note of the alignment it keeps. While typing, a frame shows when the text runs over.
+function teEditor2(el, a, p) {
+  const vp = pageVP(p), sc = vp.scale, P = a.para, main = a.looks[teLookAt(a.spans, 0)] || a.looks[0];
+  const left = P.align === 'center' ? P.axis - teLayout2({ ...a, text: a.text }, p).lines.reduce((m, l) => Math.max(m, l.w), P.widest) / 2 : P.align === 'right' ? P.colL : Math.min(P.left, P.first);
+  const right = P.align === 'center' ? 2 * P.axis - left : P.right;
+  const k = a.fit || 1, [vx, vy] = vp.toView(left, P.base + (P.pitch / 2 + 0.34 * P.size) * k), f = teFaceFor(p, main, a.text) || teStdFace(main);
+  el.replaceChildren();
+  for (const [s, e, k] of a.spans) {
+    const lk = a.looks[k], ff = teFaceFor(p, lk, a.text.slice(s, e)) || teStdFace(lk);
+    el.append(h('span', { 'data-k': String(k), text: a.text.slice(s, e), style: { fontFamily: ff?.css || FONT_CSS[lk.family], fontWeight: ff?.css?.includes('inkwell') ? '400' : lk.bold ? '700' : '400', fontStyle: !ff?.css?.includes('inkwell') && lk.italic ? 'italic' : 'normal', color: lk.color, fontSize: lk.size * (a.fit || 1) * sc + 'px' } }));
+  }
+  Object.assign(el.style, { left: vx + 'px', top: vy + 'px', width: Math.max(20, (right - left) * sc) + 'px', height: 'auto', fontSize: main.size * (a.fit || 1) * sc + 'px', fontFamily: f?.css || FONT_CSS[main.family],
+    lineHeight: P.pitch * (a.fit || 1) * sc + 'px', textAlign: P.align === 'justify' ? 'justify' : P.align, textIndent: P.align === 'left' || P.align === 'justify' ? (P.first - P.left) * sc + 'px' : '0', background: a.bg,
+    tabSize: 4, padding: '0', minHeight: '0', transform: `rotate(${rotDelta(vp, { rot: 0 })}deg)` });
+  el.dataset.align = P.align;
+}
+// The text and looks an editor holds now: each character takes the look of the piece it was typed in.
+function teReadEditor(el, a) {
+  const chars = [];
+  const walk = (node, k) => {
+    for (const c of node.childNodes) {
+      if (c.nodeType === 3) for (const ch of c.data.replace(/\r/g, '')) chars.push([ch, k]);
+      else if (c.nodeName === 'BR') chars.push(['\n', k]);
+      else if (c.nodeType === 1) walk(c, c.dataset?.k !== undefined && a.looks[+c.dataset.k] ? +c.dataset.k : k);
+    }
+  };
+  walk(el, teLookAt(a.spans, 0));
+  while (chars.length && chars.at(-1)[0] === '\n') chars.pop();
+  return teSpansOf(chars.map(([c, k]) => [c === ' ' ? ' ' : c, k]));
+}
+
+// ---- saving
+
+// An edited paragraph, drawn into its page: each word at its place, in its look's font. The PDF's own font is used by
+// reference (its dictionary found again through the runs taken out: teSaveFonts); an installed font is embedded once
+// for the whole file, with only the glyphs the edits use (teEmbedFonts); a standard font as pdf-lib embeds it.
+const teSaveFonts = new WeakMap();   // edit -> Map(look -> the font dictionary of its own font, in the file being saved)
+async function drawEditedText2(doc, pg, p, a, cache) {
+  if (!a.text.trim()) return;
+  await teLoadFaces(p, a);
+  const L = teLayout2(a, p), ctx = doc.context, own = teSaveFonts.get(a) || new Map();
+  const ops = [PDFLib.pushGraphicsState(), PDFLib.beginText()];
+  const names = new Map();   // face (or own font dictionary) -> resource name on this page
+  const resName = (key, ref, base) => { if (!names.has(key)) names.set(key, pg.node.newFontDictionary(base, ref)); return names.get(key); };
+  let lastFont = '', lastFill = '', lastTc = null, lastTh = null;
+  for (const ln of L.lines) for (const w of ln.words) {
+    let x = w.x;
+    for (const pc of w.pieces) {
+      const lk = a.looks[pc.look], f = pc.face, size = lk.size * L.size;
+      let name, hex;
+      if (f?.kind === 'own' && own.has(pc.look)) {
+        const fd = own.get(pc.look), ref = ctx.getObjectRef(fd) || ctx.register(fd);
+        name = resName('own:' + ref.toString(), ref, 'InkE');
+        hex = pc.text.split('').map(ch => { const c = f.codes(ch)[0] ?? 0; return c.toString(16).padStart(f.two ? 4 : 2, '0'); }).join('');
+      } else if (f?.kind === 'installed') {
+        const e = cache.teInst ??= new Map();
+        if (!e.has(f.ps)) e.set(f.ps, { face: f, ref: ctx.nextRef(), gids: new Map() });
+        const ent = e.get(f.ps);
+        name = resName('inst:' + f.ps, ent.ref, 'InkE');
+        hex = [...pc.text].map(ch => { const g = f.gid(ch) ?? 0; ent.gids.set(g, ch); return g.toString(16).padStart(4, '0'); }).join('');
+      } else {
+        const std = f?.kind === 'std' ? f : teStdFace(lk);
+        if (!cache.fonts[std.ps]) cache.fonts[std.ps] = await doc.embedFont(std.ps);
+        const font = cache.fonts[std.ps];
+        name = resName('std:' + std.ps, font.ref, font.name);
+        try { hex = font.encodeText(pc.text).toString().slice(1, -1); } catch { hex = ''; }
+      }
+      const fillKey = lk.color;
+      if (name + size !== lastFont) { ops.push(PDFLib.setFontAndSize(name, size)); lastFont = name + size; }
+      if (fillKey !== lastFill) { const c = toRgb(lk.color); ops.push(PDFLib.setFillingRgbColor(c.red, c.green, c.blue)); lastFill = fillKey; }
+      if ((lk.Tc || 0) * L.size !== lastTc) { ops.push(PDFLib.setCharacterSpacing((lk.Tc || 0) * L.size)); lastTc = (lk.Tc || 0) * L.size; }
+      if ((lk.Th || 1) !== lastTh) { ops.push(PDFLib.PDFOperator.of(PDFLib.PDFOperatorNames.SetTextHorizontalScaling, [PDFLib.PDFNumber.of((lk.Th || 1) * 100)])); lastTh = lk.Th || 1; }
+      ops.push(PDFLib.setTextMatrix(1, 0, 0, 1, x, ln.y), PDFLib.showText(PDFLib.PDFHexString.of(hex)));
+      x += [...pc.text].reduce((s, ch) => s + ((f ? f.adv(ch) : 500) / 1000 * size + (lk.Tc || 0) * L.size) * (lk.Th || 1), 0);
+    }
+  }
+  ops.push(PDFLib.endText(), PDFLib.popGraphicsState());
+  pg.pushOperators(...ops);
+}
+// The installed fonts the edits used, embedded as Type 0 fonts (Identity-H: a character code is a glyph number) with
+// TrueType outlines, the glyphs the edits did not use emptied, widths, and a ToUnicode map so the words can be copied
+// and searched.
+function teEmbedFonts(doc, cache) {
+  const ctx = doc.context;
+  for (const [ps, { face, ref, gids }] of cache.teInst || []) {
+    const s = face.sfnt, tag = Array.from({ length: 6 }, (_, k) => String.fromCharCode(65 + ((ps.length * 7 + k * 5 + gids.size) % 26))).join('');
+    const base = `${tag}+${ps.replace(/[^A-Za-z0-9+-]/g, '')}`;
+    const keep = new Set([0, ...gids.keys()]);
+    const program = teSubsetGlyphs(s.sf, keep) || face.bytes;
+    const file = ctx.flateStream(program, { Length1: program.length });
+    const fdesc = ctx.obj({ Type: 'FontDescriptor', FontName: PDFName.of(base), Flags: 32, FontBBox: s.bbox, ItalicAngle: s.italicAngle, Ascent: s.ascent, Descent: s.descent, CapHeight: Math.round(s.ascent * 0.7), StemV: 80, FontFile2: ctx.register(file) });
+    const W = []; for (const g of [...keep].sort((x, y) => x - y)) W.push(g, [Math.round(s.adv(g) * 1000 / s.upm)]);
+    const cid = ctx.obj({ Type: 'Font', Subtype: 'CIDFontType2', BaseFont: PDFName.of(base), CIDSystemInfo: { Registry: PDFString.of('Adobe'), Ordering: PDFString.of('Identity'), Supplement: 0 }, FontDescriptor: ctx.register(fdesc), DW: 1000, W, CIDToGIDMap: 'Identity' });
+    const hex4 = n => n.toString(16).padStart(4, '0');
+    const pairs = [...gids].filter(([g]) => g).map(([g, ch]) => `<${hex4(g)}> <${[...ch].map(c => { const u = c.codePointAt(0); return u > 0xffff ? hex4(0xd800 + ((u - 0x10000) >> 10)) + hex4(0xdc00 + ((u - 0x10000) & 0x3ff)) : hex4(u); }).join('')}>`);
+    let cmap = '/CIDInit /ProcSet findresource begin\n12 dict begin\nbegincmap\n/CIDSystemInfo << /Registry (Adobe) /Ordering (UCS) /Supplement 0 >> def\n/CMapName /Adobe-Identity-UCS def\n/CMapType 2 def\n1 begincodespacerange\n<0000> <FFFF>\nendcodespacerange\n';
+    for (let i = 0; i < pairs.length; i += 100) cmap += `${Math.min(100, pairs.length - i)} beginbfchar\n${pairs.slice(i, i + 100).join('\n')}\nendbfchar\n`;
+    cmap += 'endcmap\nCMapName currentdict /CMap defineresource pop\nend\nend\n';
+    const tu = ctx.flateStream(new TextEncoder().encode(cmap));
+    ctx.assign(ref, ctx.obj({ Type: 'Font', Subtype: 'Type0', BaseFont: PDFName.of(base), Encoding: 'Identity-H', DescendantFonts: [ctx.register(cid)], ToUnicode: ctx.register(tu) }));
+  }
+}
+// A TrueType font with the glyphs not in `keep` emptied (their numbers stay, so codes still name the same glyphs); the
+// parts a kept composite glyph is built of are kept too. null when its tables cannot be read.
+function teSubsetGlyphs(sf, keep) {
+  const t = sf.tables, head = t.get('head'), loca = t.get('loca'), glyf = t.get('glyf');
+  if (!head || !loca || !glyf) return null;
+  const long = dvOf(head).getInt16(50) === 1, lv = dvOf(loca), n = (long ? loca.length / 4 : loca.length / 2) - 1, gv = dvOf(glyf);
+  const off = g => (long ? lv.getUint32(g * 4) : lv.getUint16(g * 2) * 2);
+  const want = new Set([...keep].filter(g => g >= 0 && g < n)), todo = [...want];
+  while (todo.length) {   // the parts of composite glyphs
+    const g = todo.pop(), a = off(g), b = off(g + 1);
+    if (b - a < 10 || b > glyf.length || gv.getInt16(a) >= 0) continue;
+    let o = a + 10;
+    for (let guard = 0; guard < 64 && o + 4 <= b; guard++) {
+      const flags = gv.getUint16(o), part = gv.getUint16(o + 2);
+      if (part < n && !want.has(part)) { want.add(part); todo.push(part); }
+      o += 4 + (flags & 1 ? 4 : 2) + (flags & 8 ? 2 : flags & 0x40 ? 4 : flags & 0x80 ? 8 : 0);
+      if (!(flags & 0x20)) break;
+    }
+  }
+  const parts = []; let size = 0; const offs = new Uint32Array(n + 1);
+  for (let g = 0; g < n; g++) {
+    offs[g] = size;
+    if (want.has(g)) { const a = off(g), b = Math.min(off(g + 1), glyf.length); if (b > a) { const d = glyf.subarray(a, b); parts.push(d); size += d.length; if (size % 4) { const pad = 4 - (size % 4); parts.push(new Uint8Array(pad)); size += pad; } } }
+  }
+  offs[n] = size;
+  const newGlyf = new Uint8Array(size); let at = 0; for (const d of parts) { newGlyf.set(d, at); at += d.length; }
+  const newLoca = new Uint8Array((n + 1) * 4), nl = new DataView(newLoca.buffer); for (let g = 0; g <= n; g++) nl.setUint32(g * 4, offs[g]);
+  const newHead = head.slice(); new DataView(newHead.buffer).setInt16(50, 1); new DataView(newHead.buffer).setUint32(8, 0);
+  const tables = new Map(t); tables.set('glyf', newGlyf); tables.set('loca', newLoca); tables.set('head', newHead);
+  for (const tg of ['DSIG', 'hdmx', 'LTSH', 'VDMX', 'kern', 'GPOS', 'GSUB', 'GDEF', 'JSTF', 'BASE', 'morx', 'mort', 'feat', 'prop']) tables.delete(tg);   // (not needed to draw glyphs by number)
+  const tags = [...tables.keys()].sort(), nt = tags.length, sel = Math.floor(Math.log2(nt));
+  let total = 12 + nt * 16; const pos = tags.map(tg => { const o = total; total += (tables.get(tg).length + 3) & ~3; return o; });
+  const out = new Uint8Array(total), v = new DataView(out.buffer);
+  v.setUint32(0, 0x00010000); v.setUint16(4, nt); v.setUint16(6, (1 << sel) * 16); v.setUint16(8, sel); v.setUint16(10, nt * 16 - (1 << sel) * 16);
+  tags.forEach((tg, k) => {
+    const d = tables.get(tg), o = 12 + k * 16;
+    for (let c = 0; c < 4; c++) out[o + c] = tg.charCodeAt(c);
+    out.set(d, pos[k]);
+    let sum = 0; for (let q = 0; q < d.length; q += 4) sum = (sum + ((d[q] << 24) | ((d[q + 1] || 0) << 16) | ((d[q + 2] || 0) << 8) | (d[q + 3] || 0))) >>> 0;
+    v.setUint32(o + 4, sum); v.setUint32(o + 8, pos[k]); v.setUint32(o + 12, d.length);
+  });
+  return out;
 }
 
 /* ---------- text recognition: editing scanned pages ---------- */
@@ -4050,7 +4645,9 @@ async function drawImageAnnot(doc, pg, p, a, cache) {
   pg.drawImage(img, { x, y, width: a.w, height: a.h, rotate: degrees(a.rot || 0) });
 }
 async function drawAnnot(doc, pg, p, a, cache) {
-  if (a.type === 'textedit') {
+  if (a.type === 'textedit' && a.v === 2) {
+    await drawEditedText2(doc, pg, p, a, cache);
+  } else if (a.type === 'textedit') {
     await drawEditedText(doc, pg, p, a, cache);
   } else if (a.type === 'box' && MARKS.has(a.kind)) {
     const h0 = a.y1 - a.y0, { d, fill } = markPath(a.kind, [a.x0, -a.y1], [a.x1, -a.y0], h0 * 0.12);
@@ -4327,6 +4924,7 @@ async function buildPdf(opts = {}) {
       else await drawAnnot(base, pg, p, a, cache);
     }
   }
+  teEmbedFonts(base, cache);   // the installed fonts edited paragraphs use, with the glyphs they use
   if (opts.noComments) stripComments(base); else await writeComments(base, comments);
   if (S.meta) { const m = S.meta; base.setTitle(m.title); base.setAuthor(m.author); base.setSubject(m.subject); base.getInfoDict().set(PDFName.of('Keywords'), PDFHexString.fromText(m.keywords || '')); }
   if (S.meta?.lang) base.catalog.set(PDFName.of('Lang'), PDFString.of(S.meta.lang));   // from the accessibility check
@@ -6493,7 +7091,7 @@ function trTidy(B, runs) {
 }
 // Translates a page's blocks: those with styled words through the HTML mode (falling back to plain text for any whose
 // tags do not come back whole), the rest as plain text. Sets B.out: [[look or null, text]].
-async function trTranslateBlocks(from, to, blocks) {
+async function trTranslateBlocks(from, to, blocks, job = null) {
   const looks = [], styled = [], plain = [];
   for (const B of blocks) {
     if (B.parts.some(([k, str]) => k !== B.look && str.trim())) { B.html = trBlockHtml(B, looks); styled.push(B); } else plain.push(B);
@@ -6510,7 +7108,7 @@ async function trTranslateBlocks(from, to, blocks) {
   }
   for (const B of blocks) {
     // whitespace as one space, none at the ends
-    const runs = B.out.map(([k, t]) => [k, t.replace(/\s+/g, ' ')]);
+    const runs = B.out.map(([k, t]) => [k, trAbbrApply(job, t).replace(/\s+/g, ' ')]);
     if (runs.length) { runs[0][1] = runs[0][1].replace(/^ /, ''); runs.at(-1)[1] = runs.at(-1)[1].replace(/ $/, ''); }
     B.out = runs.filter(([, t]) => t);
     B.outText = B.out.map(([, t]) => t).join('');
@@ -6574,6 +7172,17 @@ function sfntRead(b) {
 // The characters an sfnt font draws: its Unicode character table (format 4 or 12), each with a glyph that has an
 // outline (subset programs sometimes keep a full table and empty the glyphs they left out). null without such a table.
 function sfntChars(t) {
+  const map = sfntCmap(t); if (!map) return null;
+  const head = t.get('head'), loca = t.get('loca'), glyf = t.get('glyf');
+  if (head && loca && glyf) {
+    const long = dvOf(head).getInt16(50) === 1, lv = dvOf(loca), count = long ? loca.length / 4 - 1 : loca.length / 2 - 1;
+    const off = g => (long ? lv.getUint32(g * 4) : lv.getUint16(g * 2) * 2);
+    for (const [cp, g] of map) if (g >= count || (off(g + 1) <= off(g) && !/\s/.test(String.fromCodePoint(cp)))) map.delete(cp);
+  }
+  return new Set(map.keys());
+}
+// An sfnt font's character map: code point -> glyph number, from its Unicode table (or a symbol font's), or null.
+function sfntCmap(t) {
   const c = t.get('cmap'); if (!c) return null;
   const v = dvOf(c);
   let at = -1, rank = 0;
@@ -6608,13 +7217,7 @@ function sfntChars(t) {
       for (let cp = s0; cp <= e0; cp++) if (g0 + cp - s0) map.set(cp, g0 + cp - s0);
     }
   } else return null;
-  const head = t.get('head'), loca = t.get('loca'), glyf = t.get('glyf');
-  if (head && loca && glyf) {
-    const long = dvOf(head).getInt16(50) === 1, lv = dvOf(loca), count = long ? loca.length / 4 - 1 : loca.length / 2 - 1;
-    const off = g => (long ? lv.getUint32(g * 4) : lv.getUint16(g * 2) * 2);
-    for (const [cp, g] of map) if (g >= count || (off(g + 1) <= off(g) && !/\s/.test(String.fromCodePoint(cp)))) map.delete(cp);
-  }
-  return new Set(map.keys());
+  return map;
 }
 // PDF producers often leave out the tables a font needs outside a PDF (name, OS/2, post); browsers refuse a font
 // without them. The missing ones are added, made from what the font has, and the font written out again.
@@ -6953,7 +7556,7 @@ async function trCopyPage(job, P) {
   }
   const todo = blocks.filter(B => B.redraw), words = todo.filter(B => /\p{L}/u.test(B.text));
   if (job.stop) return null;
-  await trTranslateBlocks(job.from, job.to, words);
+  await trTranslateBlocks(job.from, job.to, words, job);
   for (const B of todo) if (!B.out) { B.out = B.parts.map(([k, t]) => [k, t]); B.outText = B.text; }
   // fonts, then the layout
   const page = { x0: crop.x0, x1: crop.x1, textLeft: Math.min(...blocks.map(B => B.u0)), textRight: Math.max(...blocks.map(B => B.u1)),
@@ -7302,7 +7905,7 @@ function trMergeBands(bands, code) {
 }
 
 // Paragraphs from a column's lines, top to bottom. A line starts a new paragraph when the line above ended short of
-// the margin, when it is indented past the paragraph's left edge, when it starts with a label, when the space above it
+// the margin (and the line's first word would have fitted there), when it is indented past the paragraph's left edge, when it starts with a label, when the space above it
 // is wider than the line spacing, when its size changes, or when a heading's style ends.
 function trParagraphs(p, lines, col) {
   const paras = [];
@@ -7316,7 +7919,11 @@ function trParagraphs(p, lines, col) {
     let join = !!cur;
     if (cur) {
       const prev = cur.lines.at(-1), d = prev.y - L.y, pitch = cur.lines.length > 1 ? cur.pitch : null;
-      const full = prev.x1 >= Math.max(cur.x1 ?? 0, right(i - 1)) - 1.0 * prev.size;
+      const edge = Math.max(cur.x1 ?? 0, right(i - 1)), full = prev.x1 >= edge - 1.0 * prev.size;
+      // (in text set ragged right, a line ends short because the next word did not fit there: one whose first word
+      // would have fitted ended its paragraph)
+      const first = L.items.find(it => it.str.trim()), word = first ? /\S+/.exec(first.str.trimStart())[0] : '';
+      const wrapped = !!first && prev.x1 + 0.25 * prev.size + first.w * word.length / Math.max(1, first.str.trimStart().length) > edge + 0.5;
       const centred = cur.lines.length >= 1 && Math.abs((prev.x0 + prev.x1) / 2 - (L.x0 + L.x1) / 2) < 2 && L.x0 > col.x0 + 2 * L.size && prev.x0 > col.x0 + 2 * prev.size;
       if (Math.abs(L.size - prev.size) > 0.05 * prev.size) join = false;
       else if (d < 0.7 * L.size || d > (pitch ? pitch * 1.15 : 1.6 * L.size)) join = false;
@@ -7326,7 +7933,7 @@ function trParagraphs(p, lines, col) {
       else if (wholeLook(prev) && wholeLook(prev) !== wholeLook(L) && cur.lines.length <= 2 && trBold(prev.items[0])) join = false;
       else if (p.gfx.some(g => g.y1 - g.y0 <= 1.6 && g.y0 < prev.y - 0.25 * prev.size && g.y0 > L.y + 0.8 * L.size && g.x0 < L.x1 && g.x1 > L.x0)) join = false;
       else if (centred) join = true;
-      else if (!full) join = false;
+      else if (!full && !wrapped) join = false;
       else if (cur.lines.length >= 2 && L.x0 > cur.left + 0.5 * L.size && !(cur.hang && Math.abs(L.x0 - cur.left) < 0.5 * L.size)) join = false;
     }
     if (!join) { cur = { lines: [L], x1: L.x1, left: L.x0, pitch: null, col }; paras.push(cur); return; }
@@ -7571,6 +8178,128 @@ function trParaParts(q) {
   if (q.label) { q.label.look = lookOf(q.label.it); q.lookItem.set(q.label.look, q.label.it); }
 }
 
+// ---- abbreviations, in the new language's form
+
+// A document that defines an abbreviation ("inteligjenca artificiale (IA)", or "IA (inteligjenca artificiale)") has it
+// written in the new language's form everywhere in the copy, as its long form is translated: IA is AI in English. The
+// form is, in this order: the document's own, when it is already the new language's (an Albanian text that writes
+// "High Performance Computing (HPC)" keeps HPC, since "High Performance Computing" stays as it is in English); a
+// well-known equivalent (TR_ABBR); from a language other than English, the initials of the translated long form, when
+// they make a plausible abbreviation ("Memoria Jo-Volatile (MJV)" is "Non-Volatile Memory", so NVM); else the
+// document's own.
+// An abbreviation the document does not define (NVM in a text that only ever writes NVM), or one that is a name, a code
+// or an identifier, is never changed.
+const TR_ABBR = [
+  { en: 'AI', fr: 'IA', de: 'KI', es: 'IA', it: 'IA', pt: 'IA', sq: 'IA' },
+  { en: 'EU', fr: 'UE', de: 'EU', es: 'UE', it: 'UE', pt: 'UE', sq: 'BE' },
+  { en: 'UN', fr: 'ONU', de: 'UNO', es: 'ONU', it: 'ONU', pt: 'ONU', sq: 'OKB' },
+  { en: 'WHO', fr: 'OMS', de: 'WHO', es: 'OMS', it: 'OMS', pt: 'OMS', sq: 'OBSH' },
+  { en: 'GDP', fr: 'PIB', de: 'BIP', es: 'PIB', it: 'PIL', pt: 'PIB', sq: 'PBB' },
+  { en: 'VAT', fr: 'TVA', de: 'MwSt', es: 'IVA', it: 'IVA', pt: 'IVA', sq: 'TVSH' },
+  { en: 'CPU', fr: 'CPU', de: 'CPU', es: 'CPU', it: 'CPU', pt: 'CPU', sq: 'NJQP' },
+  { en: 'NGO', fr: 'ONG', de: 'NGO', es: 'ONG', it: 'ONG', pt: 'ONG', sq: 'OJQ' },
+  { en: 'ICT', fr: 'TIC', de: 'IKT', es: 'TIC', it: 'TIC', pt: 'TIC', sq: 'TIK' },
+  { en: 'DNA', fr: 'ADN', de: 'DNA', es: 'ADN', it: 'DNA', pt: 'ADN', sq: 'ADN' },
+  { en: 'IMF', fr: 'FMI', de: 'IWF', es: 'FMI', it: 'FMI', pt: 'FMI', sq: 'FMN' },
+  { en: 'NATO', fr: 'OTAN', de: 'NATO', es: 'OTAN', it: 'NATO', pt: 'OTAN', sq: 'NATO' },
+  { en: 'OECD', fr: 'OCDE', de: 'OECD', es: 'OCDE', it: 'OCSE', pt: 'OCDE', sq: 'OECD' },
+  { en: 'SME', fr: 'PME', de: 'KMU', es: 'PYME', it: 'PMI', pt: 'PME', sq: 'NVM' },
+];
+// Words a long form's initials pass over ("Organizata Botërore e Shëndetësisë": O, B, SH), in the languages the
+// models translate most; they may also give their letter ("Internet of Things", IoT).
+const TR_FUNCTION_WORDS = new Set(('of the and for in on to a an with by at from ' + 'e i të së në dhe me për nga mbi ose si ' + 'de du des la le les l d et pour en à au aux sur par ' +
+  'der die das dem den des und für von zur zum im am ' + 'del el los las y para con por ' + 'di della dello dei degli delle il lo gli per ' + 'do da dos das em o os as').split(/\s+/).filter(Boolean));
+const trFold = s => s.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase();
+// An abbreviation as written: two to ten letters or digits, starting with a capital, at least two capitals, nothing but
+// capitals and digits apart from a plural "s" or a small letter inside (IoT, AoS); its letters, folded.
+function trAbbrLetters(a) {
+  const core = a.replace(/(?<=\p{Lu})s$/u, '');
+  if (!/^\p{Lu}[\p{L}\p{N}]{1,9}$/u.test(core) || (core.match(/\p{Lu}/gu) || []).length < 2 || /\p{Ll}{2}/u.test(core)) return null;
+  return [...trFold(core)];
+}
+// Where a long form ends with `words` and its initials give `letters`, the index of its first word (or -1). Each word
+// gives its first letter, or one per part when hyphenated ("Non-Volatile"), or its first two (Albanian "Nj", "Sh"); a
+// word like "of" or "e" may give none. The last word and the first must give a letter.
+function trLongForm(letters, words) {
+  const ini = w => trFold(w)[0], go = (li, wi, first) => {
+    if (li < 0) return wi + 1 < words.length && !TR_FUNCTION_WORDS.has(words[wi + 1].toLowerCase()) ? wi + 1 : -1;
+    if (wi < 0 || words.length - wi > 2 * letters.length + 3) return -1;
+    const w = words[wi], parts = w.split(/[-‐‑]/).filter(Boolean), f = trFold(w);
+    if (parts.length > 1 && parts.length <= li + 1 && parts.every((p, k) => ini(p) === letters[li - parts.length + 1 + k])) { const r = go(li - parts.length, wi - 1, false); if (r >= 0) return r; }
+    if (f[0] === letters[li]) { const r = go(li - 1, wi - 1, false); if (r >= 0) return r; }
+    if (li >= 1 && f.length > 2 && f[0] === letters[li - 1] && f[1] === letters[li]) { const r = go(li - 2, wi - 1, false); if (r >= 0) return r; }
+    if (!first && TR_FUNCTION_WORDS.has(w.toLowerCase())) return go(li, wi - 1, false);
+    return -1;
+  };
+  return go(letters.length - 1, words.length - 1, true);
+}
+// The definitions in the document's own text, each abbreviation with its most frequent long form.
+function trFindAbbreviations(pages) {
+  const seen = new Map();   // abbreviation -> Map(long form -> times)
+  const note = (a, long) => { if (!seen.has(a)) seen.set(a, new Map()); const m = seen.get(a); m.set(long, (m.get(long) || 0) + 1); };
+  for (const P of pages) {
+    if (!P.lines?.length) continue;
+    // the page's text, a word broken at a line's end joined again
+    const text = P.lines.map(l => l.text).join('\n').replace(/(\p{L})-\n(\p{Ll})/gu, '$1$2').replace(/\s+/g, ' ');
+    if (text.length > 200000) continue;
+    for (const m of text.matchAll(/\(([\p{L}\p{N}]{2,10})\)/gu)) {   // "long form (ABBR)"
+      const letters = trAbbrLetters(m[1]); if (!letters) continue;
+      const words = text.slice(Math.max(0, m.index - 200), m.index).replace(/["“”„«»'‘’]/g, ' ').trim().split(/\s+/).slice(-(2 * letters.length + 3)).map(w => w.replace(/^[(\[]+|[,.;:)\]]+$/g, ''));
+      const at = trLongForm(letters, words);
+      if (at >= 0) note(m[1], words.slice(at).join(' '));
+    }
+    for (const m of text.matchAll(/(?<![\p{L}\p{N}])([\p{Lu}][\p{L}\p{N}]{1,9}) \(([^()]{3,120})\)/gu)) {   // "ABBR (long form)"
+      const letters = trAbbrLetters(m[1]); if (!letters) continue;
+      const words = m[2].replace(/["“”„«»]/g, ' ').trim().split(/\s+/);
+      if (trLongForm(letters, words) === 0) note(m[1], words.join(' '));
+    }
+  }
+  return new Map([...seen].map(([a, longs]) => [a, [...longs].sort((x, y) => y[1] - x[1])[0][0]]));
+}
+// The initials of a translated long form, its function words passed over: "World Health Organization" is WHO.
+function trInitials(long) {
+  const out = [];
+  for (const w of long.split(/\s+/)) {
+    if (!w || TR_FUNCTION_WORDS.has(w.toLowerCase().replace(/[^\p{L}]/gu, ''))) continue;
+    for (const part of w.split(/[-‐‑]/)) { const c = part.replace(/^[^\p{L}\p{N}]+/u, '')[0]; if (c) out.push(c.toLocaleUpperCase()); }
+  }
+  return out.join('');
+}
+// The forms the copy uses: job.abbr, abbreviation -> { to, long } (the translated long form).
+async function trAbbreviations(job, pages) {
+  job.abbr = new Map();
+  for (const P of pages) P.abbr = job.abbr;   // (read where names are found: a definition's long form is translated)
+  const found = trFindAbbreviations(pages); if (!found.size) return;
+  const list = [...found];
+  let longs = [];
+  try { longs = await trTranslate(job.from, job.to, list.map(([, l]) => l)); } catch { return; }
+  list.forEach(([a, long], k) => {
+    const t = String(longs[k] || '').trim().replace(/[.!?。]+$/u, ''), letters = trAbbrLetters(a).join(''), same = trFold(t) === trFold(long);
+    const ini = trInitials(t), row = TR_ABBR.find(r => r[job.from] === a.replace(/(?<=\p{Lu})s$/u, '') && r[job.to]);
+    let to = a;
+    if (same || trFold(ini) === letters) to = a;   // already the new language's
+    else if (row) to = row[job.to] + (a.endsWith('s') && /\p{Lu}s$/u.test(a) ? 's' : '');
+    // (an English abbreviation that is not in the table stays: other languages' technical writing uses HPC, CPU and
+    // NVM as they are; a local one, the Albanian MJV, takes the initials of its translation, NVM)
+    else if (job.from !== 'en' && ini.length >= 2 && ini.length <= 6 && Math.abs(ini.length - letters.length) <= 1 && /^\p{Lu}+$/u.test(ini)) to = ini;
+    job.abbr.set(a, { to, long: t || long, src: long });
+  });
+}
+// A translated text with the document's abbreviations in the new language's form: whole words, with their plural or
+// possessive ("IA", "IAs", "IA's"); and, from Albanian, an abbreviation's case ending after its hyphen ("HPC-ve",
+// "IA-së") left off, as the new language does not write it.
+function trAbbrApply(job, text) {
+  if (!text || !job?.abbr) return text;
+  let out = text;
+  for (const [a, m] of job.abbr) {
+    if (m.to === a) continue;
+    const esc = a.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    out = out.replace(new RegExp(`(?<![\\p{L}\\p{N}])${esc}(?=(?:s|['’]s)?(?![\\p{L}\\p{N}]))`, 'gu'), m.to);
+  }
+  if (job.from === 'sq' && job.to !== 'sq') out = out.replace(/(?<![\p{L}\p{N}])(\p{Lu}[\p{Lu}\p{N}]{1,9})-(?:ja|je|në|së|ve|të|it|in|i|ës|ët|ave|ash|s|ja)(?![\p{L}\p{N}])/gu, '$1');
+  return out;
+}
+
 // ---- names, which are not translated
 
 // What the model must not translate, because it is a name: "Chapel" would become a chapel, "Waters" water. Names are:
@@ -7647,11 +8376,16 @@ function trProtectNames(q, names) {
     if (t.length < 20000) for (const m of t.matchAll(URLISH)) spans.push([m.index, m.index + m[0].replace(/[.,;:)]+$/, '').length, 'url']);
     // (a token is trimmed of brackets and stops at its ends; very long ones, no word, are left alone)
     const toks = [...t.matchAll(/\S+/g)].filter(m => m[0].length <= 200).map(m => { const core = m[0].replace(/^[([“"'‘]+/u, '').replace(/[)\]”"'’,.;:!?]+$/u, ''), s0 = m.index + m[0].indexOf(core); return { w: core, s: s0, e: s0 + core.length }; }).filter(x => x.w);
+    // (in a line set in capitals, "FAKULTETI I SHKENCAVE ... DHE", a short word in capitals is no acronym)
+    const caps = (t.match(/\p{Lu}/gu) || []).length, smalls = (t.match(/\p{Ll}/gu) || []).length, shouting = caps > 2 * smalls;
     toks.forEach((x, k) => {
       const next = toks[k + 1]?.w || '';
       // (a name in brackets travels with them: the model would leave "()" behind)
       const bracketed = t[x.s - 1] === '(' && t[x.e] === ')' ? [x.s - 1, x.e + 1] : [x.s, x.e];
       if (trIdentifier(x.w)) spans.push(bracketed);
+      // (an acronym in capitals, HPC or NVM, is shown as a word but must come back as written: the model may rewrite
+      // one it does not know, NVM as "SME"; PhD and the like, which a language may say otherwise, are free)
+      else if (trAcronym(x.w) && /^\p{Lu}[\p{Lu}\p{N}]+s?$/u.test(x.w) && !shouting) spans.push(bracketed);
       else if (names?.has(x.w) && !trAcronym(x.w) && !/^\(?\d/.test(next)) spans.push(bracketed);
     });
     // organisations: capitalised words, joined by "of", "for" and the like, ending in Laboratory, Project, Forum...
@@ -7660,6 +8394,18 @@ function trProtectNames(q, names) {
       let j = k;
       while (j + 1 < toks.length && (/^\p{Lu}/u.test(toks[j + 1].w) || (TR_JOINERS.has(toks[j + 1].w) && /^\p{Lu}/u.test(toks[j + 2]?.w || '')))) j++;
       for (let e = j; e > k; e--) if (TR_ORG.test(toks[e].w)) { spans.push([toks[k].s, toks[e].e]); k = e; break; }
+    }
+    // (the long form of an abbreviation the document defines is no name: "World Health Organization (WHO)" is
+    // translated as usual, and so is the abbreviation's form, by trAbbrApply)
+    const abbr = q.lines[0]?.P?.abbr;
+    if (abbr?.size && spans.length) {
+      const regions = [];
+      for (const [a, m] of abbr) {
+        const long = m.src.split(/\s+/).map(w => w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('\\s+'), ab = a.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+        for (const x of t.matchAll(new RegExp(`(${long})\\s*\\(${ab}\\)`, 'giu'))) regions.push([x.index, x.index + x[1].length]);
+        for (const x of t.matchAll(new RegExp(`${ab}\\s*\\((${long})\\)`, 'gu'))) { const at = x.index + x[0].indexOf('(') + 1; regions.push([at, at + x[1].length]); }
+      }
+      for (let k = spans.length - 1; k >= 0; k--) if (!spans[k][2] && regions.some(([r0, r1]) => spans[k][0] < r1 && spans[k][1] > r0)) spans.splice(k, 1);
     }
     if (!spans.length) { out.push(p); return; }
     spans.sort((a, b) => a[0] - b[0] || b[1] - a[1]);
@@ -7826,10 +8572,12 @@ function trNameWords(text) {
 function trCount(s, w, flags = 'gu') {
   return (s.match(new RegExp(`(?<![\\p{L}\\p{N}])${w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![\\p{L}\\p{N}])`, flags)) || []).length;
 }
-function trLostNames(view, pieces) {
+function trLostNames(view, pieces, job = null) {
   const out = pieces.filter(p => !p.atom).map(p => p.text).join(' ').replace(/\s+/g, ' ');
   const src = view.parts.filter(p => p.k === 'text').map(p => p.text).join(' ').replace(/\s+/g, ' ');
-  return view.names.filter(a => trNameWords(a.text).some(w => trCount(out, w) < Math.max(1, trCount(src, w))));
+  // (an abbreviation the model already wrote in the new language's form, AI for IA, is not lost)
+  const got = w => trCount(out, w) + (job?.abbr?.get(w)?.to && job.abbr.get(w).to !== w ? trCount(out, job.abbr.get(w).to) : 0);
+  return view.names.filter(a => !view.accepted?.has(a) && trNameWords(a.text).some(w => got(w) < Math.max(1, trCount(src, w))));
 }
 // The articles a language puts before a common noun but not before a name, as they end the text before it: each a
 // pattern (what comes before the article is kept) and what the article becomes.
@@ -7856,10 +8604,25 @@ async function trNamesBack(job, view, pieces, lost) {
     // (with the article the model gave the common noun dropped: "les implémentations de la chapelle" is "les
     // implémentations de Chapel")
     let before = p.text.slice(0, m.index);
+    // (a place's name in the new language's spelling, capitalised in the middle of a sentence and differing by a letter
+    // or two, is a translation to keep: "Europë" is "Europe" in English. "Chapelle", two letters longer, is a chapel.)
+    const sentenceStart = !/[\p{Ll}\p{N},;:]\s*$/u.test(pieces.slice(0, pieces.indexOf(p)).filter(x => !x.atom).map(x => x.text).join('') + before);
+    if (/^\p{Lu}/u.test(m[0]) && !sentenceStart && Math.abs(m[0].length - name.length) <= 1 && trEdits(trFold(m[0]), trFold(name)) <= 2) { (view.accepted ??= new Set()).add(a); continue; }
     for (const [re, to] of TR_ARTICLES[job.to] || []) if (re.test(before)) { before = before.replace(re, (all, lead) => lead + to); break; }
     p.text = before + name + p.text.slice(m.index + m[0].length);
   }
-  return !left.length && !trLostNames(view, pieces).length;
+  return !left.length && !trLostNames(view, pieces, job).length;
+}
+// How many letters to change, add or take away to turn one word into another (for short words: names).
+function trEdits(a, b) {
+  if (a.length > 60 || b.length > 60) return Infinity;
+  let prev = Array.from({ length: b.length + 1 }, (_, k) => k);
+  for (let i = 1; i <= a.length; i++) {
+    const cur = [i];
+    for (let j = 1; j <= b.length; j++) cur[j] = Math.min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
+    prev = cur;
+  }
+  return prev[b.length];
 }
 // Words between two placeholders that the model dropped ("r = q − 1 for q ∈ {1, 2}" came back as "r = q − 1 q ∈ {1,
 // 2}"): put back between the same two atoms, translated on their own.
@@ -7919,8 +8682,9 @@ async function trTranslateFlow(job, paras) {
     }
     const again = [];
     for (const [i, v] of views.entries()) {
-      const q = todo[i], lost = go < 3 ? trLostNames(v, got[i].pieces) : [];
-      if (lost.length && !(await trNamesBack(job, v, got[i].pieces, lost))) { for (const a of trLostNames(v, got[i].pieces)) hard.get(q).add(a); again.push(q); continue; }
+      const q = todo[i], lost = go < 3 ? trLostNames(v, got[i].pieces, job) : [];
+      if (window.__trDebug && new RegExp(window.__trDebug).test(q.text)) console.warn('TRDBG', go, JSON.stringify({ src: v.parts.map(p => p.k === 'atom' ? `[${p.atom.text}]` : p.text).join(''), names: v.names.map(a => a.text), how: got[i].how, out: got[i].pieces.map(p => p.atom ? `[${p.atom.text}]` : p.text).join(''), lost: lost.map(a => a.text) }));
+      if (lost.length && !(await trNamesBack(job, v, got[i].pieces, lost))) { for (const a of trLostNames(v, got[i].pieces, job)) hard.get(q).add(a); again.push(q); continue; }
       q.view = v; q.got = got[i];
     }
     todo = again;
@@ -7932,6 +8696,8 @@ async function trTranslateFlow(job, paras) {
   }
   for (const q of paras) {
     if (!q.out) continue;
+    // the document's abbreviations in the new language's form, in the words and in the names shown as words
+    for (const p of q.out) { if (!p.atom) p.text = trAbbrApply(job, p.text); else if (p.atom.soft) for (const w of p.atom.word) w.text = trAbbrApply(job, w.text); }
     // (no space before a stop, a comma or a closing bracket, which the HTML mode sometimes leaves next to a tag)
     for (const p of q.out) if (!p.atom) p.text = p.text.replace(/\s+/g, ' ').replace(/ +([.,)\]])/g, '$1');
     q.out.forEach((p, k) => { if (!p.atom && k && /^ [.,)\]]/.test(p.text)) p.text = p.text.slice(1); });
@@ -8732,6 +9498,7 @@ async function trAnalyse(job, pdfPage, pg, i) {
   P.lines = trLines(upright, P.gutter);
   const longLines = P.lines.filter(l => l.text.length >= 30).length, upChars = upright.reduce((n, it) => n + it.str.length, 0), allChars = visible.reduce((n, it) => n + it.str.length, 0);
   if (P.annots.some(a => !['Link', 'Popup'].includes(a.sub)) || upChars < 0.9 * allChars || P.lines.length < 8 || longLines < 0.4 * P.lines.length) P.kind = 'fixed';
+  if (window.__trDebug) console.warn('TRDBG kind', P.kind, P.lines.length, longLines, upChars, allChars, P.annots.length, JSON.stringify(P.lines.map(l => l.text.slice(0, 30))));
   return P;
 }
 // The document's shape, from its flowing pages: the body text's size and line pitch, the running heads and footers,
@@ -8824,6 +9591,7 @@ async function trSaveCopy() {
     for (let i = 0; i < n && !job.stop; i++) { card.page(i, n, 'Reading'); P.push(await trAnalyse(job, await pdf.getPage(i + 1), pages[i], i)); }
     if (job.stop) { toast('Stopped. Nothing was saved.'); return; }
     trStructure(job, P);
+    await trAbbreviations(job, P);
     // page by page: flowing stretches become new pages; other pages are translated where they stand or kept
     const order = [], fixed = [];
     let run = [];
@@ -8898,7 +9666,7 @@ async function trSaveCopy() {
     const outline = trOutline(lib), title = lib.getTitle() || '';
     const texts = [title, ...outline.map(o => o.text)];
     if (texts.some(t => /\p{L}/u.test(t))) {
-      const got = await trTranslate(from, to, texts.map(t => (/\p{L}/u.test(t) ? t : '')));
+      const got = (await trTranslate(from, to, texts.map(t => (/\p{L}/u.test(t) ? t : '')))).map(t => trAbbrApply(job, t));
       if (title && got[0]) await trSetTitle(lib, got[0]);
       outline.forEach((o, k) => { if (got[k + 1]) o.dict.set(PDFName.of('Title'), PDFHexString.fromText(got[k + 1])); });
     }
@@ -8995,6 +9763,8 @@ async function trCopySummary(job, r, n) {
     }
   }
   const uniq = a => [...new Set(a)];
+  const abbr = [...(job.abbr || [])].filter(([a, m]) => m.to !== a).map(([a, m]) => `${a} → ${m.to} (${m.long.replace(/^(?:the|an?|la|le|les|el|los|las|il|lo|der|die|das)\s+|^l['’]/iu, '')})`);
+  if (abbr.length) notes.push(`Abbreviations: ${abbr.join(', ')}.`);
   if (here.length) notes.push(`Fonts as in the original, installed on this computer: ${uniq(here).join(', ')}.`);
   const ownOnly = uniq(own).filter(o => !here.includes(o));   // (one drawn both ways is named once, as installed)
   if (ownOnly.length) notes.push(`Fonts as in the original, from the PDF itself: ${ownOnly.join(', ')}.`);
