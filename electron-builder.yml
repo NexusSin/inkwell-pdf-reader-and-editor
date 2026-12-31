@@ -2,7 +2,7 @@
 appId: io.github.nexussin.inkwell
 productName: Inkwell PDF
 executableName: inkwell-pdf
-copyright: Copyright © 2026 NexusSin
+copyright: Copyright © 2026 Fabio Dollaku
 
 directories:
   output: dist
@@ -54,8 +54,8 @@ linux:
   icon: build/icons   # 16x16.png ... 512x512.png, made by build/make-icons.mjs
   synopsis: Read, fill in, mark up and sign PDFs
   description: Inkwell PDF reads PDFs and lets you fill in forms, comment, highlight, draw and sign them. Everything stays on your computer.
-  maintainer: NexusSin <77777859+NexusSin@users.noreply.github.com>
-  vendor: NexusSin
+  maintainer: Fabio Dollaku <77777859+NexusSin@users.noreply.github.com>
+  vendor: Fabio Dollaku
   mimeTypes:
     - application/pdf
   desktop:

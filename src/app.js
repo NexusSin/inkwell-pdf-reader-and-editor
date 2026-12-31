@@ -547,7 +547,7 @@ async function goToDest(d, dest) {
 }
 
 /* ---------- comments and markup: saved as real PDF annotations (see writeComments) ---------- */
-// Comment-type items carry an author, dates, an optional comment and replies, like Acrobat's comments.
+// Comment-type items carry an author, dates, an optional comment and replies, as PDF comments are meant to.
 // Everything else (typed text, signatures, images, check marks, whiteout) is drawn into the page when saving.
 function isComment(a) {
   return a.type === 'markup' || a.type === 'note' || a.type === 'ink' || a.type === 'line' || a.type === 'poly' || a.type === 'textbox'
@@ -2659,7 +2659,7 @@ function createTextbox(key, start, end, callout) {
   editText(key, a.id, { isNew: true, before });
 }
 
-/* ---------- form marks: check, cross, dot, circle, line (Fill & Sign) ---------- */
+/* ---------- form marks: check, cross, dot, circle, line (form filling) ---------- */
 const MARKS = new Set(['check', 'cross', 'dot', 'circle', 'fsline', 'star', 'square']);
 // The mark's outline inside the box from tl to br, in a y-down space (view pixels, or page space with y negated).
 function markPath(kind, [l, t], [r, b], sw) {
@@ -5250,7 +5250,7 @@ async function makeSample() {
 }
 
 /* ================= Pro tools ================= */
-// The tools Acrobat Pro sells, here for free and all on this computer: nothing is sent anywhere. Most change the whole
+// The page tools, free and all on this computer: nothing is sent anywhere. Most change the whole
 // document: they build it as it stands (comments, entries and edits included) and open the result in its place.
 
 // Files chosen with the system's picker, read in full: [{ name, type, bytes }] (empty if the person cancels).
@@ -5611,7 +5611,7 @@ function pdfCryptOf(ctx) {
     id0: id0 instanceof PDFString || id0 instanceof PDFHexString ? id0.asBytes() : new Uint8Array(0), encryptMetadata: !(em && String(em) === 'false') };
 }
 // The file key from a password, tried as the open (user) password and then as the permissions (owner) one; null when
-// it is neither. ISO 32000-2, algorithms 2, 2.A, 6, 7, 11 and 12; revision 5 is Adobe's interim AES-256.
+// it is neither. ISO 32000-2, algorithms 2, 2.A, 6, 7, 11 and 12; revision 5 is the interim AES-256 scheme that came before PDF 2.0.
 async function pdfFileKey(c, pw, norm = true) {
   if (c.R >= 5) {
     const p = pwUtf8(pw, norm), U = c.U.subarray(0, 48), hash = (salt, udata) => (c.R === 6 ? hash2B(p, salt, udata) : sha('SHA-256', catBytes(p, salt, udata)));
@@ -5939,7 +5939,7 @@ async function exportWord() {
   finally { setBusy(false); }
 }
 
-/* ---------- the reflow view: the text in one readable column, like Liquid Mode ---------- */
+/* ---------- the reflow view: the text in one readable column, for reading on a narrow window ---------- */
 async function showReflow() {
   if (!S.pages.length) return;
   document.querySelector('.reflow')?.remove();

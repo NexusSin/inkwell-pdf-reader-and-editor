@@ -4,7 +4,7 @@
   "version": "1.4.0",
   "description": "Read, fill in, mark up and sign PDFs. A free desktop PDF reader and editor for Linux and Windows.",
   "license": "MIT",
-  "author": "NexusSin",
+  "author": "Fabio Dollaku",
   "homepage": "https://github.com/NexusSin/inkwell-pdf-reader-and-editor",
   "repository": {
     "type": "git",
