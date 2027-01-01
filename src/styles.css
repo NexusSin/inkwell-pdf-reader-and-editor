@@ -1,27 +1,32 @@
-/* Layout: a desk with paper on it. Slim chrome rows on top, a page rail on the left, pages on a stone-grey desk. The
-   colours come from the logo: ink blue for what is chosen and done, the nib's gold for the tool in hand. */
+/* Layout: a desk with paper on it. Slim chrome rows on top, a page rail on the left, pages on a warm desk. The colours
+   come from the logo, the bull's gold horns and the sun between them: bronze (dark: gold) for what is chosen and done,
+   amber for the tool in hand, on parchment in the light theme and obsidian and umber in the dark one. */
 :root{
-  --desk:#E4E5E1; --chrome:#FFFFFF; --chrome-2:#F1F1EE; --line:#DADAD5; --text:#16171B; --muted:#5E6068;
-  --ink:#2B4BD2; --ink-hover:#2140B8; --ink-soft:#E8ECFC; --on-ink:#FFFFFF; --danger:#B3261E; --shadow:rgb(18 18 24 / .14);
-  --gold:#D9961A; --gold-soft:#FCEFD2;
-  /* paper-side tokens: the page is always white paper, in both themes */
-  --paper:#FFFFFF; --paper-ink:#14171F; --paper-ink-line:#C9CED9; --field:rgb(36 64 176 / .075); --field-solid:#EDF0F9; --field-solid-on:#F8F9FD;
-  --ink-paper:#2340B0; --note-bg:#FFD54A; --note-edge:#B48700; --found:rgb(255 190 0 / .45); --found-cur:rgb(255 120 0 / .55); --mark-preview:rgb(255 225 77 / .45);
+  --desk:#E7DFD2; --chrome:#FBF8F2; --chrome-2:#F2ECE1; --line:#DDD2C1; --text:#1D1712; --muted:#6B5F52;
+  /* (--ink and --gold a shade darker than the palette's #8A5A14 and #C2701E: bronze text on the desk and the amber
+     underline of the chosen tool on --ink-soft then pass WCAG AA, 4.5:1 and 3:1) */
+  --ink:#865712; --ink-hover:#73490D; --ink-soft:#F3E4C6; --on-ink:#FFFFFF; --danger:#B3261E; --shadow:rgb(40 24 8 / .14);
+  --gold:#BC6A1A; --gold-soft:#FBE8D2;
+  /* paper-side tokens: the page is always white paper, in both themes, so what is drawn over it (selection, handles,
+     Edit text outlines: --ink-paper) keeps the light theme's bronze in the dark theme too, where gold would be too
+     faint on white */
+  --paper:#FFFFFF; --paper-ink:#14171F; --paper-ink-line:#D2C7B6; --field:rgb(176 120 24 / .08); --field-solid:#F6EEDD; --field-solid-on:#FBF7EE;
+  --ink-paper:#8A5A14; --note-bg:#FFD54A; --note-edge:#B48700; --found:rgb(255 190 0 / .45); --found-cur:rgb(255 120 0 / .55); --mark-preview:rgb(255 225 77 / .45);
   --font-ui:"Instrument Sans", ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
   --font-mark:"Instrument Serif", "Iowan Old Style", Georgia, serif;
 }
 @media (prefers-color-scheme: dark){
   :root:not([data-theme="light"]){
-    --desk:#0E0F11; --chrome:#17181B; --chrome-2:#202125; --line:#2C2E33; --text:#ECECEE; --muted:#9B9DA4;
-    --ink:#8FA3FF; --ink-hover:#B2C0FF; --ink-soft:#222944; --on-ink:#0D1230; --danger:#FF8F86; --shadow:rgb(0 0 0 / .55);
-    --gold:#F0B940; --gold-soft:#3A2E12;
+    --desk:#0E0B08; --chrome:#19140F; --chrome-2:#231C15; --line:#362B20; --text:#F2EADD; --muted:#A99B88;
+    --ink:#E3B04B; --ink-hover:#F0C56A; --ink-soft:#3A2B12; --on-ink:#1C1307; --danger:#FF8F86; --shadow:rgb(0 0 0 / .6);
+    --gold:#EE8F3E; --gold-soft:#3F2714;
     color-scheme:dark;
   }
 }
 :root[data-theme="dark"]{
-  --desk:#0E0F11; --chrome:#17181B; --chrome-2:#202125; --line:#2C2E33; --text:#ECECEE; --muted:#9B9DA4;
-  --ink:#8FA3FF; --ink-hover:#B2C0FF; --ink-soft:#222944; --on-ink:#0D1230; --danger:#FF8F86; --shadow:rgb(0 0 0 / .55);
-  --gold:#F0B940; --gold-soft:#3A2E12;
+  --desk:#0E0B08; --chrome:#19140F; --chrome-2:#231C15; --line:#362B20; --text:#F2EADD; --muted:#A99B88;
+  --ink:#E3B04B; --ink-hover:#F0C56A; --ink-soft:#3A2B12; --on-ink:#1C1307; --danger:#FF8F86; --shadow:rgb(0 0 0 / .6);
+  --gold:#EE8F3E; --gold-soft:#3F2714;
   color-scheme:dark;
 }
 *{box-sizing:border-box}
@@ -148,7 +153,7 @@ svg.layer{overflow:visible;width:100%;height:100%}
 .textLayer :is(span,br){color:transparent;position:absolute;white-space:pre;cursor:text;transform-origin:0% 0%}
 .textLayer > :not(.markedContent),.textLayer .markedContent span:not(.markedContent){z-index:1}
 .textLayer span.markedContent{top:0;height:0}
-.textLayer ::selection{background:rgb(0 60 255 / .25)}
+.textLayer ::selection{background:rgb(176 120 24 / .3)}
 .textLayer br::selection{background:transparent}
 .textLayer .endOfContent{display:block;position:absolute;inset:100% 0 0;z-index:0;cursor:default;user-select:none}
 .textLayer.selecting .endOfContent{top:0}
@@ -213,7 +218,7 @@ select.fw{padding:0 .15em;cursor:pointer}
 @media (prefers-reduced-motion: reduce){.toast,.busy-bar::after{animation:none}.thumb-actions{transition:none}}
 
 /* ---------- dialogs ---------- */
-.modal{position:fixed;inset:0;z-index:100;display:grid;place-items:center;background:rgb(10 12 20 / .5);
+.modal{position:fixed;inset:0;z-index:100;display:grid;place-items:center;background:rgb(14 10 6 / .5);
   padding:16px max(16px,env(safe-area-inset-right,0px)) 16px max(16px,env(safe-area-inset-left,0px))}
 .sheet{width:min(640px,100%);max-height:calc(100dvh - 32px);overflow:auto;background:var(--chrome);color:var(--text);border-radius:16px;box-shadow:0 24px 60px rgb(0 0 0 / .35);padding:18px 20px;display:flex;flex-direction:column;gap:14px}
 .sheet.small{width:min(420px,100%)}
@@ -545,8 +550,8 @@ ul.outline,ul.outline ul{list-style:none;margin:0;padding:0}   /* the bookmarks 
 
 /* ---------- redaction marks, form fields, links; differences from another version ---------- */
 rect.k-redact{fill:rgb(179 38 30 / .16);stroke:#B3261E;stroke-width:1.5;stroke-dasharray:6 3}
-rect.k-field{fill:rgb(36 64 176 / .07);stroke:var(--ink-paper);stroke-width:1.2;stroke-dasharray:4 3}
-rect.k-link{fill:rgb(36 64 176 / .05);stroke:#1F3A93;stroke-width:1.2;stroke-dasharray:2 2}
+rect.k-field{fill:var(--field);stroke:var(--ink-paper);stroke-width:1.2;stroke-dasharray:4 3}
+rect.k-link{fill:rgb(138 90 20 / .05);stroke:#5C3A0A;stroke-width:1.2;stroke-dasharray:2 2}
 text.k-label{font:600 10px var(--font-ui);fill:var(--ink-paper);pointer-events:none}
 rect.cmp-add{fill:rgb(29 122 70 / .28);stroke:rgb(29 122 70 / .7);stroke-width:1}
 .opt-tool{gap:8px}
@@ -554,7 +559,7 @@ rect.cmp-add{fill:rgb(29 122 70 / .28);stroke:rgb(29 122 70 / .7);stroke-width:1
   background:var(--chrome);color:var(--text);border:1px solid var(--line);border-radius:999px;box-shadow:0 8px 24px var(--shadow);font-size:13px;max-width:calc(100vw - 32px)}
 .cmp-chip .dot{width:10px;height:10px;border-radius:3px;background:rgb(29 122 70 / .6);flex:none}
 
-/* ---------- the refresh: a flat tool row; the tool in hand underlined in the nib's gold ---------- */
+/* ---------- the refresh: a flat tool row; the tool in hand underlined in the sun's amber (--gold) ---------- */
 #tools.seg{background:transparent;padding:0;gap:1px}
 #tools .btn{border-radius:7px}
 #tools .btn[aria-pressed="true"]{background:var(--ink-soft);color:var(--ink);box-shadow:inset 0 -2px 0 var(--gold)}

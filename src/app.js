@@ -10786,26 +10786,18 @@ window.addEventListener('beforeunload', e => { if (S.dirty && !S.isSample && !in
 
 /* ================= desktop app ("Install as app" in the Claude desktop app) ================= */
 let inApp = false;
-function drawAppIcon() {
+// The app's icon for the platform's dock: the title bar's mark (the same artwork as build/icon.svg, tile included),
+// drawn at 256 px.
+async function drawAppIcon() {
+  const mark = $('.brand .logo');
+  if (!mark) return null;
+  const svg = mark.cloneNode(true);
+  svg.setAttribute('xmlns', 'http://www.w3.org/2000/svg'); svg.setAttribute('width', '256'); svg.setAttribute('height', '256');
+  const img = new Image();
+  img.src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(new XMLSerializer().serializeToString(svg));
+  await img.decode();
   const c = document.createElement('canvas'); c.width = c.height = 256;
-  const g = c.getContext('2d');
-  const rr = (x, y, w, hh, r) => { g.beginPath(); g.moveTo(x + r, y); g.arcTo(x + w, y, x + w, y + hh, r); g.arcTo(x + w, y + hh, x, y + hh, r); g.arcTo(x, y + hh, x, y, r); g.arcTo(x, y, x + w, y, r); g.closePath(); };
-  // ink-blue tile (the platform uses the icon as drawn, so the rounded corners are ours)
-  const bg = g.createLinearGradient(0, 0, 256, 256); bg.addColorStop(0, '#3556D6'); bg.addColorStop(1, '#1A318C');
-  rr(8, 8, 240, 240, 54); g.fillStyle = bg; g.fill();
-  // a sheet of paper with a folded corner
-  g.save(); g.shadowColor = 'rgba(6,14,44,.38)'; g.shadowBlur = 16; g.shadowOffsetY = 6;
-  g.beginPath(); g.moveTo(64, 42); g.lineTo(162, 42); g.lineTo(194, 74); g.lineTo(194, 214); g.lineTo(64, 214); g.closePath();
-  g.fillStyle = '#FFFFFF'; g.fill(); g.restore();
-  g.beginPath(); g.moveTo(162, 42); g.lineTo(162, 74); g.lineTo(194, 74); g.closePath(); g.fillStyle = '#D3DAF2'; g.fill();
-  // lines of text, then a signature in ink
-  g.fillStyle = '#C8CFE2';
-  for (const [y, w] of [[90, 100], [110, 100], [130, 70]]) { rr(82, y, w, 9, 4.5); g.fill(); }
-  g.strokeStyle = '#2340B0'; g.lineWidth = 7.5; g.lineCap = 'round'; g.lineJoin = 'round';
-  g.beginPath(); g.moveTo(82, 184);
-  g.bezierCurveTo(96, 148, 108, 150, 110, 172); g.bezierCurveTo(112, 192, 124, 188, 132, 168);
-  g.bezierCurveTo(138, 154, 148, 158, 147, 174); g.bezierCurveTo(146, 186, 160, 184, 176, 170);
-  g.stroke();
+  c.getContext('2d').drawImage(img, 0, 0, 256, 256);
   return c.toDataURL('image/png');
 }
 async function setupDesktop() {
@@ -10815,7 +10807,7 @@ async function setupDesktop() {
   if (!desktop) return;
   if (desktop.window) {   // only the installed app's own window gets the full namespace
     inApp = true;
-    desktop.app?.dock?.setIcon(drawAppIcon()).catch(e => console.warn('app icon', e));
+    drawAppIcon().then(icon => icon && desktop.app?.dock?.setIcon(icon)).catch(e => console.warn('app icon', e));
     // the same options on every load: different ones rebuild the window and reload the page
     desktop.window.setOptions({ minWidth: 380, minHeight: 480 }).catch(e => console.warn('window options', e));
     if (typeof desktop.window.print === 'function') { printFn = () => desktop.window.print(); updatePrintBtn(); }

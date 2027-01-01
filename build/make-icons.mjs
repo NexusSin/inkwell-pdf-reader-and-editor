@@ -16,10 +16,11 @@ import { fileURLToPath } from 'node:url';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const svg = readFileSync(join(here, 'icon.svg'), 'utf8');
-// The artwork without its rounded tile, to stand on the installer's own blue.
+// The mark without its rounded tile, to stand on the installer's own dark umber: the tile and the glow and gold frame
+// drawn on it are the icon's only <rect>s, so all of them are left out.
 const tileRect = /<rect\b[^>]*fill="url\(#tile\)"[^>]*\/>/;
 if (!tileRect.test(svg)) throw new Error('icon.svg: no <rect fill="url(#tile)"> to leave out of the installer art');
-const artworkSvg = svg.replace(tileRect, '');
+const artworkSvg = svg.replace(/<rect\b[^>]*\/>/g, '');
 const fontFile = (pkg, file) => readFileSync(join(here, '..', 'node_modules', '@fontsource', pkg, 'files', file)).toString('base64');
 const ICO_SIZES = [16, 24, 32, 48, 64, 128, 256];
 const LINUX_SIZES = [16, 24, 32, 48, 64, 128, 256, 512];
@@ -99,28 +100,24 @@ async function renderInstallerArt(send) {
     const sidebar = s => {
       const c = document.createElement('canvas'); c.width = 164 * s; c.height = 314 * s;
       const g = c.getContext('2d'); g.imageSmoothingQuality = 'high'; g.scale(s, s);
+      // The icon's tile colours, top left to bottom right, lit from above in its warm glow.
       const bg = g.createLinearGradient(0, 0, 164, 314);
-      bg.addColorStop(0, '#2B4BD2'); bg.addColorStop(1, '#132270');
+      bg.addColorStop(0, '#33251A'); bg.addColorStop(1, '#110C08');
       g.fillStyle = bg; g.fillRect(0, 0, 164, 314);
-      const glow = g.createRadialGradient(82, 96, 0, 82, 96, 96);
-      glow.addColorStop(0, 'rgb(255 255 255 / .17)'); glow.addColorStop(1, 'rgb(255 255 255 / 0)');
-      g.fillStyle = glow; g.fillRect(0, 0, 164, 220);
-      // The artwork's middle is at (512, 462) of its 1024 units; it is drawn 170 px across, centred on (82, 96).
+      const glow = g.createRadialGradient(82, 92, 0, 82, 92, 110);
+      glow.addColorStop(0, 'rgb(138 90 34 / .55)'); glow.addColorStop(1, 'rgb(138 90 34 / 0)');
+      g.fillStyle = glow; g.fillRect(0, 0, 164, 230);
+      // The mark's middle is at (512, 507) of its 1024 units; it is drawn 170 px across, centred on (82, 96).
       const k = 170 / 1024;
-      g.drawImage(art, 82 - 512 * k, 96 - 462 * k, 1024 * k, 1024 * k);
-      g.textAlign = 'center'; g.fillStyle = '#FFFFFF';
-      // (the name alone: Morax has no "PDF" after it)
+      g.drawImage(art, 82 - 512 * k, 96 - 507 * k, 1024 * k, 1024 * k);
+      // (the name alone, in the brand's serif, in the mark's gold)
+      g.textAlign = 'center'; g.fillStyle = '#D6A449';
       g.font = 'italic 400 44px "Instrument Serif"'; g.fillText('Morax', 82, 214);
-      // Ink along the bottom, the wave from the icon's pot: a light one behind a deeper one.
-      const wave = (y, amp, fill) => {
-        g.beginPath(); g.moveTo(0, y);
-        g.bezierCurveTo(30, y - amp, 60, y + amp, 82, y); g.bezierCurveTo(104, y - amp, 134, y + amp, 164, y);
-        g.lineTo(164, 314); g.lineTo(0, 314); g.closePath(); g.fillStyle = fill; g.fill();
-      };
-      wave(268, 12, 'rgb(61 99 240 / .45)');
-      const ink = g.createLinearGradient(0, 280, 0, 314);
-      ink.addColorStop(0, '#2A4BD8'); ink.addColorStop(1, '#0E1A5C');
-      wave(282, 10, ink);
+      // A thin gold rule under the name, and embers along the bottom edge.
+      g.fillStyle = 'rgb(214 164 73 / .45)'; g.fillRect(62, 230, 40, 1);
+      const ember = g.createRadialGradient(82, 340, 0, 82, 340, 120);
+      ember.addColorStop(0, 'rgb(224 134 44 / .32)'); ember.addColorStop(1, 'rgb(224 134 44 / 0)');
+      g.fillStyle = ember; g.fillRect(0, 220, 164, 94);
       return c;
     };
     const header = () => {

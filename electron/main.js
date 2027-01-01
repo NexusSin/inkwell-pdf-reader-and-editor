@@ -18,12 +18,13 @@ const migrate = require('./migrate');
 
 const SMOKE = process.env.MORAX_SMOKE_TEST === '1' || process.argv.includes('--smoke-test');
 const APP_ID = 'io.github.nexussin.inkwell';
-const DESK = '#E2E5EC';                       // the page's desk colour, painted before the first frame
+const DESK = { light: '#E7DFD2', dark: '#0E0B08' };   // the page's desk colour (styles.css --desk), painted before the first frame
 // Linux and Windows: the page draws the title bar itself (its top bar, with the app's menus). The system's window
 // buttons stay, drawn over its right end in the page's colours, which the page sends when its theme is set.
 const OWN_TITLE_BAR = process.platform !== 'darwin';
 const TITLE_BAR_HEIGHT = 44;
-const TITLE_COLORS = { light: { color: '#FFFFFF', symbolColor: '#16171B' }, dark: { color: '#17181B', symbolColor: '#ECECEE' } };
+// (styles.css --chrome and --text of each theme, so the window buttons sit on the top bar's own colour)
+const TITLE_COLORS = { light: { color: '#FBF8F2', symbolColor: '#1D1712' }, dark: { color: '#19140F', symbolColor: '#F2EADD' } };
 const MAX_RECENT = 20;
 const MAX_FILE_BYTES = 1024 * 1024 * 1024;    // 1 GiB: the bytes travel through IPC in one piece
 const ICON = path.join(__dirname, '..', 'build', 'icon.png');
@@ -343,7 +344,7 @@ function createWindow({ files = [], parent = null } = {}) {
     minWidth: 480,
     minHeight: 420,
     show: false,
-    backgroundColor: DESK,
+    backgroundColor: DESK[nativeTheme.shouldUseDarkColors ? 'dark' : 'light'],
     title: app.getName(),
     ...(OWN_TITLE_BAR ? { titleBarStyle: 'hidden', titleBarOverlay: { ...TITLE_COLORS[nativeTheme.shouldUseDarkColors ? 'dark' : 'light'], height: TITLE_BAR_HEIGHT } } : {}),
     icon: fs.existsSync(ICON) ? ICON : undefined,

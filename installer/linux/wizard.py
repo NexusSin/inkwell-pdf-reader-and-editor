@@ -35,7 +35,7 @@ LICENSE = asset('LICENSE', '../../LICENSE')
 SIDEBAR_W, SIDEBAR_H = 220, 421   # the picture's own proportions (492 x 942)
 
 CSS = '''
-.wizard-panel { background-color: #0E1A5C; }
+.wizard-panel { background-color: #110C08; }   /* the side picture's own dark umber (build/make-icons.mjs) */
 .wizard-header { background-color: @theme_base_color; }
 .wizard-title { font-size: 17pt; font-weight: 700; }
 .wizard-heading { font-weight: 700; }
