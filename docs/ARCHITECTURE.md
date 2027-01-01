@@ -238,8 +238,15 @@ step and never touches the network itself, so the CSP stays as it is.
   `inkwell-pdf` (`scripts/make-compat-deb.sh`), since that updater installs with `--no-remove` and so cannot replace
   a package. It keeps `/opt/Inkwell PDF/inkwell-pdf` as a script that starts `/opt/Morax/morax`, which that updater
   restarts. Morax's own next update of such an install fetches the `morax` package and names `inkwell-pdf-` for
-  removal. On first start `electron/migrate.js` moves the old userData folder and, on Linux, the default PDF app and
-  an old `~/.local` install's leftovers. Updates accept both `NexusSin/inkwell-pdf-reader-and-editor` and
+  removal. On first start `electron/migrate.js` moves the old userData folder's data and, on Linux, the default PDF
+  app and an old `~/.local` install's leftovers. Electron makes Morax's userData folder (with `Crashpad`) before
+  `main.js` runs, so the move treats it as empty while it holds none of Morax's own files (Local Storage, IndexedDB,
+  `recent.json`, `window-state.json`, `translation-models`), moves entry by entry and writes
+  `.moved-from-inkwell-pdf`. It runs before the single-instance lock and the first session, so nothing has the
+  folder's databases open. Morax 1.5.0 took that folder for data of its own and moved nothing; where both folders
+  have data, the first window offers to bring Inkwell's over (Morax's own goes to "Morax (before Inkwell settings)"
+  at the next start, before anything opens the folder). The smoke test checks all of this on real starts of the
+  build, with a throwaway `XDG_CONFIG_HOME` (`MORAX_MIGRATION_CHECK`). Updates accept both `NexusSin/inkwell-pdf-reader-and-editor` and
   `NexusSin/morax` in the API answer's file addresses and GitHub's redirects, so the repository can be renamed.
 - **Tests.** `MORAX_UPDATE_URL` replaces the releases URL in a development copy only (a packaged app ignores it);
   its origin is then allowed for every request. The smoke test serves a release on 127.0.0.1 with it and installs an

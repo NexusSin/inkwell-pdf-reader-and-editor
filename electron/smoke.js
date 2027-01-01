@@ -277,6 +277,9 @@ async function run({ win, fixtures, internals, timeoutMs = 360000 }) {
     // 8b. Updates (updater.js): unit checks with no network, then a release served on 127.0.0.1.
     await updateChecks({ ok, page, waitFor, fixtures, internals });
 
+    // 8c. The move from Inkwell PDF on a real start of this build (Linux: a throwaway XDG_CONFIG_HOME).
+    await migrationChecks({ ok });
+
     // 9. No CSP violations anywhere.
     await sleep(300);
     const pageCsp = await page('return window.__inkwellSmoke.csp');
@@ -948,6 +951,76 @@ async function updateChecks({ ok, page, waitFor, fixtures, internals }) {
     internals.setUpdateInstall(() => updater.detectInstall());
     server.close();
     if (other && !other.isDestroyed()) other.destroy();
+  }
+}
+
+// Inkwell PDF's settings moving to Morax, on real starts of this same build: each one a new process with a throwaway
+// XDG_CONFIG_HOME and HOME, started as main.js's migration check (MORAX_MIGRATION_CHECK), which shows no window,
+// prints what it found and quits. Electron makes the Morax folder before main.js runs, which 1.5.0's move took for
+// Morax data of its own, so it never moved anything; only a real start shows that. Linux only: elsewhere the
+// profile's place can't be moved to a temporary folder, and this must never touch the person's own.
+async function migrationChecks({ ok }) {
+  if (process.platform !== 'linux') return;
+  const { spawn } = require('node:child_process');
+  const os = require('node:os');
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'morax-migration-'));
+  const start = (home, mode) => new Promise(resolve => {
+    const env = { ...process.env, HOME: home, XDG_CONFIG_HOME: path.join(home, 'config'), MORAX_MIGRATION_CHECK: mode };
+    delete env.MORAX_SMOKE_TEST;
+    const child = spawn(process.execPath, app.isPackaged ? [] : [app.getAppPath()], { env, stdio: ['ignore', 'pipe', 'pipe'] });
+    let out = '';
+    child.stdout.on('data', d => { out += d; });
+    child.stderr.on('data', () => {});
+    const timer = setTimeout(() => child.kill('SIGKILL'), 60000);
+    child.on('close', () => {
+      clearTimeout(timer);
+      const line = out.split('\n').find(l => l.startsWith('MIGRATION-CHECK '));
+      try { resolve(line ? JSON.parse(line.slice(16)) : { error: out.slice(-300) }); } catch { resolve({ error: line }); }
+    });
+  });
+  const cfg = home => path.join(home, 'config');
+  const has = (dir, ...names) => names.every(n => fs.existsSync(path.join(dir, n)));
+  // An Inkwell PDF folder as Chromium really writes one: a start of this build that stores a name, renamed; then the
+  // app's own files next to it.
+  const inkwellFolder = async (home, name) => {
+    const scratch = fs.mkdtempSync(path.join(root, 'scratch-'));
+    await start(scratch, `write:${name}`);
+    fs.mkdirSync(cfg(home), { recursive: true });
+    fs.renameSync(path.join(cfg(scratch), 'Morax'), path.join(cfg(home), 'Inkwell PDF'));
+    const old = path.join(cfg(home), 'Inkwell PDF');
+    fs.writeFileSync(path.join(old, 'recent.json'), JSON.stringify(['/home/someone/a.pdf']));
+    fs.mkdirSync(path.join(old, 'translation-models', 'fr_en'), { recursive: true });
+    fs.writeFileSync(path.join(old, 'translation-models', 'fr_en', 'model.bin'), 'model');
+  };
+  try {
+    // ---- a first start over an Inkwell PDF install
+    const a = fs.mkdtempSync(path.join(root, 'first-'));
+    await inkwellFolder(a, 'Inkwell Person');
+    const first = await start(a, 'read');
+    const morax = path.join(cfg(a), 'Morax');
+    ok('migration (real start): Inkwell PDF\'s settings, recent files and translation models are in Morax\'s folder', first.migrated === true && first.author === 'Inkwell Person'
+      && first.marker && has(morax, 'Local Storage', 'recent.json', path.join('translation-models', 'fr_en', 'model.bin')) && !first.oldLeft, JSON.stringify(first));
+    // (what Electron had made before main.js ran, and that nothing in the folder was open yet)
+    ok('migration (real start): it runs before anything opens the folder', Array.isArray(first.atStart?.entries) && !first.atStart.entries.some(n => ['Local Storage', 'Cookies', 'IndexedDB'].includes(n))
+      && (first.atStart.open === null || first.atStart.open.length === 0), JSON.stringify(first.atStart));
+    const second = await start(a, 'read');
+    ok('migration (real start): the second start moves nothing and keeps the settings', second.migrated === false && second.author === 'Inkwell Person' && second.marker && !second.offer, JSON.stringify(second));
+
+    // ---- a person who ran 1.5.0: Morax has data of its own, Inkwell's folder is still there
+    const b = fs.mkdtempSync(path.join(root, 'affected-'));
+    await start(b, 'write:Morax Person');
+    await inkwellFolder(b, 'Inkwell Person');
+    const notNow = await start(b, 'answer:no');
+    ok('migration (real start): after 1.5.0 missed it, Morax offers to bring Inkwell\'s data over; "Not now" keeps things as they are',
+      notNow.migrated === false && notNow.offer === 'ask' && notNow.author === 'Morax Person' && has(cfg(b), 'Inkwell PDF'), JSON.stringify(notNow));
+    const yes = await start(b, 'answer:yes');
+    ok('migration (real start): the second offer has "Don\'t ask again"; "Bring them over" asks the next start to do it', yes.offer === 'ask-last' && yes.migrated === false, JSON.stringify(yes));
+    const after = await start(b, 'read');
+    const backup = path.join(cfg(b), 'Morax (before Inkwell settings)');
+    ok('migration (real start): the next start brings them over, Morax\'s own data kept beside it', after.migrated === true && after.author === 'Inkwell Person' && after.marker
+      && !after.oldLeft && has(backup, 'Local Storage') && has(path.join(cfg(b), 'Morax'), 'recent.json', 'translation-models') && !after.offer, JSON.stringify(after));
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
   }
 }
 

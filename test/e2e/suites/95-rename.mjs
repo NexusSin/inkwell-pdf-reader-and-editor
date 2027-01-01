@@ -4,7 +4,7 @@
 // under the file names Inkwell 1.4.0's updater looks for (.github/workflows/release.yml).
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync, existsSync, readdirSync } from 'node:fs';
 import { createRequire } from 'node:module';
-import { tmpdir } from 'node:os';
+import { hostname, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { ROOT } from '../harness.mjs';
 
@@ -18,17 +18,48 @@ const OLD_ASSET = { windows: () => 'Inkwell-PDF-Setup.exe', deb: v => `inkwell-p
 export async function run(_b, t) {
   const tmp = mkdtempSync(join(tmpdir(), 'morax-rename-test-'));
   try {
-    // ---- the settings folder: moved whole, once, never merged into a Morax folder that is there
+    // ---- the settings folder. Electron has made Morax's folder before main.js runs (with its Crashpad folder), so
+    // a folder with none of Morax's own data counts as empty; electron/smoke.js checks the same on real starts.
     const appData = join(tmp, 'config'), from = migrate.oldUserData(appData), to = join(appData, 'Morax');
-    mkdirSync(join(from, 'translation-models', 'fr_en'), { recursive: true });
-    writeFileSync(join(from, 'recent.json'), '["/home/x/a.pdf"]');
-    writeFileSync(join(from, 'translation-models', 'fr_en', 'pair.json'), '{}');
+    const oldFolder = () => {
+      mkdirSync(join(from, 'translation-models', 'fr_en'), { recursive: true }); mkdirSync(join(from, 'Local Storage', 'leveldb'), { recursive: true });
+      mkdirSync(join(from, 'Crashpad'), { recursive: true });
+      writeFileSync(join(from, 'recent.json'), '["/home/x/a.pdf"]'); writeFileSync(join(from, 'Local Storage', 'leveldb', '000003.log'), 'old');
+      writeFileSync(join(from, 'translation-models', 'fr_en', 'pair.json'), '{}'); writeFileSync(join(from, 'Preferences'), '{}');
+    };
+    oldFolder();
+    mkdirSync(join(to, 'Crashpad'), { recursive: true }); writeFileSync(join(to, 'Crashpad', 'settings.dat'), 'new');
     const first = migrate.moveUserData({ from, to }), second = migrate.moveUserData({ from, to });
-    t.ok('rename: the Inkwell PDF settings folder is moved to Morax\'s on the first start, whole', first && !existsSync(from) && readFileSync(join(to, 'recent.json'), 'utf8') === '["/home/x/a.pdf"]'
-      && existsSync(join(to, 'translation-models', 'fr_en', 'pair.json')), JSON.stringify({ first, left: existsSync(from) }));
-    t.ok('rename: on the second start nothing moves', second === false);
-    mkdirSync(from); writeFileSync(join(from, 'other.json'), '{}');
-    t.ok('rename: an old folder is never merged into a Morax folder that exists', migrate.moveUserData({ from, to }) === false && existsSync(join(from, 'other.json')) && !existsSync(join(to, 'other.json')));
+    t.ok('rename: on the first start Inkwell PDF\'s data moves into the Morax folder Electron made, and the old folder goes', first && !existsSync(from)
+      && readFileSync(join(to, 'recent.json'), 'utf8') === '["/home/x/a.pdf"]' && existsSync(join(to, 'translation-models', 'fr_en', 'pair.json'))
+      && readFileSync(join(to, 'Local Storage', 'leveldb', '000003.log'), 'utf8') === 'old' && readFileSync(join(to, 'Crashpad', 'settings.dat'), 'utf8') === 'new'
+      && existsSync(join(to, migrate.MARKER)), JSON.stringify({ first, left: existsSync(from) && readdirSync(from) }));
+    t.ok('rename: on the second start nothing moves (the marker)', second === false);
+    oldFolder();
+    t.ok('rename: an old folder is never merged into a Morax folder with data of its own', migrate.moveUserData({ from, to: join(tmp, 'other', 'Morax') }) === true
+      && (oldFolder(), mkdirSync(join(tmp, 'has', 'Morax', 'Local Storage'), { recursive: true }), migrate.moveUserData({ from, to: join(tmp, 'has', 'Morax') })) === false
+      && readFileSync(join(from, 'recent.json'), 'utf8') === '["/home/x/a.pdf"]' && !existsSync(join(tmp, 'has', 'Morax', 'recent.json')));
+    // (an Inkwell PDF still running: its lock names this host and a live process)
+    const busy = join(tmp, 'busy'); mkdirSync(join(busy, 'Inkwell PDF'), { recursive: true }); writeFileSync(join(busy, 'Inkwell PDF', 'recent.json'), '[]');
+    symlinkSync(`${hostname()}-${process.ppid}`, join(busy, 'Inkwell PDF', 'SingletonLock'));
+    t.ok('rename: the folder of an Inkwell PDF that is still running is left for a later start', migrate.moveUserData({ from: join(busy, 'Inkwell PDF'), to: join(busy, 'Morax') }) === false
+      && existsSync(join(busy, 'Inkwell PDF', 'recent.json')));
+
+    // ---- after 1.5.0 missed the move: the offer, "Not now", "Don't ask again", and bringing the data over
+    const c = join(tmp, 'affected'), cFrom = join(c, 'Inkwell PDF'), cTo = join(c, 'Morax');
+    mkdirSync(join(cFrom, 'Local Storage'), { recursive: true }); writeFileSync(join(cFrom, 'recent.json'), '["/old.pdf"]');
+    mkdirSync(join(cTo, 'Local Storage'), { recursive: true }); writeFileSync(join(cTo, 'recent.json'), '["/new.pdf"]'); mkdirSync(join(cTo, 'Crashpad'));
+    const asks = [migrate.offerState({ from: cFrom, to: cTo })];
+    migrate.answerOffer({ to: cTo, yes: false }); asks.push(migrate.offerState({ from: cFrom, to: cTo }));
+    migrate.answerOffer({ to: cTo, yes: false, never: true }); asks.push(migrate.offerState({ from: cFrom, to: cTo }));
+    t.ok('rename: after 1.5.0, Morax offers the move; "Not now" asks again with "Don\'t ask again", which ends it', asks.join() === 'ask,ask-last,', JSON.stringify(asks));
+    rmSync(join(cTo, '.inkwell-pdf-offer'));
+    migrate.answerOffer({ to: cTo, yes: true });
+    const brought = migrate.bringOverRequested(cTo) && migrate.bringOver({ from: cFrom, to: cTo });
+    const aside = join(c, migrate.BACKUP_NAME);
+    t.ok('rename: "Bring them over" puts Morax\'s own data aside, next to it, and moves Inkwell\'s in', brought && readFileSync(join(cTo, 'recent.json'), 'utf8') === '["/old.pdf"]'
+      && readFileSync(join(aside, 'recent.json'), 'utf8') === '["/new.pdf"]' && existsSync(join(cTo, 'Crashpad')) && !existsSync(cFrom) && !migrate.bringOverRequested(cTo)
+      && migrate.offerState({ from: cFrom, to: cTo }) === null, JSON.stringify({ brought, to: readdirSync(cTo), aside: existsSync(aside) && readdirSync(aside) }));
 
     // ---- Linux: the default PDF app, and an old "just for me" install's leftovers
     const home = join(tmp, 'home'), data = join(home, '.local', 'share'), sys = join(tmp, 'usr-share');

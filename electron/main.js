@@ -17,6 +17,10 @@ const fonts = require('./fonts');
 const migrate = require('./migrate');
 
 const SMOKE = process.env.MORAX_SMOKE_TEST === '1' || process.argv.includes('--smoke-test');
+// A real start that checks the move from Inkwell PDF (electron/smoke.js starts Morax this way, with a throwaway
+// XDG_CONFIG_HOME): no window on screen, one line of results on stdout, then it quits. 'read' and 'write:<name>'
+// read or set the page's stored author name; 'answer:yes|no|never' also answers the offer to bring Inkwell's data over.
+const CHECK = !SMOKE && /^(read|write:.{1,40}|answer:(yes|no|never))$/.test(process.env.MORAX_MIGRATION_CHECK || '') ? process.env.MORAX_MIGRATION_CHECK : null;
 const APP_ID = 'io.github.nexussin.inkwell';
 const DESK = { light: '#E7DFD2', dark: '#0E0B08' };   // the page's desk colour (styles.css --desk), painted before the first frame
 // Linux and Windows: the page draws the title bar itself (its top bar, with the app's menus). The system's window
@@ -58,10 +62,44 @@ if (SMOKE) {
 // Inkwell PDF, this app's name up to 1.4.0: its settings, saved signatures and stamps, recent files and downloaded
 // translation models move to Morax's folder on the first start, before anything opens that folder (migrate.js). The
 // first window says so, once.
-let migratedFrom = null;
+// This runs before the single-instance lock, the window and its session, so nothing has opened the folder's Local
+// Storage or other databases yet. If Morax 1.5.0 missed the move (see migrate.offerState), the first window offers it.
+let migratedFrom = null, inkwellOffer = null;
+const checkAtStart = CHECK ? { entries: fs.existsSync(app.getPath('userData')) ? fs.readdirSync(app.getPath('userData')).sort() : [], open: openUnder(app.getPath('userData')) } : null;
 if (!SMOKE) {
-  try { const from = migrate.oldUserData(app.getPath('appData')); if (migrate.moveUserData({ from, to: app.getPath('userData') })) migratedFrom = from; }
-  catch (err) { console.error('migrate:', err.message); }
+  try {
+    const from = migrate.oldUserData(app.getPath('appData')), to = app.getPath('userData');
+    if (migrate.bringOverRequested(to) ? migrate.bringOver({ from, to }) : migrate.moveUserData({ from, to })) migratedFrom = from;
+    else inkwellOffer = migrate.offerState({ from, to });
+  } catch (err) { console.error('migrate:', err.message); }
+}
+const checkMigrated = migratedFrom !== null;
+// (the migration check: files this process has open in the folder, as Linux lists them)
+function openUnder(dir) {
+  try { return fs.readdirSync('/proc/self/fd').map(fd => { try { return fs.readlinkSync('/proc/self/fd/' + fd); } catch { return ''; } }).filter(p => p.startsWith(dir + path.sep)); }
+  catch { return null; }
+}
+
+// The offer, in the first window: yes restarts Morax, which brings the data over before anything opens the folder.
+async function offerInkwell(win, answer = null) {
+  const state = inkwellOffer;
+  inkwellOffer = null;
+  if (!state) return null;
+  const to = app.getPath('userData');
+  let yes, never = false;
+  if (answer) { yes = answer === 'yes'; never = answer === 'never'; }
+  else {
+    const r = await dialog.showMessageBox(win, {
+      type: 'question', buttons: ['Bring them over', 'Not now'], defaultId: 0, cancelId: 1, noLink: true,
+      message: "Your settings, signatures and translation languages from Inkwell PDF weren't brought over.",
+      detail: 'Bring them over now? Morax restarts.',
+      ...(state === 'ask-last' ? { checkboxLabel: "Don't ask again" } : {}),
+    });
+    yes = r.response === 0; never = !yes && r.checkboxChecked === true;
+  }
+  migrate.answerOffer({ to, yes, never });
+  if (yes && !answer) { app.relaunch(); app.quit(); }
+  return state;
 }
 
 // ---------- files and fileIds ----------
@@ -377,7 +415,7 @@ function createWindow({ files = [], parent = null } = {}) {
   wc.on('render-process-gone', (_e, details) => onRendererGone(win, details));
   win.on('page-title-updated', () => scheduleMenu());
   win.once('ready-to-show', () => {
-    if (SMOKE) return;   // the smoke test never puts a window on screen
+    if (SMOKE || CHECK) return;   // the smoke test and the migration check never put a window on screen
     if (maximized) win.maximize();
     win.show();
   });
@@ -994,6 +1032,23 @@ const initialPaths = SMOKE ? [] : pdfPathsFromArgv(process.argv, process.cwd());
 const earlyOpenFiles = [];
 let booted = false;
 
+// The migration check (CHECK, above): the page's stored author after the start, what happened to the folders, and the
+// offer, answered as asked. It quits normally, so Chromium writes its storage to disk.
+async function runMigrationCheck(win) {
+  const wc = win.webContents;
+  if (wc.isLoading()) await new Promise(r => wc.once('did-finish-load', r));
+  const KEY = 'inkwell.author';
+  if (CHECK.startsWith('write:')) await wc.executeJavaScript(`localStorage.setItem(${JSON.stringify(KEY)}, ${JSON.stringify(JSON.stringify(CHECK.slice(6)))}); true`);
+  const stored = await wc.executeJavaScript(`localStorage.getItem(${JSON.stringify(KEY)})`);
+  const offer = CHECK.startsWith('answer:') ? await offerInkwell(win, CHECK.slice(7)) : inkwellOffer;
+  const to = app.getPath('userData');
+  const report = { migrated: checkMigrated, author: stored === null ? null : JSON.parse(stored), offer, atStart: checkAtStart,
+    marker: fs.existsSync(path.join(to, migrate.MARKER)), entries: fs.readdirSync(to).sort(), oldLeft: fs.existsSync(migrate.oldUserData(app.getPath('appData'))) };
+  process.stdout.write('MIGRATION-CHECK ' + JSON.stringify(report) + '\n');
+  for (const s of wins.values()) if (!s.win.isDestroyed()) s.win.destroy();
+  app.quit();
+}
+
 // The paths travel to the first instance as additionalData: its argv can't be trusted to keep their order.
 const primary = SMOKE || app.requestSingleInstanceLock({ files: initialPaths });
 
@@ -1033,7 +1088,7 @@ if (!primary) {
 
   app.whenReady().then(async () => {
     // (Linux: Morax as the default PDF app where Inkwell was, and an old "just for me" install's leftovers gone)
-    if (!SMOKE && app.isPackaged && process.platform === 'linux') migrate.linuxDesktop().then(d => { if (d.length) console.log('migrate:', d.join(', ')); }).catch(() => {});
+    if (!SMOKE && !CHECK && app.isPackaged && process.platform === 'linux') migrate.linuxDesktop().then(d => { if (d.length) console.log('migrate:', d.join(', ')); }).catch(() => {});
     if (process.platform === 'win32') app.setAppUserModelId(APP_ID);
     appProtocol.registerHandler();
     secureSession(session.defaultSession);
@@ -1047,7 +1102,9 @@ if (!primary) {
     const win = createWindow({ files: [...new Set(paths)].map(fileIdFor) });
     refreshMenu();
     booted = true;
-    if (!SMOKE) setTimeout(() => { updater.sweep().catch(() => {}); }, 15000);   // leftovers of earlier updates
+    if (!SMOKE && !CHECK) setTimeout(() => { updater.sweep().catch(() => {}); }, 15000);   // leftovers of earlier updates
+    if (!SMOKE && !CHECK && inkwellOffer) win.once('ready-to-show', () => { offerInkwell(win).catch(err => console.error('migrate offer:', err)); });
+    if (CHECK) runMigrationCheck(win).catch(err => { console.error('migration check:', err); app.exit(1); });
 
     if (smoke) {
       const internals = { wins, fileIdFor, pathOf, menuOptions, createWindow, setConfirmOverwrite: fn => { confirmOverwrite = fn; },

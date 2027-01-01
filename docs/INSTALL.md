@@ -20,7 +20,9 @@ Morax was called Inkwell PDF up to version 1.4.0. Installing Morax over it, by a
 own Check for Updates, replaces it:
 
 - On its first start Morax moves the settings, signatures, stamps, recent files and downloaded translation models
-  from `~/.config/Inkwell PDF` (Windows: `%APPDATA%\Inkwell PDF`) to its own folder, and says so once.
+  from `~/.config/Inkwell PDF` (Windows: `%APPDATA%\Inkwell PDF`) to its own folder, and says so once. Morax 1.5.0
+  missed this; from 1.5.1 on, Morax offers to bring them over if it finds both folders. It then restarts, and keeps
+  what Morax had saved in "Morax (before Inkwell settings)" next to its folder.
 - Linux: the `morax` package replaces the `inkwell-pdf` package. Where Inkwell was the default PDF app, Morax becomes
   it, and the menu entry, icons and previews an Inkwell "just for me" install left in `~/.local` are removed. The
   install wizard replaces an Inkwell install of any kind and keeps its default-app and desktop-shortcut choices.
