@@ -45,6 +45,8 @@ jobs:
           python3 -m py_compile installer/linux/wizard.py
       - name: Build the Linux packages
         run: npm run dist:linux
+      - name: Check the built packages (the move from Inkwell PDF to Morax)
+        run: node test/e2e/run.mjs 95-rename
       - name: Keep the test output when something fails
         if: failure()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4

@@ -59,7 +59,9 @@ export async function run(_b, t) {
     t.ok('rename: the morax package conflicts with, replaces and provides inkwell-pdf', builder.includes('packageName: morax') && ['--conflicts', '--replaces', '--provides'].every(f => pair(f) === 'inkwell-pdf'), JSON.stringify(fpm));
     t.ok('rename: the package installs the old command at its old path, starting Morax (Inkwell 1.4.0 restarts it after its update)', fpm.includes('installer/linux/inkwell-compat.sh=/opt/Inkwell PDF/inkwell-pdf')
       && /exec "\/opt\/Morax\/morax" "\$@"/.test(readFileSync(join(ROOT, 'installer', 'linux', 'inkwell-compat.sh'), 'utf8')));
-    const deb = readdirSync(join(ROOT, 'dist')).find(f => /^morax_.*_amd64\.deb$/.test(f));
+    // (CI runs the tests before it builds the packages, so dist/ may not exist yet; ci.yml runs this suite again after
+    // npm run dist:linux, and these checks then see the built package)
+    const deb = existsSync(join(ROOT, 'dist')) ? readdirSync(join(ROOT, 'dist')).find(f => /^morax_.*_amd64\.deb$/.test(f)) : undefined;
     if (deb) {
       const { execFileSync } = await import('node:child_process');
       const fields = execFileSync('dpkg-deb', ['-f', join(ROOT, 'dist', deb), 'Package', 'Conflicts', 'Replaces', 'Provides'], { encoding: 'utf8' });
